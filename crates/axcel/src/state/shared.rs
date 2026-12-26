@@ -19,6 +19,13 @@ use axcel_core::{Book, CellRef};
 use super::clipboard::Clip;
 use super::{Change, GridState};
 
+/// Lets go of what may hold the last of a large book on a thread of its
+/// own, as freeing millions of cells would hold up the window.
+fn drop_elsewhere(old: impl Send + 'static) {
+    // Without a thread to be had it is dropped here.
+    let _ = std::thread::Builder::new().spawn(move || drop(old));
+}
+
 /// The undo or redo steps of a document, shared between its windows: a
 /// step is copied only when a window changes one that another still has.
 #[derive(Debug, Clone, Default)]
@@ -65,17 +72,24 @@ impl History {
 
     /// Has only the last `most` steps keep the book from before them.
     pub(super) fn forget_versions(&mut self, most: usize) {
+        let mut old = Vec::new();
         let older = self.0.len().saturating_sub(most);
         for step in &mut self.0[..older] {
             // One reversed by its version needs it to be done again.
             if step.version.is_some() && !step.other_way {
-                Arc::make_mut(step).version = None;
+                old.push(Arc::make_mut(step).version.take());
             }
+        }
+        if !old.is_empty() {
+            drop_elsewhere(old);
         }
     }
 
     pub(super) fn clear(&mut self) {
-        self.0.clear();
+        let old = std::mem::take(&mut self.0);
+        if old.iter().any(|step| step.version.is_some()) {
+            drop_elsewhere(old);
+        }
     }
 
     /// As many steps that hold nothing, for a window that only shows how

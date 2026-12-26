@@ -61,8 +61,13 @@ The engine supplies the inverse data: `Book::apply` / `Book::apply_inputs`
 return the previous inputs of every cell they wrote; `Book::set_style`
 returns a `StyleEdit` for `Book::undo_style`; row and column edits return
 a `LinesUndo`; many features expose a snapshot type (`ValidationSnapshot`,
-`DrawingSnapshot`, `PivotSnapshot` and so on). `CellInput::Kept` exists so
-that a formula axcel cannot evaluate can be put back exactly by undo.
+`DrawingSnapshot`, `PivotSnapshot` and so on). `CellInput::Kept` exists a formula axcel cannot evaluate can be put back exactly by undo, and
+`CellInput::Held` (`book/held.rs`) so that a cell is put back or copied as it
+is, without going through its text.
+
+A large step keeps the book from before it instead (`state/versions.rs`).
+The book is copy-on-write, so that costs only the pages the step changed, and
+undoing it swaps the two. Only the last few steps keep one.
 
 ### Files in and out
 
@@ -76,9 +81,9 @@ shows it over the grid while the file is read.
 
 - **xlsx/xlsm** are read by axcel's own code over the zip package
   (`archive.rs`): `cells.rs` streams each worksheet's XML in one pass,
-  reading values the way calamine does (shared strings, shared formulas
-  expanded with `calamine::expand_shared_formula`, whose cells then share
-  one tree again as copies); `layout.rs`, `styles.rs`,
+  reading values the way calamine does (shared strings; shared formulas
+  become copies of one tree). A large sheet is cut into blocks of rows read
+  on several threads and put in order by one more (`blocks.rs`); `layout.rs`, `styles.rs`,
   `names.rs`, `conditional.rs`, `validation.rs`, `tables.rs`, `metadata.rs`
   and the `package/*` modules read the rest. Formula text has its
   `_xlfn.` prefixes stripped and `ANCHORARRAY(A1)` turned back into `A1#`
@@ -94,7 +99,9 @@ shows it over the grid while the file is read.
 
 Saving runs on a background task with a clone of the book
 (`workbook/document.rs`, `save_to`). `axcel_io::save_as` builds a fresh
-package with `rust_xlsxwriter` (`write_xlsx`); a run of copies down a
+package with `rust_xlsxwriter` (`write_xlsx`). Of the cells the library
+gets one of each look and those of kinds that are rare; `rows.rs` writes the
+rest on several threads and puts them in the package (`sheet_data.rs`). A run of copies down a
 column, each what copying the first writes, is then marked as one shared
 formula unless it names a sheet (`shared_formulas.rs`). If the book was loaded from
 a package, `package::merge` (`crates/axcel_io/src/package.rs`) then puts the

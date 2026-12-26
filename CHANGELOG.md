@@ -65,6 +65,55 @@ and their files can rely on.
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-27
+
+The times are for a workbook of 1.4 million cells on an Apple M2; more of them
+in [docs/performance.md](docs/performance.md).
+
+### Added
+
+- Excel's keyboard shortcuts, the same on Windows and Mac, listed in
+  [docs/shortcuts.md](docs/shortcuts.md): among them F4 and Ctrl+Y repeat the
+  last command, F8 and Shift+F8 extend and add to the selection, Ctrl+[ and
+  Ctrl+] go to precedents and dependents, Ctrl+\\ finds row differences,
+  Ctrl+' copies the cell above, F3 pastes a name, F11 and Alt+F1 make a chart,
+  End then an arrow goes to the edge of the data, and Ctrl+Tab goes to the next
+  window. On a Mac, Option tapped alone is Alt for the ribbon's letters.
+- Several blocks can be selected at once, with Ctrl and the mouse or
+  Shift+F8. Formats, Delete, Clear, Ctrl+Enter, the status bar and Copy take
+  them all.
+- Several sheets can be selected (Ctrl or Shift with a press on a tab,
+  Ctrl+Shift+Page Up and Down). Entries, fills, pastes, formats, and inserted
+  and deleted rows and columns go to all of them, and are undone at once.
+- Spelling (F7), with the dictionary of Windows or macOS.
+- Quick Analysis (Ctrl+Q).
+
+### Changed
+
+- Opening takes 0.4 seconds where it took 1.7, and saving 0.2 where it took
+  2.4: sheets are read and written on several threads.
+- Copying takes 0.15 seconds where it took 0.95, pasting 0.6 where it took
+  2.1, pasting a cut 0.8 where it took 2.9, and filling down 0.5 where it took
+  1.2.
+- Undoing a large command takes a few hundredths of a second at most, where it
+  took up to two seconds. This holds for the last four; going back further, or
+  after small changes in between, takes as long as before.
+- Calculating everything takes less than half as long.
+- An open workbook takes less than half the memory.
+- Arrays, merged cells, Format Painter, Find All and data tables have no limit
+  of their own any more: the sheet and the computer's memory limit them.
+- Ctrl+Shift+= and Ctrl+- ask what to move unless rows or columns are
+  selected, Ctrl+A selects the data around the cell first, and Ctrl+G is Go To,
+  as in Excel. Ctrl+Q no longer quits: Alt+F4 does, and Cmd+Q on a Mac.
+
+### Fixed
+
+- Entries that very many formulas read, Find All, Replace All and the count of
+  matches no longer hold the window in a large workbook.
+- A formula's text result that reads as a number or as TRUE is saved as text,
+  and an empty one as empty text; other programs saw a number, or 0, until
+  they calculated.
+
 ## [0.3.4] - 2026-12-26
 
 The times are for a workbook of 1.4 million cells on an Apple M2.
@@ -1623,7 +1672,8 @@ The first release candidate: everything to date.
 - A resaved workbook with a table header reference opens in Excel without
   repair.
 
-[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.5...HEAD
+[0.3.5]: https://github.com/rahadulx1/axcel/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/rahadulx1/axcel/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/rahadulx1/axcel/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/rahadulx1/axcel/compare/v0.3.1...v0.3.2
