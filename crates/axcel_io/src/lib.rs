@@ -1023,7 +1023,7 @@ fn read_archive(archive: Archive) -> Result<Loaded, Error> {
         archive.check()?;
     }
     later.extend(formulas);
-    book.apply_inputs(&later);
+    book.load_inputs(later);
     report.kept_formulas(kept_count);
     // After the cells, so a manual-calculation file still computes once.
     if let Some(settings) = names::read_calc_settings(&archive) {
