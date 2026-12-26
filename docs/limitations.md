@@ -931,7 +931,7 @@ worksheet functions axcel computes, see [functions.md](functions.md).
 
 - **macOS.** The app is signed ad-hoc, which runs on the Mac that built it;
   release builds are not Developer ID signed or notarised, so Gatekeeper
-  warns when opening a downloaded copy. The icon is a placeholder.
+  warns when opening a downloaded copy.
 - **Windows.** The installer and `axcel.exe` are unsigned, so SmartScreen
   warns on first run. Files opened from Explorer go to the axcel already
   running for the user, so their windows share one process; a axcel run as
@@ -939,7 +939,7 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   started with `AXCEL_SINGLE_INSTANCE=0`, and the rich clipboard between
   two processes carries text only. There is no arm64 build and no MSI for
   managed deployment.
-- **Linux.** Builds are x86_64 only and need a glibc at least as new as
+- **Linux.** Axcel makes no Linux release. Builds are x86_64 only and need a glibc at least as new as
   Ubuntu 22.04's. axcel needs xkbcommon's X11 library and a Vulkan driver
   (`libxkbcommon-x11-0`, `libvulkan1`, `mesa-vulkan-drivers` on
   Debian/Ubuntu). The AppImage needs FUSE, or `--appimage-extract-and-run`.

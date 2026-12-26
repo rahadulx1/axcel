@@ -11,6 +11,8 @@ when it saves.
   <img alt="A workbook with a table, formulas, conditional formatting and a stacked column chart" src="assets/screenshots/light.png">
 </picture>
 
+<sub>The interface on Windows, pictured in ZCEL, which Axcel is a fork of.</sub>
+
 > **Early software.** Keep a copy of workbooks that matter, and read
 > [Known limitations](docs/limitations.md) first: it lists what is missing and
 > what can be lost on save.
