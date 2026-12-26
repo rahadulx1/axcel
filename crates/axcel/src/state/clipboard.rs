@@ -34,6 +34,9 @@ pub struct Clip {
     /// window, whose sheets are not this book's.
     pub(super) sheet: Option<SheetId>,
     pub(super) source: CellRange,
+    /// The cells copied as they lie on the sheet: more than `source` when
+    /// a filter hid some of their rows, which are left out.
+    outline: CellRange,
     /// Occupied cells and their raw inputs, at their source positions.
     pub(super) cells: Vec<(CellRef, String)>,
     /// The cells' computed values typed back as inputs, for Paste Values.
@@ -98,6 +101,7 @@ impl Clip {
             id: NEXT_CLIP_ID.fetch_add(1, Ordering::Relaxed),
             sheet: None,
             source: CellRange::new(CellRef::new(0, 0), end),
+            outline: CellRange::new(CellRef::new(0, 0), end),
             values: cells.clone(),
             cells,
             formats: None,
@@ -125,7 +129,7 @@ impl Clip {
 
     /// Whether cells can be linked to these: a copy made in this book.
     pub fn links(&self) -> bool {
-        self.sheet.is_some() && !self.cut
+        self.sheet.is_some() && !self.cut && self.outline == self.source
     }
 
     /// Whether the copied cells have conditional formats.
@@ -146,6 +150,46 @@ impl Clip {
         self
     }
 
+    /// The copy without the rows `gone` (in order), which a filter hides:
+    /// the rows below them close up. As in Excel, formulas are copied as
+    /// their results, since their neighbours are not the ones they had.
+    fn without_rows(mut self, gone: &[u32]) -> Self {
+        let up = |at: CellRef| {
+            let row = gone.binary_search(&at.row).err()? as u32;
+            Some(CellRef::new(at.row - row, at.col))
+        };
+        fn moved<T>(
+            cells: Vec<(CellRef, T)>,
+            up: impl Fn(CellRef) -> Option<CellRef>,
+        ) -> Vec<(CellRef, T)> {
+            let cells = cells.into_iter();
+            cells.filter_map(|(at, v)| Some((up(at)?, v))).collect()
+        }
+        if let Some(source) = self.source.without_rows(gone) {
+            self.source = source;
+        }
+        self.values = moved(self.values, up);
+        self.cells = self.values.clone();
+        self.formats = self.formats.map(|f| f.without_rows(gone));
+        self.merges = self
+            .merges
+            .iter()
+            .filter_map(|m| m.without_rows(gone))
+            .filter(|m| m.start != m.end)
+            .collect();
+        self.rich = moved(self.rich, up);
+        self.notes = moved(self.notes, up);
+        self.links = self
+            .links
+            .into_iter()
+            .filter_map(|(r, l)| Some((r.without_rows(gone)?, l)))
+            .collect();
+        self.kept.clear();
+        self.validations.clear();
+        self.sparklines.clear();
+        self
+    }
+
     /// The copy with rows and columns swapped.
     fn transposed(&self) -> Self {
         let origin = self.source.start;
@@ -157,6 +201,7 @@ impl Clip {
             id: self.id,
             sheet: self.sheet,
             source: CellRange::new(origin, flip(self.source.end)),
+            outline: self.outline,
             cells: flip_all(&self.cells),
             values: flip_all(&self.values),
             formats: self.formats.as_ref().map(CopiedFormats::transposed),
@@ -383,7 +428,7 @@ impl GridState {
         self.clip
             .as_ref()
             .filter(|c| c.sheet == Some(self.sheet))
-            .map(|c| c.source)
+            .map(|c| c.outline)
     }
 
     /// The last copy or cut made in this window.
@@ -412,6 +457,11 @@ impl GridState {
     /// Copies (or cuts) `source`, returning the clipboard text.
     fn copy_range(&mut self, source: CellRange, cut: bool) -> String {
         let (book, sheet) = (&self.book, self.sheet);
+        // A cut moves everything; a copy is of what a filter shows.
+        let gone = match cut {
+            true => Vec::new(),
+            false => book.filtered_rows_in(sheet, source),
+        };
         let cells: Vec<(CellRef, String)> = book
             .inputs_in(sheet, source)
             .into_iter()
@@ -430,12 +480,14 @@ impl GridState {
             .max()
             .unwrap_or(source.start.col);
         let text = delimited::write(
-            (source.start.row..=last_row).map(|row| {
-                (source.start.col..=last_col).map(move |col| {
-                    book.display(sheet, CellRef::new(row, col))
-                        .unwrap_or_default()
-                })
-            }),
+            (source.start.row..=last_row)
+                .filter(|row| gone.binary_search(row).is_err())
+                .map(|row| {
+                    (source.start.col..=last_col).map(move |col| {
+                        book.display(sheet, CellRef::new(row, col))
+                            .unwrap_or_default()
+                    })
+                }),
             '\t',
             "\n",
         );
@@ -460,10 +512,11 @@ impl GridState {
             .iter()
             .filter_map(|(at, _)| Some((*at, book.kept_formula(sheet, *at)?.clone())))
             .collect();
-        self.clip = Some(Clip {
+        let clip = Clip {
             id: NEXT_CLIP_ID.fetch_add(1, Ordering::Relaxed),
             sheet: Some(sheet),
             source,
+            outline: source,
             cells,
             values,
             formats: Some(book.copied_formats(sheet, source)),
@@ -481,6 +534,12 @@ impl GridState {
             sparklines: book.sparkline_groups_in(sheet, source),
             sheet_name: book.sheet_name(sheet).to_owned(),
             links: book.links_in(sheet, source),
+        };
+        // With every row hidden there is nothing else to copy.
+        self.clip = Some(if gone.is_empty() || gone.len() as u32 == source.rows() {
+            clip
+        } else {
+            clip.without_rows(&gone)
         });
         text
     }

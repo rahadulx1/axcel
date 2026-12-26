@@ -103,7 +103,9 @@ impl GridState {
                 return Some(FORMAT);
             }
         }
-        if let Some(LinesStep::Undo(undo)) = &change.lines {
+        if let Some(LinesStep::Undo(undo)) = &change.lines
+            && let Some(undo) = undo.first()
+        {
             // Deleting lines that hold locked cells is refused before it
             // happens (see `GridState::edit_lines`).
             let edit = undo.edit();

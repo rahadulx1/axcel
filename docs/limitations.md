@@ -443,6 +443,13 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   axis is drawn dashed where Excel dots it. A new rule is a scale, bar or
   icon set from the menu, then edited; there is no New Rule dialog for
   them.
+- **Filtered rows.** Copy, Delete, Delete Rows, Fill, Ctrl+Enter, number
+  formats and cell styles keep to the rows a filter shows. Cut, Paste, the
+  Format Painter, conditional formats and Replace All do not: they take in the
+  rows between. A copy of filtered rows brings results, not formulas, and no
+  conditional formats, validation or sparklines. Delete Rows is refused when
+  the rows shown are in very many places on a large sheet (sorting first
+  brings them together), and Insert and Delete Cells above filtered rows are.
 - **Filters.** The Custom Autofilter dialog's values are typed, not
   picked from the column's values as Excel's boxes offer. Filter by
   Color shows a colour's swatch, not its name; a colour scale's colours

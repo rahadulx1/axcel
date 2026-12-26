@@ -58,7 +58,9 @@ Tick each one, and note any that behaves otherwise.
 **Filter**
 
 - [ ] Click a cell in the data, press **Ctrl+Shift+L**: every heading gets an arrow.
-- [ ] Click the arrow of Region, clear **(Select All)**, tick North, OK: only North shows.
+- [ ] Click the arrow of Region, clear **(Select All)**, tick North, OK: only North shows. With column E selected, the count on the status bar is of the rows that show.
+- [ ] With North still filtered, select a few prices, press **Delete**, then clear the filter: the prices in the rows that were hidden are still there. **Ctrl+Z** brings the others back.
+- [ ] Copy a few filtered rows and paste them on a new sheet: only the rows that showed arrive.
 - [ ] Click the arrow of Email, type `user12` in the search box, OK: only emails with `user12` show, at once.
 - [ ] **Data > Clear**: every row is back. **Home > Sort & Filter > Clear** does the same.
 

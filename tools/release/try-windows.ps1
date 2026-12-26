@@ -59,6 +59,9 @@ try {
     Step '9-format-menu' 'o'
     Step '10-fitted' 'i' 3000
     Step '11-copied' '^c'
+    # Clearing with a filter on leaves the rows it hides.
+    Step '12-cleared' '{ESC}^{HOME}{RIGHT}{DOWN}+{DOWN 9}{DEL}'
+    Step '13-filter-off' '^+l' 3000
 }
 finally {
     if (-not $app.HasExited) { $app.Kill() }

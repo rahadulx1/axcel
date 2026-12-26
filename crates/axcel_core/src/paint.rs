@@ -122,6 +122,33 @@ impl CopiedFormats {
         &self.named
     }
 
+    /// The same with the rows `gone` (in order) taken out and those below
+    /// them moved up. Conditional formats do not come.
+    pub fn without_rows(&self, gone: &[u32]) -> Self {
+        let closed = |r: CellRange| r.without_rows(gone);
+        Self {
+            source: closed(self.source).unwrap_or(self.source),
+            blocks: self
+                .blocks
+                .iter()
+                .filter_map(|b| {
+                    Some(Block {
+                        range: closed(b.range)?,
+                        ..b.clone()
+                    })
+                })
+                .collect(),
+            named: self.named.clone(),
+            merges: self
+                .merges
+                .iter()
+                .filter_map(|m| closed(*m))
+                .filter(|m| m.start != m.end)
+                .collect(),
+            rules: Vec::new(),
+        }
+    }
+
     /// The same with rows and columns changed over.
     pub fn transposed(&self) -> Self {
         let origin = self.source.start;

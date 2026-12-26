@@ -380,8 +380,17 @@ impl GridState {
         if patch.is_empty() || !self.commit() {
             return;
         }
+        let parts = self.shown_parts();
+        if parts.len() != 1 {
+            self.restyle(|book, sheet, _| {
+                for part in parts {
+                    book.set_style(sheet, part, patch);
+                }
+            });
+            return;
+        }
         let view = self.view();
-        let edit = self.book.set_style(self.sheet, self.selection(), patch);
+        let edit = self.book.set_style(self.sheet, parts[0], patch);
         self.revision += 1;
         self.push_change(Change {
             formats: Some(super::FormatStep::Style(super::StyleStep::Undo(edit))),

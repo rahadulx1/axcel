@@ -92,6 +92,10 @@ Faster with large workbooks. The times are for one of 3 million cells and
 - Formula results are saved with every digit they have. They were rounded to
   fifteen, which programs that read a file without calculating it could see.
 - Clear and Reapply work in Home > Sort & Filter.
+- With a filter on, commands keep to the rows that show, as in Excel. Delete,
+  Clear All, Delete Rows, Fill, Ctrl+Enter, number formats and cell styles
+  changed the rows it hides too, unseen, and Copy brought them along.
+- The status bar adds up the cells that show, not those a filter hides.
 
 ## [0.3.0] - 2026-12-26
 

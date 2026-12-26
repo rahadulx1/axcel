@@ -10,6 +10,46 @@ pub struct CellRange {
 }
 
 impl CellRange {
+    /// The parts of the range between the rows `gone` (in order).
+    pub fn rows_but(&self, gone: &[u32]) -> Vec<Self> {
+        let part = |first: u32, last: u32| {
+            Self::new(
+                CellRef::new(first, self.start.col),
+                CellRef::new(last, self.end.col),
+            )
+        };
+        let mut parts = Vec::new();
+        let mut next = self.start.row;
+        for &row in gone {
+            if !(self.start.row..=self.end.row).contains(&row) {
+                continue;
+            }
+            if row > next {
+                parts.push(part(next, row - 1));
+            }
+            next = row + 1;
+        }
+        if next <= self.end.row {
+            parts.push(part(next, self.end.row));
+        }
+        parts
+    }
+
+    /// Where the range lies once the rows `gone` (in order) are taken out
+    /// and those below them have moved up; `None` when nothing is left.
+    pub fn without_rows(&self, gone: &[u32]) -> Option<Self> {
+        let above = |row: u32| gone.partition_point(|&g| g < row) as u32;
+        let first = self.start.row - above(self.start.row);
+        // One past the last, so that a last row taken out does not count.
+        let end = self.end.row + 1 - above(self.end.row + 1);
+        (end > first).then(|| {
+            Self::new(
+                CellRef::new(first, self.start.col),
+                CellRef::new(end - 1, self.end.col),
+            )
+        })
+    }
+
     /// The range spanning two corners, given in any order.
     pub fn new(a: CellRef, b: CellRef) -> Self {
         Self {
@@ -165,5 +205,24 @@ mod tests {
             "A1:C3"
         );
         assert_eq!(cols.union(&rows).to_string(), "A1:XFD1048576");
+    }
+
+    #[test]
+    fn rows_taken_out_split_and_close_up_a_range() {
+        let r = |s: &str| {
+            let (a, b) = s.split_once(':').unwrap();
+            CellRange::new(a.parse().unwrap(), b.parse().unwrap())
+        };
+        let text = |v: Vec<CellRange>| v.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        // Rows 3, 4 and 7.
+        let gone = [2, 3, 6];
+        assert_eq!(
+            text(r("A2:B8").rows_but(&gone)),
+            ["A2:B2", "A5:B6", "A8:B8"]
+        );
+        assert_eq!(text(r("A3:B4").rows_but(&gone)), Vec::<String>::new());
+        assert_eq!(r("A2:B8").without_rows(&gone), Some(r("A2:B5")));
+        assert_eq!(r("A5:B7").without_rows(&gone), Some(r("A3:B4")));
+        assert_eq!(r("A3:B4").without_rows(&gone), None);
     }
 }

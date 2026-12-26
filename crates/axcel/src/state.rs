@@ -381,13 +381,21 @@ impl Measured {
     }
 }
 
+/// How many separate runs of rows times cells on the sheet one Delete
+/// takes on: under ten seconds' work.
+const MAX_SPLIT_DELETE: usize = 100_000_000;
+
+const TOO_MANY_PARTS: &str = "The rows shown are in too many separate places to delete \
+    at once. Sort by the filtered column first, so that they are together, and try again.";
+
 /// Reversing an insertion or deletion of rows or columns.
 #[derive(Debug, Clone)]
 enum LinesStep {
     /// Put the book back as it was before the edit.
-    Undo(Box<LinesUndo>),
+    /// Several deletions, the last made first, are undone in turn.
+    Undo(Vec<LinesUndo>),
     /// Make the edit again.
-    Redo(SheetId, LineEdit),
+    Redo(Vec<(SheetId, LineEdit)>),
 }
 
 /// Where the user is on a sheet: selection and scroll position.
@@ -2793,12 +2801,21 @@ impl GridState {
             return;
         }
         let previous = FormatLayers::capture(&self.book, self.sheet);
-        self.book.set_format(self.sheet, self.selection(), format);
+        for part in self.shown_parts() {
+            self.book.set_format(self.sheet, part, format.clone());
+        }
         self.revision += 1;
         self.push_change(Change {
             formats: Some(FormatStep::Layers(previous)),
             ..Change::at(self.view())
         });
+    }
+
+    /// The selection without the rows a filter hides, which formats leave
+    /// alone as in Excel.
+    fn shown_parts(&self) -> Vec<CellRange> {
+        let range = self.selection();
+        range.rows_but(&self.book.filtered_rows_in(self.sheet, range))
     }
 
     /// Shows one more (or fewer) decimal place in the selection, starting
@@ -2833,14 +2850,35 @@ impl GridState {
     /// covers the new lines.
     pub fn insert_lines(&mut self, axis: Axis) -> Result<(), LinesError> {
         let (start, count) = self.selected_lines(axis);
-        self.edit_lines(LineEdit::insert(axis, start, count))
+        self.edit_lines(&[LineEdit::insert(axis, start, count)])
     }
 
     /// Deletes the rows (or columns) the selection spans, as one undoable
     /// step. Formulas that read deleted cells show `#REF!`.
     pub fn delete_lines(&mut self, axis: Axis) -> Result<(), LinesError> {
         let (start, count) = self.selected_lines(axis);
-        self.edit_lines(LineEdit::delete(axis, start, count))
+        let filtered = match axis {
+            Axis::Rows => self.book.filtered_rows_in(self.sheet, self.selection()),
+            Axis::Cols => Vec::new(),
+        };
+        if filtered.is_empty() {
+            return self.edit_lines(&[LineEdit::delete(axis, start, count)]);
+        }
+        // Rows a filter hides stay, as in Excel. The lowest go first, so
+        // the others are where they were.
+        let edits: Vec<LineEdit> = self
+            .selection()
+            .rows_but(&filtered)
+            .into_iter()
+            .rev()
+            .map(|part| LineEdit::delete(axis, part.start.row, part.rows()))
+            .collect();
+        // Each deletion goes over the sheet.
+        if edits.len() > 1 && edits.len() * self.book.len(self.sheet) > MAX_SPLIT_DELETE {
+            self.refuse(TOO_MANY_PARTS);
+            return Ok(());
+        }
+        self.edit_lines(&edits)
     }
 
     /// The first row (or column) of the selection and how many it spans.
@@ -2852,20 +2890,34 @@ impl GridState {
         }
     }
 
-    fn edit_lines(&mut self, edit: LineEdit) -> Result<(), LinesError> {
-        if !self.commit() || self.refuse_deleting(&edit) {
+    /// Makes `edits` one after another, as one undoable step.
+    fn edit_lines(&mut self, edits: &[LineEdit]) -> Result<(), LinesError> {
+        if edits.is_empty() || !self.commit() || edits.iter().any(|e| self.refuse_deleting(e)) {
             return Ok(());
         }
         let view = self.view();
         let frozen = self.frozen();
-        let undo = self.book.edit_lines(self.sheet, edit)?;
+        let mut undo = Vec::with_capacity(edits.len());
+        for edit in edits {
+            match self.book.edit_lines(self.sheet, *edit) {
+                Ok(step) => undo.push(step),
+                Err(e) => {
+                    // All or nothing.
+                    for step in undo.into_iter().rev() {
+                        self.book.undo_lines(step);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        undo.reverse();
         self.revision += 1;
         self.follow_split(frozen);
         self.active = self.merge_anchor(self.active);
         // The marked cells may have moved or gone.
         self.clip = None;
         self.push_change(Change {
-            lines: Some(LinesStep::Undo(Box::new(undo))),
+            lines: Some(LinesStep::Undo(undo)),
             ..Change::at(view)
         });
         Ok(())
@@ -2914,17 +2966,22 @@ impl GridState {
     /// Applies a change's edits and returns the change that reverses it.
     fn revert(&mut self, change: Change) -> Change {
         let sheet = change.view.sheet;
-        let lines = change.lines.and_then(|step| match step {
-            LinesStep::Undo(undo) => {
-                let (sheet, edit) = self.book.undo_lines(*undo);
-                Some(LinesStep::Redo(sheet, edit))
-            }
+        let lines = change.lines.map(|step| match step {
+            LinesStep::Undo(undo) => LinesStep::Redo(
+                undo.into_iter()
+                    .map(|undo| self.book.undo_lines(undo))
+                    .collect(),
+            ),
             // The book is as it was when the edit first worked, so it works again.
-            LinesStep::Redo(sheet, edit) => self
-                .book
-                .edit_lines(sheet, edit)
-                .ok()
-                .map(|undo| LinesStep::Undo(Box::new(undo))),
+            LinesStep::Redo(edits) => {
+                let mut undo: Vec<LinesUndo> = edits
+                    .into_iter()
+                    .rev()
+                    .filter_map(|(sheet, edit)| self.book.edit_lines(sheet, edit).ok())
+                    .collect();
+                undo.reverse();
+                LinesStep::Undo(undo)
+            }
         });
         let data = change.data.and_then(|step| self.revert_data(step));
         // Later name changes are undone first.
@@ -3084,10 +3141,13 @@ impl GridState {
                     self.error = Some("You can't change part of an array".into());
                     return;
                 }
+                // What a filter hides stays, as in Excel.
+                let filtered = self.book.filtered_rows_in(sheet, range);
                 let edits = self
                     .book
                     .inputs_in(sheet, range)
                     .into_iter()
+                    .filter(|(at, _)| filtered.binary_search(&at.row).is_err())
                     .map(|(at, _)| (sheet, at, String::new()))
                     .collect();
                 let (links, undo_len) = (LinkStep::capture(self), self.undo.len());
@@ -3095,7 +3155,7 @@ impl GridState {
                 self.apply(edits);
                 // Excel's Clear Contents takes the cells' links too.
                 if self.refusal_count() == refusals {
-                    self.clear_links_touching(range, links, undo_len);
+                    self.clear_links_touching(&range.rows_but(&filtered), links, undo_len);
                 }
             }
         }
