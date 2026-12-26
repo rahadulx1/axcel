@@ -202,3 +202,54 @@ fn a_file_open_with_changes_asks_before_it_is_read_again(cx: &mut TestAppContext
     assert!(asked && dirty);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[gpui::test]
+fn an_encrypted_file_asks_for_its_password_and_is_saved_with_it(cx: &mut TestAppContext) {
+    let (dir, file) = file_in("encrypted", "Secret.xlsx");
+    let at = axcel_core::CellRef::new(0, 0);
+    let mut book = Book::new();
+    let sheet = book.first_visible_sheet();
+    book.set_input(sheet, at, "secret").unwrap();
+    book.set_open_password(Some("right"));
+    axcel_io::save(&book, sheet, &file).unwrap();
+
+    let (first, vcx) = open(cx);
+    let path = file.clone();
+    let _ = first.update(vcx, |wb, window, cx| wb.load_in_place(path, window, cx));
+    vcx.run_until_parked();
+    let asks = |vcx: &mut VisualTestContext| {
+        first
+            .read_with(vcx, |wb, _| wb.protection.dialog.is_some())
+            .unwrap()
+    };
+    assert!(asks(vcx), "asked as it opens");
+    let answer = |vcx: &mut VisualTestContext, password: &str| {
+        let _ = first.update(vcx, |wb, window, cx| {
+            wb.answer_password(password, window, cx);
+        });
+        vcx.run_until_parked();
+    };
+    answer(vcx, "wrong");
+    assert!(asks(vcx), "asked again");
+    answer(vcx, "right");
+    assert!(!asks(vcx));
+    let (shown, has) = first
+        .read_with(vcx, |wb, _| (wb.state.display(at), wb.path.clone()))
+        .unwrap();
+    assert_eq!(shown.as_deref(), Some("secret"));
+    assert_eq!(has.as_deref(), Some(file.as_path()));
+
+    // Saved from the window it is still encrypted.
+    let _ = first.update(vcx, |wb, window, cx| {
+        wb.state.set_cell(at, "changed").unwrap();
+        wb.save(false, window, cx).detach();
+    });
+    vcx.run_until_parked();
+    assert!(matches!(
+        axcel_io::load(&file),
+        Err(axcel_io::Error::Encrypted)
+    ));
+    let saved = axcel_io::load_with_password(&file, "right").unwrap().book;
+    assert_eq!(saved.input(sheet, at).as_deref(), Some("changed"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

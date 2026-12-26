@@ -2,6 +2,8 @@
 //! rewriting the ones a formula holds, for a renamed table or column, for
 //! the form files store, or for plain cell references when a table goes.
 
+use std::borrow::Cow;
+
 use super::StructuredRef;
 use super::parse::{Token, tokenize};
 
@@ -126,6 +128,42 @@ pub fn map_structured(src: &str, f: &mut dyn FnMut(&StructuredRef) -> Option<Str
     }
     out.push_str(&src[copied..]);
     out
+}
+
+/// `src` with `[]` after each table's name that stands alone, `is_table`
+/// telling which names are tables'. Text with a LET or a LAMBDA, whose own
+/// names may be spelled as a table's, is left as it is.
+pub fn with_table_brackets<'a>(src: &'a str, is_table: &dyn Fn(&str) -> bool) -> Cow<'a, str> {
+    let body = src.strip_prefix('=').unwrap_or(src);
+    let Ok(tokens) = tokenize(body) else {
+        return Cow::Borrowed(src);
+    };
+    let ident = |t: &Token, names: [&str; 2]| match t {
+        Token::Ident(name) => names.iter().any(|n| name.eq_ignore_ascii_case(n)),
+        _ => false,
+    };
+    if tokens.iter().any(|(t, ..)| ident(t, ["LET", "LAMBDA"])) {
+        return Cow::Borrowed(src);
+    }
+    let mut ends = Vec::new();
+    for (i, (token, _, end)) in tokens.iter().enumerate() {
+        let Token::Ident(name) = token else { continue };
+        let taken = matches!(
+            tokens.get(i + 1),
+            Some((Token::Bracket(_) | Token::LParen | Token::Hash, ..))
+        ) || i > 0 && matches!(tokens[i - 1].0, Token::Sheet(_));
+        if !taken && is_table(name) {
+            ends.push(end + (src.len() - body.len()));
+        }
+    }
+    if ends.is_empty() {
+        return Cow::Borrowed(src);
+    }
+    let mut out = src.to_owned();
+    for end in ends.into_iter().rev() {
+        out.insert_str(end, "[]");
+    }
+    Cow::Owned(out)
 }
 
 /// Formula text with its structured references in the form files store:

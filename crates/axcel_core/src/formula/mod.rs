@@ -23,7 +23,9 @@ pub use catalog::{Category, FunctionInfo, function_info, functions};
 pub use legacy::{NameIsMany, with_implicit_intersections};
 pub use locale::FormulaLocale;
 pub use shared::{SharedTree, may_be_copy};
-pub use structured::{map_structured, rename_in_structured, structured_to_file};
+pub use structured::{
+    map_structured, rename_in_structured, structured_to_file, with_table_brackets,
+};
 
 pub(crate) use eval::wildcard_span;
 pub use eval::{

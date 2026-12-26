@@ -49,6 +49,7 @@ mod error_fix;
 mod evaluate;
 use deps::{FastMap, FastSet};
 use rich::rich_content;
+pub use rich::text_input;
 mod derived;
 mod drawings;
 mod duplicates;
@@ -724,6 +725,11 @@ pub struct Book {
     calc: calc::Calc,
     /// When and how formulas are recalculated.
     settings: calc::CalcSettings,
+    /// The password the book's file is encrypted with (see
+    /// [`Book::open_password`]).
+    open_password: Option<Arc<str>>,
+    /// Those it had before, which a file it is saved into may still have.
+    past_passwords: Vec<Arc<str>>,
     /// How formulas are shown and typed: `B2` or `R2C2`.
     ref_style: crate::RefStyle,
     /// Numbers are stored as their cells' formats show them: Excel's
@@ -799,6 +805,8 @@ impl Book {
             names: Vec::new(),
             calc: calc::Calc::default(),
             settings: calc::CalcSettings::default(),
+            open_password: None,
+            past_passwords: Vec::new(),
             ref_style: crate::RefStyle::A1,
             precision_as_displayed: false,
             active_sheet: None,
@@ -1461,6 +1469,13 @@ impl Book {
         at: CellRef,
         input: &str,
     ) -> Result<(), FormulaError> {
+        let bracketed;
+        let input = if self.tables.is_empty() {
+            input
+        } else {
+            bracketed = self.with_bare_tables(sheet, input).into_owned();
+            bracketed.as_str()
+        };
         let addr = Addr { sheet, at };
         let entered = self.signed_formula(input);
         let input = entered.as_deref().unwrap_or(input);
@@ -1638,6 +1653,19 @@ impl Book {
         })
     }
 
+    /// A formula with the tables it names without brackets given them:
+    /// `=ROWS(Sales)` reads `Sales[]`, which is how files say it, so that
+    /// it follows the table as every other reference to it does. A name
+    /// defined in the book, or a LET or LAMBDA's own, comes first.
+    fn with_bare_tables<'a>(&self, sheet: SheetId, input: &'a str) -> Cow<'a, str> {
+        if self.tables.is_empty() || !input.starts_with('=') {
+            return Cow::Borrowed(input);
+        }
+        formula::with_table_brackets(input, &|name| {
+            self.table_named(name).is_some() && self.name_expr(sheet, name).is_none()
+        })
+    }
+
     /// Content for `input`, storing a formula with a syntax error as text.
     fn lenient_content(&self, input: &str) -> Option<(Content, Option<NumberFormat>)> {
         self.content_of(input)
@@ -1679,6 +1707,13 @@ impl Book {
     /// shares its tree, and anything else is parsed (see
     /// [`Book::lenient_content`]).
     fn write_input(&mut self, addr: Addr, input: &str) {
+        let bracketed;
+        let input = if self.tables.is_empty() {
+            input
+        } else {
+            bracketed = self.with_bare_tables(addr.sheet, input).into_owned();
+            bracketed.as_str()
+        };
         let content = match self.copy_of_neighbour(addr, input) {
             Some(copy) => Some((Content::Copy(Box::new(copy)), None)),
             None => self.lenient_content(input),
@@ -1726,6 +1761,29 @@ impl Book {
         if self.precision_as_displayed {
             self.store_as_displayed(addr);
         }
+    }
+
+    // ---- Password to open --------------------------------------------------
+
+    /// The password that opens the book's file: what the file it came from
+    /// was opened with, and what the files it is saved to are encrypted
+    /// with, its recovery copies among them.
+    pub fn open_password(&self) -> Option<&str> {
+        self.open_password.as_deref()
+    }
+
+    /// The passwords a file of the book's may have: its own, then those it
+    /// had before, the latest first.
+    pub fn file_passwords(&self) -> impl Iterator<Item = &str> {
+        let past = self.past_passwords.iter().rev();
+        self.open_password.iter().chain(past).map(|p| &**p)
+    }
+
+    /// Encrypts the book with `password` from the next save on, or, for
+    /// `None` or an empty one, no more.
+    pub fn set_open_password(&mut self, password: Option<&str>) {
+        self.past_passwords.extend(self.open_password.take());
+        self.open_password = password.filter(|p| !p.is_empty()).map(Arc::from);
     }
 
     // ---- Date system -------------------------------------------------------
@@ -1804,6 +1862,10 @@ impl Book {
                 Some(format) => format.format_in(*n, self.date_system),
                 None => crate::entry::general_shown(*n),
             },
+            CellValue::Text(t) => self
+                .format_at(sheet, at)
+                .and_then(|f| f.shown_text(t))
+                .unwrap_or_else(|| t.clone()),
             other => other.to_string(),
         })
     }

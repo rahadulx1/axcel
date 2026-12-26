@@ -720,4 +720,31 @@ mod tests {
             assert_eq!(show(&book, s, cell), shown, "{formula}");
         }
     }
+
+    #[test]
+    fn a_table_named_without_brackets_is_its_data() {
+        let mut book = Book::new();
+        let s = sales(&mut book);
+        let name = book.tables()[0].name.clone();
+        let rows = book.tables()[0].data_range().unwrap().rows();
+        book.set_input(s, at("H1"), &format!("=ROWS({name})"))
+            .unwrap();
+        assert_eq!(show(&book, s, "H1"), rows.to_string());
+        assert_eq!(
+            book.input(s, at("H1")).as_deref(),
+            Some(format!("=ROWS({name}[])").as_str()),
+            "as files have it"
+        );
+        // Case does not matter, and a quoted text is no table.
+        book.apply(&[(
+            s,
+            at("H2"),
+            format!("=ROWS({})&\"{name}\"", name.to_lowercase()),
+        )]);
+        assert_eq!(show(&book, s, "H2"), format!("{rows}{name}"));
+        // A LET's own name comes first.
+        book.set_input(s, at("H3"), &format!("=LET({name},7,{name}+1)"))
+            .unwrap();
+        assert_eq!(show(&book, s, "H3"), "8");
+    }
 }

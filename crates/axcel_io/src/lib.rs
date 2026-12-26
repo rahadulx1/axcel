@@ -12,6 +12,7 @@ mod cells;
 mod charts;
 mod compare;
 mod conditional;
+mod crypto;
 mod data_tables;
 pub mod delimited;
 mod ignored_errors;
@@ -73,8 +74,11 @@ pub enum Error {
     /// as a zip bomb is.
     PackageTooLarge(PackageLimit),
     /// The workbook is encrypted with a password to open it: an OLE
-    /// compound file holding an `EncryptedPackage`, not a zip.
+    /// compound file holding an `EncryptedPackage`, not a zip. It opens
+    /// with [`load_with_password`].
     Encrypted,
+    /// The password given does not open the workbook.
+    WrongPassword,
     /// The file is an Excel 97-2003 workbook under another extension.
     LegacyWorkbook,
     /// The file is neither a zip package nor a compound file: damaged, or
@@ -103,10 +107,10 @@ impl fmt::Display for Error {
                 )
             }
             Self::PackageTooLarge(limit) => write!(f, "{limit}"),
-            Self::Encrypted => f.write_str(
-                "the workbook is encrypted with a password, which axcel can't open yet; remove \
-                 the password in Excel and open it again",
-            ),
+            Self::Encrypted => {
+                f.write_str("the workbook is encrypted, and opens only with its password")
+            }
+            Self::WrongPassword => f.write_str("the password is not correct"),
             Self::LegacyWorkbook => f.write_str(
                 "the file is an Excel 97-2003 workbook with an .xlsx name; rename it to .xls to \
                  open it",
@@ -224,6 +228,19 @@ pub fn load(path: &Path) -> Result<Loaded, Error> {
     }
 }
 
+/// Like [`load`], for a workbook encrypted with `password`. The book keeps
+/// it, so that saving encrypts the file again.
+pub fn load_with_password(path: &Path, password: &str) -> Result<Loaded, Error> {
+    let format = Format::from_path(path)?;
+    if !matches!(format, Format::Xlsx | Format::Xlsm) || !is_encrypted(path)? {
+        return load(path);
+    }
+    let package = crypto::decrypt(&std::fs::read(path)?, password)?;
+    let mut loaded = read_archive(archive::Archive::from_bytes(package)?)?;
+    loaded.book.set_open_password(Some(password));
+    Ok(loaded)
+}
+
 /// Reads a delimited file's `bytes` with the import prompt's `options`
 /// into a one-sheet book named after the file at `path`.
 pub fn load_delimited(
@@ -261,12 +278,16 @@ fn is_encrypted(path: &Path) -> Result<bool, Error> {
     if !is_compound_file(path)? {
         return Ok(false);
     }
-    let bytes = std::fs::read(path)?;
+    Ok(holds_encrypted_package(&std::fs::read(path)?))
+}
+
+/// Whether `bytes` are an encrypted Office document.
+fn holds_encrypted_package(bytes: &[u8]) -> bool {
     let name: Vec<u8> = "EncryptedPackage"
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .collect();
-    Ok(bytes.windows(name.len()).any(|w| w == name.as_slice()))
+    bytes.starts_with(&COMPOUND_FILE) && bytes.windows(name.len()).any(|w| w == name.as_slice())
 }
 
 /// Writes a CSV or xlsx file, chosen by extension. CSV holds one sheet, so
@@ -340,8 +361,22 @@ pub fn save_with(
                 .iter()
                 .any(Option::is_some)
                 .then(|| std::fs::read(source.unwrap_or(path)).ok())
-                .flatten()
-                .filter(|bytes| package::is_package(bytes));
+                .flatten();
+            let original = match original {
+                // What an encrypted file holds is not dropped for want of
+                // its password: another program may have changed it.
+                Some(bytes) if holds_encrypted_package(&bytes) => {
+                    let mut opened = Err(Error::Encrypted);
+                    for password in book.file_passwords() {
+                        opened = crypto::decrypt(&bytes, password);
+                        if !matches!(opened, Err(Error::WrongPassword)) {
+                            break;
+                        }
+                    }
+                    Some(opened?)
+                }
+                original => original.filter(|bytes| package::is_package(bytes)),
+            };
             let merged = original.is_some();
             // A sheet from the file whose notes and threads did not change
             // keeps the file's comment parts as they were.
@@ -368,7 +403,11 @@ pub fn save_with(
             let package = marks.apply(&package)?;
             let package = package::drawings::apply(package, book, original.as_deref())?;
             let package = package::pivots::apply(package, book)?;
-            sheet_data::restore(&package, rows)?
+            let package = sheet_data::restore(&package, rows)?;
+            match book.open_password() {
+                Some(password) => crypto::encrypt(&package, password)?,
+                None => package,
+            }
         }
     };
     replace_file(path, &bytes)
@@ -828,6 +867,11 @@ fn read_package(path: &Path) -> Result<Loaded, Error> {
         }
         Err(e) => return Err(e),
     };
+    read_archive(archive)
+}
+
+/// Reads the workbook an opened package holds.
+fn read_archive(archive: Archive) -> Result<Loaded, Error> {
     let mut report = LoadReport::new();
     let file_sheets = names::workbook_sheets(&archive)?;
     if file_sheets.is_empty() {

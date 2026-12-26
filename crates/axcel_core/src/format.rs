@@ -919,6 +919,20 @@ impl NumberFormat {
         self.0.sections.first().is_some_and(Section::is_text)
     }
 
+    /// What the format's text section makes of `text`: `ID x7` for `x7`
+    /// in `"ID "@`, nothing for any text in `0;;;`. `None` when it shows
+    /// as it is, which includes a section that only pads it, as those of
+    /// the accounting formats do.
+    pub fn shown_text(&self, text: &str) -> Option<String> {
+        let sections = &self.0.sections;
+        let section = match sections.get(3) {
+            Some(fourth) => fourth,
+            None => sections.last().filter(|s| s.is_text())?,
+        };
+        let shown = with_literals(section, text).text;
+        (shown.trim() != text.trim()).then_some(shown)
+    }
+
     /// Formats a number for display, dates in the 1900 date system.
     pub fn format(&self, n: f64) -> String {
         self.format_in(n, DateSystem::From1900)
@@ -2389,6 +2403,21 @@ mod tests {
             "a text section alone is not"
         );
         assert!(!NumberFormat::new("General").is_text());
+    }
+
+    #[test]
+    fn text_sections_show_text() {
+        let t = |code: &str, text: &str| NumberFormat::new(code).shown_text(text);
+        assert_eq!(t("\"ID \"@", "x7").as_deref(), Some("ID x7"));
+        assert_eq!(t("0;-0;0;\"<\"@\">\"", "a").as_deref(), Some("<a>"));
+        assert_eq!(t("0;-0;0;\"text\"", "a").as_deref(), Some("text"));
+        assert_eq!(t("0;-0;0;", "hidden").as_deref(), Some(""));
+        assert_eq!(t(";;;", "hidden").as_deref(), Some(""));
+        for code in ["General", "@", "0.00", "0;-0", "0;-0;0", "m/d/yyyy"] {
+            assert_eq!(t(code, "a"), None, "{code}");
+        }
+        let accounting = "_(* #,##0_);_(* (#,##0);_(* \"-\"_);_(@_)";
+        assert_eq!(t(accounting, "a"), None, "padding alone");
     }
 
     #[test]

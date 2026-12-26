@@ -125,7 +125,7 @@ fn protection_made_in_a_book_round_trips() {
 
 #[test]
 fn encrypted_old_and_damaged_files_each_say_what_they_are() {
-    // Encrypted with msoffcrypto-tool, password "axcel".
+    // Encrypted with msoffcrypto-tool, password "zcel".
     let encrypted = axcel_io::load(&fixture("encrypted.xlsx")).unwrap_err();
     assert!(
         matches!(encrypted, axcel_io::Error::Encrypted),
@@ -143,4 +143,67 @@ fn encrypted_old_and_damaged_files_each_say_what_they_are() {
     assert!(matches!(bad, axcel_io::Error::Corrupt(_)), "{bad}");
     // The real .xls still opens.
     assert!(axcel_io::load(&fixture("values.xls")).is_ok());
+}
+
+#[test]
+fn an_encrypted_workbook_opens_with_its_password_and_stays_encrypted() {
+    let source = fixture("encrypted.xlsx");
+    let wrong = axcel_io::load_with_password(&source, "axcel").unwrap_err();
+    assert!(matches!(wrong, axcel_io::Error::WrongPassword), "{wrong}");
+    let mut book = axcel_io::load_with_password(&source, "zcel").unwrap().book;
+    assert_eq!(book.open_password(), Some("zcel"));
+    let s = book.first_sheet();
+    let kept: Vec<_> = book
+        .inputs_in(s, book.used_range(s).unwrap())
+        .into_iter()
+        .map(|(at, v)| (at, v.into_owned()))
+        .collect();
+    assert!(!kept.is_empty());
+
+    // Saved into the file it came from, and once more over itself.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved.xlsx");
+    book.set_input(s, "J20".parse().unwrap(), "added").unwrap();
+    axcel_io::save_as(&book, s, &path, Some(&source)).unwrap();
+    axcel_io::save(&book, s, &path).unwrap();
+    assert!(matches!(
+        axcel_io::load(&path),
+        Err(axcel_io::Error::Encrypted)
+    ));
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(
+        !bytes.windows(4).any(|w| w == b"PK\x03\x04"),
+        "no plain zip"
+    );
+    let mut again = axcel_io::load_with_password(&path, "zcel").unwrap().book;
+    for (at, v) in &kept {
+        assert_eq!(again.input(s, *at).as_deref(), Some(v.as_str()));
+    }
+    assert_eq!(
+        again.input(s, "J20".parse().unwrap()).as_deref(),
+        Some("added")
+    );
+
+    // Another password takes its place, and without one it is an ordinary
+    // file again.
+    again.set_open_password(Some("new"));
+    axcel_io::save(&again, s, &path).unwrap();
+    assert!(axcel_io::load_with_password(&path, "zcel").is_err());
+    assert!(axcel_io::load_with_password(&path, "new").is_ok());
+    again.set_open_password(None);
+    axcel_io::save(&again, s, &path).unwrap();
+    let plain = axcel_io::load(&path).unwrap().book;
+    assert_eq!(
+        plain.input(s, "J20".parse().unwrap()).as_deref(),
+        Some("added")
+    );
+
+    // A file someone else encrypted meanwhile is not overwritten unread.
+    let mut other = plain.clone();
+    other.set_open_password(Some("other"));
+    axcel_io::save(&other, s, &path).unwrap();
+    assert!(matches!(
+        axcel_io::save(&plain, s, &path),
+        Err(axcel_io::Error::Encrypted)
+    ));
 }

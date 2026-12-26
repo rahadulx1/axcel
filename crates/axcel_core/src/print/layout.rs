@@ -672,6 +672,12 @@ impl Painter<'_> {
             {
                 CellValue::Text(format_general(*n))
             }
+            CellValue::Text(t) => CellValue::Text(
+                self.book
+                    .format_at(self.sheet, at)
+                    .and_then(|f| f.shown_text(t))
+                    .unwrap_or_else(|| t.clone()),
+            ),
             CellValue::Error(_) => match self.setup.errors {
                 PrintErrors::Displayed => value.clone(),
                 PrintErrors::Blank => return None,

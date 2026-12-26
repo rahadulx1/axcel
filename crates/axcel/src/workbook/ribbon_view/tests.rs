@@ -958,6 +958,7 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("axcel::ResolveComment", "the cell's context menu"),
     ("axcel::RemovePivot", "the PivotTable's context menu"),
     ("axcel::PivotValueSettings", "the PivotTable's context menu"),
+    ("axcel::EncryptWithPassword", "File > Info"),
 ];
 
 #[test]
