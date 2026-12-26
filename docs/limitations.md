@@ -154,8 +154,8 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   to rebuild. Indexed rich-text run colours are written back as RGB.
   Phonetic guides are kept but not shown; their font becomes the
   workbook's first, and a cell's flag to show them is dropped.
-- **Encrypted workbooks** (password to open) are refused with a message.
-  An `.xls` file renamed to `.xlsx` is refused with a message to rename it.
+- **Encrypted workbooks** open with their password when they are `.xlsx`
+  or `.xlsm`; an encrypted `.xls` or `.xlsb` does not. An `.xls` file renamed to `.xlsx` is refused with a message to rename it.
 - **Very large packages** are refused: more than 100,000 zip entries, more
   than 4 GiB uncompressed, or an entry with an extreme compression ratio.
 - **CSV import** asks for the encoding, delimiter, decimal and thousands
@@ -176,11 +176,7 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   may round a time that ends in exactly half a second to the other
   second. Every known difference is in
   `crates/axcel_core/src/entry/oracle/known.txt`.
-- **Fraction number formats by built-in id** (12, 13, 69, 70) show as
-  General. Typing into a Text-format cell does not store the entry as
-  text. A format's text section (`"ID "@`, the fourth section of an
-  accounting format) is not applied to text: a cell with text shows it
-  as it is. The system's long date and time (`[$-F800]`, `[$-F400]`)
+- **System date formats.** The system's long date and time (`[$-F800]`, `[$-F400]`)
   show in the English (United States) patterns, whatever the computer's
   settings.
 
@@ -219,8 +215,8 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   arrow does not follow it. One press draws at most 2,000 arrows. Trace
   Error follows one path. The arrows' colours and sizes are axcel's, not
   measured in Excel.
-  A table named without brackets (`=ROWS(Sales)`) is not understood by
-  formulas at all yet, so it has no precedents either. References to
+  A table named without brackets (`=ROWS(Sales)`) is shown as `Sales[]`.
+  References to
   other workbooks are not listed.
 - **Goal Seek** has no Step and Pause in its status, as a search is done
   before it shows. Of 60 searches

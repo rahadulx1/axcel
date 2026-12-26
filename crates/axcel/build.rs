@@ -44,9 +44,9 @@ fn windows_resources() {
     let mut res = winresource::WindowsResource::new();
     // The first icon in the file is the one Explorer shows for the exe.
     res.set_icon("../../assets/icon/axcel.ico")
-        .set("ProductName", "axcel")
-        .set("FileDescription", "axcel spreadsheet")
-        .set("CompanyName", "axcel contributors")
+        .set("ProductName", "Axcel")
+        .set("FileDescription", "Axcel")
+        .set("CompanyName", "The Axcel Authors")
         .set("LegalCopyright", "MIT OR Apache-2.0")
         .set("OriginalFilename", "axcel.exe")
         .set("InternalName", "axcel");

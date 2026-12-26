@@ -40,7 +40,7 @@ const BUTTON_MIN_W: f32 = 64.;
 /// The mark at the left of the message, as large as Excel's icon.
 const MARK: f32 = 32.;
 /// What the title row says: Excel's says "Microsoft Excel".
-const TITLE: &str = "axcel";
+const TITLE: &str = "Axcel";
 
 /// Has axcel draw the questions it asks, where the system's box is not
 /// one a screen reader can work.
