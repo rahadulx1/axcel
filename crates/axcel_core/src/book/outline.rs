@@ -20,7 +20,7 @@ use std::ops::RangeInclusive;
 
 use super::deps::FastMap;
 use super::{Book, Grid};
-use crate::{Axis, CellRange, LineEdit, SheetId};
+use crate::{Axis, CellRange, LineEdit, LinesMap, SheetId};
 
 /// The deepest level a row or column can have: seven groups, which with
 /// the lines in no group makes the eight levels Excel's buttons show.
@@ -303,6 +303,117 @@ impl Lines<'_> {
         {
             self.outline.collapsed.insert(line);
         }
+    }
+
+    /// Marks the lines that come to summarise a hidden group as each of
+    /// `edits`, deletions from the last up, closes the gap. The marks are
+    /// where the lines were before all of them.
+    fn deleted(&mut self, edits: &[LineEdit]) {
+        let gone: Vec<(u32, u32)> = edits
+            .iter()
+            .rev()
+            .map(|e| (e.start, e.start + e.count))
+            .collect();
+        // The first line left at `line` or after it.
+        let left = |mut line: u32| {
+            let mut i = gone.partition_point(|(_, end)| *end <= line);
+            while let Some((start, end)) = gone.get(i)
+                && *start <= line
+            {
+                line = *end;
+                i += 1;
+            }
+            line
+        };
+        for edit in edits {
+            let Some(before) = edit.start.checked_sub(1) else {
+                continue;
+            };
+            let after = left(edit.start);
+            let (summary, mut line) = match self.outline.summary_before {
+                true => (before, after),
+                false => (after, before),
+            };
+            let depth = self.outline.level(summary) + 1;
+            if self.outline.level(line) < depth {
+                continue;
+            }
+            // The group goes away from the gap. Above it lines are as they
+            // were; below it the deletions made before this one count.
+            let hidden = loop {
+                if !self.hidden.contains(&line) {
+                    break false;
+                }
+                let next = match self.outline.summary_before {
+                    true => Some(left(line + 1)).filter(|l| *l < self.size),
+                    false => line.checked_sub(1),
+                };
+                match next {
+                    Some(next) if self.outline.level(next) >= depth => line = next,
+                    _ => break true,
+                }
+            };
+            if hidden && summary < self.size {
+                self.outline.collapsed.insert(summary);
+            }
+        }
+    }
+
+    /// Opens the groups that lines put in by `edits`, insertions from the
+    /// first down, join. Returns the new lines to mark collapsed and the
+    /// levels of the new lines, both where they end up.
+    fn inserted(&mut self, edits: &[LineEdit]) -> (Vec<u32>, Vec<(u32, u8)>) {
+        let mut levels = Vec::new();
+        // For each insertion, the line it was before, and whether the last
+        // of its lines, which then leads the group after it, is marked.
+        let mut made: Vec<(u32, bool)> = Vec::with_capacity(edits.len());
+        let mut count = 0;
+        let mut runs: [Option<(u32, u32)>; MAX_OUTLINE_LEVEL as usize + 1] = Default::default();
+        for edit in edits {
+            let at = edit.start - count;
+            count += edit.count;
+            let before = at.checked_sub(1);
+            let level = before.map_or(0, |l| self.outline.level(l));
+            if let Some(before) = before
+                && level > 0
+            {
+                levels.extend((edit.start..edit.start + edit.count).map(|l| (l, level)));
+                for depth in 1..=level.min(MAX_OUTLINE_LEVEL) {
+                    let known = &mut runs[usize::from(depth)];
+                    let run = match *known {
+                        Some(run) if (run.0..=run.1).contains(&before) => run,
+                        _ => self.outline.run_at(before, depth),
+                    };
+                    *known = Some(run);
+                    // Lines put in before the group lead it now.
+                    let led = made.partition_point(|(line, _)| *line <= run.0);
+                    match led.checked_sub(1).map(|i| &mut made[i]) {
+                        Some((line, marked))
+                            if self.outline.summary_before && *line == run.0 =>
+                        {
+                            *marked = false;
+                        }
+                        _ => {
+                            if let Some(summary) = self.outline.summary_of(run, self.size) {
+                                self.outline.collapsed.remove(&summary);
+                            }
+                        }
+                    }
+                }
+            }
+            let leads = self.outline.summary_before
+                && at < self.size
+                && self.outline.level(at) > level
+                && self.all_hidden((at, self.outline.run_at(at, level + 1).1));
+            made.push((at, leads));
+        }
+        let marked = made
+            .iter()
+            .zip(edits)
+            .filter(|((_, marked), _)| *marked)
+            .map(|(_, edit)| edit.start + edit.count - 1)
+            .collect();
+        (marked, levels)
     }
 
     fn group(&mut self, range: RangeInclusive<u32>) -> Result<(), OutlineError> {
@@ -1066,36 +1177,38 @@ impl Book {
 /// Moves the groups along the edited axis for lines inserted or deleted.
 /// Inserted lines join the groups of the line before them, showing, which
 /// opens those groups; a line that comes to summarise a hidden group after
-/// a deletion is marked collapsed. Called once the hidden lines have
-/// moved.
-pub(super) fn shift_lines(grid: &mut Grid, edit: &LineEdit) {
-    let mut lines = lines(grid, edit.axis);
-    let outline = &mut *lines.outline;
+/// a deletion is marked collapsed. `edits` are made one after another, and
+/// `moves` is what they do together; the lines hidden are still where they
+/// were.
+///
+/// Edits made together come in order (see `LineRuns`), so what one of them
+/// finds on the side the next ones are on is as it was before them all.
+/// That lets every mark be told from the groups as they were, and the
+/// groups move once, however many the edits are.
+pub(super) fn shift_lines(grid: &mut Grid, edits: &[LineEdit], moves: &impl LinesMap) {
+    let mut lines = lines(grid, moves.axis());
+    if lines.outline.levels.is_empty() && lines.outline.collapsed.is_empty() {
+        return;
+    }
+    let (marked, levels) = match edits.first() {
+        Some(first) if first.insert => lines.inserted(edits),
+        Some(_) => {
+            lines.deleted(edits);
+            Default::default()
+        }
+        None => return,
+    };
+    let outline = lines.outline;
     outline.levels = std::mem::take(&mut outline.levels)
         .into_iter()
-        .filter_map(|(line, level)| Some((edit.map_line(line)?, level)))
+        .filter_map(|(line, level)| Some((moves.line(line)?, level)))
+        .chain(levels)
         .collect();
     outline.collapsed = std::mem::take(&mut outline.collapsed)
         .into_iter()
-        .filter_map(|line| edit.map_line(line))
+        .filter_map(|line| moves.line(line))
+        .chain(marked)
         .collect();
-    let (start, end) = (edit.start, edit.start + edit.count);
-    if edit.insert {
-        let level = start.checked_sub(1).map_or(0, |l| outline.level(l));
-        if level > 0 {
-            outline.levels.extend((start..end).map(|l| (l, level)));
-            lines.showing(start..end);
-        }
-        for line in start..end {
-            lines.settle(line);
-        }
-    } else if lines.outline.summary_before {
-        if let Some(before) = start.checked_sub(1) {
-            lines.settle(before);
-        }
-    } else {
-        lines.settle(start);
-    }
 }
 
 /// The order Excel sorts grouped rows in: each outermost group moves as
@@ -1650,5 +1763,76 @@ mod tests {
         book.undo_sort(undo);
         assert_eq!(column(&book), values);
         assert_eq!(rows(&book), "1:1 2:1 4:1h 5:1h 6:0c");
+    }
+
+    /// Rows put in or taken out together leave the groups, their marks and
+    /// the hidden rows as the same edits do one at a time.
+    #[test]
+    fn groups_moved_in_one_pass_end_up_as_in_turn() {
+        use crate::book::spatial::tests::Rng;
+        for seed in 1..=1500u64 {
+            let mut rng = Rng::new(seed);
+            let mut book = Book::new();
+            let last = CellRef::new(45, 0);
+            book.set_input(S, last, "end").unwrap();
+            let before = rng.below(2) == 0;
+            let mut levels = Vec::new();
+            let mut row = rng.below(3);
+            while row < 40 {
+                let (len, level) = (1 + rng.below(5), rng.below(4) as u8);
+                if level > 0 {
+                    levels.extend((row..row + len).map(|r| (r, level)));
+                }
+                row += len;
+            }
+            book.set_outline(S, Axis::Rows, None, &levels, Some(before))
+                .unwrap();
+            let mut row = 0;
+            while row < 40 {
+                let len = 1 + rng.below(6);
+                if rng.below(2) == 0 {
+                    for r in row..row + len {
+                        book.set_row_hidden(S, r, true);
+                    }
+                }
+                row += len;
+            }
+            if let Some(grid) = book.grid_mut(S) {
+                for _ in 0..rng.below(8) {
+                    grid.outline.rows.collapsed.insert(rng.below(42));
+                }
+            }
+            let insert = rng.below(2) == 0;
+            let mut edits = Vec::new();
+            let mut row = rng.below(4);
+            while row < 42 {
+                let count = 1 + rng.below(3);
+                edits.push(LineEdit {
+                    axis: Axis::Rows,
+                    start: row,
+                    count,
+                    insert,
+                });
+                row += count + rng.below(6);
+            }
+            if !insert {
+                edits.reverse();
+            }
+            let mut turns = book.clone();
+            book.edit_lines_together(S, edits.clone()).unwrap();
+            for edit in &edits {
+                turns.edit_lines(S, *edit).unwrap();
+            }
+            let look = |book: &Book| {
+                let grid = book.grid(S).unwrap();
+                let rows = &grid.outline.rows;
+                (
+                    rows.levels.clone(),
+                    rows.collapsed.clone(),
+                    grid.hidden_rows.clone(),
+                )
+            };
+            assert_eq!(look(&book), look(&turns), "seed {seed}: {edits:?}");
+        }
     }
 }

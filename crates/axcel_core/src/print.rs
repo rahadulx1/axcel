@@ -21,7 +21,7 @@ pub use job::{JobPart, PrintWhat, job_page, job_pages, part_context, print_job};
 pub use layout::{ApproxMeasure, Dash, Font, Item, Measure, PageLayout, Rect, Region, layout_page};
 pub use paginate::{Geometry, Page, Pagination, paginate, paginate_with};
 
-use crate::{CellRange, CellRef, LineEdit, MAX_COLS, MAX_ROWS, column_name};
+use crate::{CellRange, CellRef, LinesMap, MAX_COLS, MAX_ROWS, column_name};
 
 /// Points to the inch.
 pub const POINTS_PER_INCH: f32 = 72.;
@@ -282,26 +282,26 @@ impl PageSetup {
     /// The setup after rows or columns were inserted or deleted: the print
     /// area, titles and breaks follow the cells they named, and go when
     /// those cells go.
-    pub fn after(&self, edit: &LineEdit) -> Self {
+    pub(crate) fn after(&self, moves: &impl LinesMap) -> Self {
         let mut next = self.clone();
         next.print_area = self
             .print_area
             .iter()
-            .filter_map(|r| edit.map_range(*r))
+            .filter_map(|r| moves.range(*r))
             .collect();
         let span = |span: Option<(u32, u32)>, axis| match span {
-            Some((lo, hi)) if edit.axis == axis => edit.map_span(lo, hi),
+            Some((lo, hi)) if moves.axis() == axis => moves.span(lo, hi),
             other => other,
         };
         next.title_rows = span(self.title_rows, crate::Axis::Rows);
         next.title_cols = span(self.title_cols, crate::Axis::Cols);
         let breaks = |breaks: &BTreeSet<u32>, axis| -> BTreeSet<u32> {
-            if edit.axis != axis {
+            if moves.axis() != axis {
                 return breaks.clone();
             }
             breaks
                 .iter()
-                .filter_map(|&b| edit.map_line(b))
+                .filter_map(|&b| moves.line(b))
                 .filter(|&b| b > 0)
                 .collect()
         };
@@ -524,7 +524,7 @@ pub const LAST_ROW: u32 = MAX_ROWS - 1;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Axis;
+    use crate::{Axis, LineEdit};
 
     fn r(s: &str) -> CellRange {
         parse_range(s).unwrap()

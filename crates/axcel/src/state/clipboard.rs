@@ -1170,13 +1170,38 @@ impl GridState {
         let known = self
             .book
             .known_trees(sheet, source_cells.iter().map(|(_, input)| input));
-        let rows: Vec<(CellRef, u32)> = origins
+        // Past the last cell copied there is nothing to paste, and past the
+        // last cell in use where it lands nothing to clear, so a copy of
+        // whole rows, columns or the sheet goes no further than that.
+        let start = clip.source.start;
+        let copied = source_cells.iter().fold(None, |last, (at, _)| {
+            let (row, col) = last.unwrap_or((at.row, at.col));
+            Some((row.max(at.row), col.max(at.col)))
+        });
+        let used = book.used_range(sheet).map(|range| range.end);
+        let last_needed = |origin: CellRef| {
+            let cleared = used
+                .filter(|used| used.row >= origin.row && used.col >= origin.col)
+                .map(|used| {
+                    (
+                        start.row + (used.row - origin.row),
+                        start.col + (used.col - origin.col),
+                    )
+                });
+            let (row, col) = match (copied, cleared) {
+                (Some(a), Some(b)) => (a.0.max(b.0), a.1.max(b.1)),
+                (a, b) => a.or(b)?,
+            };
+            Some((row.min(clip.source.end.row), col.min(clip.source.end.col)))
+        };
+        let rows: Vec<(CellRef, u32, u32)> = origins
             .iter()
-            .flat_map(|o| (clip.source.start.row..=clip.source.end.row).map(|r| (*o, r)))
+            .filter_map(|o| last_needed(*o).map(|(row, col)| (*o, row, col)))
+            .flat_map(|(o, row, col)| (start.row..=row).map(move |r| (o, r, col)))
             .collect();
-        let columns = clip.source.start.col..=clip.source.end.col;
         let paste_row = |origin: CellRef,
                          from_row: u32,
+                         last_col: u32,
                          edits: &mut Vec<(SheetId, CellRef, CellInput)>| {
             let Some(row) = origin
                 .row
@@ -1187,7 +1212,7 @@ impl GridState {
             };
             let first = source_cells.partition_point(|(at, _)| at.row < from_row);
             let mut cells = source_cells[first..].iter().peekable();
-            for from_col in columns.clone() {
+            for from_col in start.col..=last_col {
                 let from = CellRef::new(from_row, from_col);
                 let col = u64::from(origin.col) + u64::from(from.col - clip.source.start.col);
                 let input = cells.next_if(|(at, _)| *at == from).map(|(_, input)| input);
@@ -1279,8 +1304,8 @@ impl GridState {
         };
         joined(in_parts(&rows, ROWS_AT_ONCE, thread_count(), |rows| {
             let mut edits = Vec::new();
-            for &(origin, from_row) in rows {
-                paste_row(origin, from_row, &mut edits);
+            for &(origin, from_row, last_col) in rows {
+                paste_row(origin, from_row, last_col, &mut edits);
             }
             edits
         }))
@@ -1522,6 +1547,65 @@ mod tests {
         s.paste(text.as_deref());
         assert_eq!(s.cells_held(), 1 + 2 * rows);
         assert_eq!(s.input(at("D1048576")).as_deref(), Some("7"));
+    }
+
+    /// A copy of the whole sheet pastes as far as either sheet holds
+    /// something, not over its 17 billion cells, and its blanks clear what
+    /// they land on wherever that is.
+    #[test]
+    fn a_whole_sheet_pastes_over_cells_further_than_its_own() {
+        let mut s = state();
+        s.set_cell(at("B2"), "7").unwrap();
+        s.set_cell(at("C3"), "=B2*2").unwrap();
+        s.select_all();
+        let text = s.copy(false);
+        let clip = s.clip().cloned();
+        s.add_sheet();
+        for (cell, input) in [("A1", "x"), ("B2", "x"), ("AZ5", "x"), ("D90000", "x")] {
+            s.set_cell(at(cell), input).unwrap();
+        }
+        s.select_all();
+        let start = std::time::Instant::now();
+        s.paste(text.as_deref());
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert_eq!(s.take_refusal(), None);
+        assert_eq!(s.cells_held(), 4, "two on each sheet");
+        assert_eq!(s.input(at("C3")).as_deref(), Some("=B2*2"));
+        assert_eq!(s.input(at("AZ5")), None);
+        assert_eq!(s.input(at("D90000")), None);
+        s.undo();
+        assert_eq!(s.input(at("AZ5")).as_deref(), Some("x"));
+        // Skip Blanks leaves them.
+        s.select_all();
+        let blanks = PasteSpecial {
+            skip_blanks: true,
+            ..PasteSpecial::default()
+        };
+        s.try_paste_from(clip, None, &blanks).unwrap();
+        assert_eq!(s.input(at("AZ5")).as_deref(), Some("x"));
+        assert_eq!(s.input(at("B2")).as_deref(), Some("7"));
+    }
+
+    /// Whole rows and columns too, each tile of them.
+    #[test]
+    fn whole_columns_paste_blanks_over_longer_columns() {
+        let mut s = state();
+        s.set_cell(at("A1"), "1").unwrap();
+        for cell in ["C9", "D8", "F70000"] {
+            s.set_cell(at(cell), "x").unwrap();
+        }
+        s.select_columns(0, false);
+        s.select_columns(1, true);
+        let text = s.copy(false);
+        s.select_columns(2, false);
+        s.select_columns(5, true);
+        s.paste(text.as_deref());
+        for cell in ["C9", "D8", "F70000"] {
+            assert_eq!(s.input(at(cell)), None, "{cell}");
+        }
+        assert_eq!(s.input(at("C1")).as_deref(), Some("1"));
+        assert_eq!(s.input(at("E1")).as_deref(), Some("1"));
+        assert_eq!(s.cells_held(), 3);
     }
 
     /// Charts follow their cells as Excel's do: cut and pasted, dragged,

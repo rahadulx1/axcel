@@ -8,7 +8,7 @@ use std::fmt;
 
 use super::sort::SortError;
 use super::{Book, Grid};
-use crate::{CellRange, CellRef, LineEdit, SheetId};
+use crate::{CellRange, CellRef, LinesMap, SheetId};
 
 /// Why cells could not be merged, or why an edit would break a merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -298,10 +298,10 @@ fn any_overlap(ranges: &[CellRange]) -> bool {
 /// Moves a sheet's merged ranges for inserted or deleted rows or columns:
 /// lines inserted inside a merge widen it, deleting some of its lines
 /// shrinks it, and a merge shrunk to one cell (or deleted) is gone.
-pub(super) fn shift_lines(grid: &mut Grid, edit: &LineEdit) {
+pub(super) fn shift_lines(grid: &mut Grid, moves: &impl LinesMap) {
     grid.merges = std::mem::take(&mut grid.merges)
         .into_iter()
-        .filter_map(|m| edit.map_range(m))
+        .filter_map(|m| moves.range(m))
         .filter(|m| !m.is_single())
         .collect();
 }
@@ -309,7 +309,7 @@ pub(super) fn shift_lines(grid: &mut Grid, edit: &LineEdit) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Axis, CellValue, MAX_ROWS, SortKey};
+    use crate::{Axis, CellValue, LineEdit, MAX_ROWS, SortKey};
 
     const S: SheetId = SheetId(0);
 

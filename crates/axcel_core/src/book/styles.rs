@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use super::derived::Derived;
 use super::{Book, Grid, area, cells_of};
 use crate::{
-    Axis, CellRange, CellRef, CellStyle, HAlign, LineEdit, MAX_COLS, MAX_ROWS, SheetId, StylePatch,
+    Axis, CellRange, CellRef, CellStyle, HAlign, LinesMap, MAX_COLS, MAX_ROWS, SheetId, StylePatch,
 };
 
 /// The styles stored for single cells, with the cells among them whose
@@ -380,14 +380,14 @@ fn intersect(a: &CellRange, b: &CellRange) -> Option<CellRange> {
 }
 
 /// Moves a sheet's row and column styles with their lines.
-pub(super) fn shift_line_styles(grid: &mut Grid, edit: &LineEdit) {
-    let styles = match edit.axis {
+pub(super) fn shift_line_styles(grid: &mut Grid, moves: &impl LinesMap) {
+    let styles = match moves.axis() {
         Axis::Rows => &mut grid.row_styles,
         Axis::Cols => &mut grid.col_styles,
     };
     *styles = std::mem::take(styles)
         .into_iter()
-        .filter_map(|(line, style)| Some((edit.map_line(line)?, style)))
+        .filter_map(|(line, style)| Some((moves.line(line)?, style)))
         .collect();
 }
 

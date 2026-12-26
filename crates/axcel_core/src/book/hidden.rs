@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::{Book, Grid};
-use crate::{Axis, LineEdit, SheetId};
+use crate::{Axis, LinesMap, SheetId};
 
 impl Grid {
     fn hidden(&self, axis: Axis) -> &BTreeSet<u32> {
@@ -203,17 +203,18 @@ fn step_visible(hidden: &BTreeSet<u32>, size: u32, line: u32, count: i64) -> u32
 
 /// Moves the hidden lines along the edited axis for lines inserted or
 /// deleted; deleted lines take their hidden state with them.
-pub(super) fn shift_lines(grid: &mut Grid, edit: &LineEdit) {
-    let set = grid.hidden_mut(edit.axis);
+pub(super) fn shift_lines(grid: &mut Grid, moves: &impl LinesMap) {
+    let set = grid.hidden_mut(moves.axis());
     *set = std::mem::take(set)
         .into_iter()
-        .filter_map(|line| edit.map_line(line))
+        .filter_map(|line| moves.line(line))
         .collect();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LineEdit;
     use crate::{MAX_COLS, MAX_ROWS};
 
     const S: SheetId = SheetId(0);

@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use super::{Book, Grid};
-use crate::{CellRange, CellRef, LineEdit, MAX_COLS, MAX_ROWS, SheetId};
+use crate::{CellRange, CellRef, LineEdit, LinesMap, MAX_COLS, MAX_ROWS, SheetId};
 
 /// Who a threaded comment is by, as the workbook's list of persons has
 /// them.
@@ -824,12 +824,15 @@ fn comment_mut(thread: &mut Note, index: usize) -> Option<(&mut String, &mut Com
 
 /// Moves a sheet's notes with its rows and columns; a note on a deleted
 /// line goes with it.
-pub(super) fn shift_lines(grid: &mut Grid, edit: &LineEdit) {
+pub(super) fn shift_lines(grid: &mut Grid, edits: &[LineEdit], moves: &impl LinesMap) {
     grid.notes = std::mem::take(&mut grid.notes)
         .into_iter()
         .filter_map(|(at, mut note)| {
-            note.shape = note.shape.map(|b| b.shifted(edit));
-            Some((edit.map_cell(at)?, note))
+            let to = moves.cell(at)?;
+            note.shape = note
+                .shape
+                .map(|shape| edits.iter().fold(shape, |b, edit| b.shifted(edit)));
+            Some((to, note))
         })
         .collect();
 }

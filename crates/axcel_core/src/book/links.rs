@@ -6,7 +6,7 @@
 use super::deps::FastMap;
 use super::{Book, Grid, validation::subtract};
 use crate::formula::{self, Expr};
-use crate::{Axis, CellRange, CellRef, CellValue, LineEdit, MAX_COLS, MAX_ROWS, SheetId};
+use crate::{Axis, CellRange, CellRef, CellValue, LineEdit, LinesMap, MAX_COLS, MAX_ROWS, SheetId};
 
 /// Where a hyperlink goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -434,10 +434,10 @@ pub(super) fn sort_rows(grid: &mut Grid, cols: (u32, u32), dest: &FastMap<u32, u
 }
 
 /// Moves a sheet's links with its rows and columns.
-pub(super) fn shift_lines(grid: &mut Grid, edit: &LineEdit) {
+pub(super) fn shift_lines(grid: &mut Grid, moves: &impl LinesMap) {
     grid.links = std::mem::take(&mut grid.links)
         .into_iter()
-        .filter_map(|(r, link)| Some((edit.map_range(r)?, link)))
+        .filter_map(|(r, link)| Some((moves.range(r)?, link)))
         .collect();
 }
 

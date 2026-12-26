@@ -2578,20 +2578,20 @@ impl Book {
                         .collect();
                 }
             }
+            outline::shift_lines(grid, edits, moves);
+            hidden::shift_lines(grid, moves);
+            error_check::shift_lines(grid, moves);
+            merges::shift_lines(grid, moves);
+            links::shift_lines(grid, moves);
+            notes::shift_lines(grid, edits, moves);
+            styles::shift_line_styles(grid, moves);
+            print::shift_lines(grid, moves);
             for edit in edits {
-                hidden::shift_lines(grid, edit);
-                outline::shift_lines(grid, edit);
                 data_tables::shift_lines(grid, edit);
-                error_check::shift_lines(grid, edit);
                 advanced_filter::shift_lines(grid, edit);
                 filter::shift_lines(grid, edit);
                 grid.frozen = grid.frozen.after(edit);
-                merges::shift_lines(grid, edit);
-                links::shift_lines(grid, edit);
-                notes::shift_lines(grid, edit);
                 drawings::shift_lines(grid, edit);
-                styles::shift_line_styles(grid, edit);
-                print::shift_lines(grid, edit);
                 grid.protected_ranges = std::mem::take(&mut grid.protected_ranges)
                     .iter()
                     .filter_map(|r| r.after(edit))

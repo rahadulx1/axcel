@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use super::{Book, Grid};
 use crate::print::PageSetup;
-use crate::{CellRange, CellRef, HAlign, LineEdit, MAX_COLS, MAX_ROWS, SheetId};
+use crate::{CellRange, CellRef, HAlign, LinesMap, MAX_COLS, MAX_ROWS, SheetId};
 
 fn default_setup() -> &'static PageSetup {
     static DEFAULT: OnceLock<PageSetup> = OnceLock::new();
@@ -175,9 +175,9 @@ impl Book {
 }
 
 /// Moves a sheet's page setup with its rows or columns.
-pub(super) fn shift_lines(grid: &mut Grid, edit: &LineEdit) {
+pub(super) fn shift_lines(grid: &mut Grid, moves: &impl LinesMap) {
     if let Some(page) = &mut grid.page {
-        **page = page.after(edit);
+        **page = page.after(moves);
     }
 }
 
