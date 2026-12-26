@@ -118,3 +118,27 @@ jobs:
         env:
           AXCEL_PERF_SLACK: 4
       - run: cargo bench --locked -p axcel_io --no-run
+
+  # That the measuring in docs/optimize-on-windows.md runs, and that results
+  # stay right; a shared machine's times say little.
+  perf-windows:
+    name: measuring on Windows
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    env:
+      AXCEL_PERF_SLACK: 4
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - shell: powershell
+        run: |
+          tools\perf\windows.ps1 -Label first -Rows 20000 -Runs 1
+          tools\perf\windows.ps1 -Label second -Against first -Rows 20000 -Runs 1
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-windows
+          path: |
+            target/perf/first
+            target/perf/second
