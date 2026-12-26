@@ -1,13 +1,13 @@
 # Has Excel for Windows make theme-office-2013.xlsx in
-# crates/zcel_io/tests/fixtures/excel-oracle (or $Out): a new book given
+# crates/axcel_io/tests/fixtures/excel-oracle (or $Out): a new book given
 # the Office 2013 - 2022 theme (Workbook.ApplyTheme with the theme file
-# Office installs), which is the theme zcel draws a new book in, with A1
+# Office installs), which is the theme axcel draws a new book in, with A1
 # filled in its first accent. Excel 365's own new book is in the 2023
 # Office theme (Aptos Narrow, accent 1 #156082); this prints both, so the
 # difference shows. Scrub with scrub.py before committing. PowerShell 7
 # and a desktop Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle",
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle",
     [string] $Theme = "$env:ProgramFiles\Microsoft Office\root\Document Themes 16\Office 2013 - 2022 Theme.thmx"
 )
 $Out = [IO.Path]::GetFullPath($Out)

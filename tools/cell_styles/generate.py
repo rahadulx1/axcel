@@ -1,10 +1,10 @@
-"""Writes crates/zcel_core/src/book/cell_style_presets.rs from the book
+"""Writes crates/axcel_core/src/book/cell_style_presets.rs from the book
 Excel writes with each built-in cell style in use
 (tools/oracle/windows/make-cell-styles.ps1):
 
     python3 tools/cell_styles/generate.py \
-        crates/zcel_io/tests/fixtures/excel-oracle/cell-styles.xlsx \
-        > crates/zcel_core/src/book/cell_style_presets.rs
+        crates/axcel_io/tests/fixtures/excel-oracle/cell-styles.xlsx \
+        > crates/axcel_core/src/book/cell_style_presets.rs
 
 What a style does not set (the book's font, its size of 11) is None.
 """

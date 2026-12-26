@@ -524,6 +524,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "axcel"
+version = "0.2.0"
+dependencies = [
+ "axcel_core",
+ "axcel_io",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "raw-window-handle",
+ "same-file",
+ "sys-locale",
+ "windows-registry",
+ "windows-sys 0.61.2",
+ "winresource",
+]
+
+[[package]]
+name = "axcel_core"
+version = "0.2.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "getrandom 0.2.17",
+ "md-5",
+ "regex",
+ "sha2",
+]
+
+[[package]]
+name = "axcel_io"
+version = "0.2.0"
+dependencies = [
+ "axcel_core",
+ "calamine",
+ "divan",
+ "flate2",
+ "fontdb",
+ "image",
+ "quick-xml 0.42.0",
+ "rust_xlsxwriter",
+ "tempfile",
+ "ttf-parser",
+ "zip",
+]
+
+[[package]]
 name = "backtrace"
 version = "0.3.77"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7125,51 +7170,6 @@ dependencies = [
  "winnow 1.0.5",
  "zbus_names",
  "zvariant",
-]
-
-[[package]]
-name = "zcel"
-version = "0.2.0"
-dependencies = [
- "gpui-pre",
- "gpui-pre-platform",
- "raw-window-handle",
- "same-file",
- "sys-locale",
- "windows-registry",
- "windows-sys 0.61.2",
- "winresource",
- "zcel_core",
- "zcel_io",
-]
-
-[[package]]
-name = "zcel_core"
-version = "0.2.0"
-dependencies = [
- "base64",
- "chrono",
- "getrandom 0.2.17",
- "md-5",
- "regex",
- "sha2",
-]
-
-[[package]]
-name = "zcel_io"
-version = "0.2.0"
-dependencies = [
- "calamine",
- "divan",
- "flate2",
- "fontdb",
- "image",
- "quick-xml 0.42.0",
- "rust_xlsxwriter",
- "tempfile",
- "ttf-parser",
- "zcel_core",
- "zip",
 ]
 
 [[package]]

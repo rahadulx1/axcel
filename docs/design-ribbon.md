@@ -1,8 +1,8 @@
 # The ribbon
 
-This is the specification of zcel's ribbon, written for the agents who
-build it (F1 in `ROADMAP.md`). It records what zcel has, what Excel 365
-for Windows shows, what zcel takes from OpenSheet, how the ribbon is
+This is the specification of axcel's ribbon, written for the agents who
+build it (F1 in `ROADMAP.md`). It records what axcel has, what Excel 365
+for Windows shows, what axcel takes from OpenSheet, how the ribbon is
 built, which icon each control gets, and the order the work goes in. The
 sizes, colours and type of the ribbon are measured separately and live in
 `docs/design.md`; this file names those measurements where it needs them
@@ -22,14 +22,14 @@ pixels UI Automation reports, divided by 1.75.
 - **Write the ribbon; adapt three ideas from OpenSheet; port no code.**
   OpenSheet's ribbon is a builder of GPUI elements bound to its own
   command trait and to Excel for Mac's layout, with no accessibility
-  tree; zcel's ribbon is data bound to GPUI actions and laid out by a
-  pure function. What zcel takes is the shape of the folding algorithm
+  tree; axcel's ribbon is data bound to GPUI actions and laid out by a
+  pure function. What axcel takes is the shape of the folding algorithm
   (a tabulated order of steps, steps that gain nothing are skipped, the
   folded group's popup is the group itself) and the label-splitting rule
   for large buttons. Each is credited where it is used (see "OpenSheet:
   what is ported, adapted and written").
 - **The content is data.** Every tab, group and control is a static
-  record in `crates/zcel/src/ribbon/content.rs`: label, KeyTip, kind,
+  record in `crates/axcel/src/ribbon/content.rs`: label, KeyTip, kind,
   icon, the action it dispatches and a function from `Facts` (read from
   `GridState`) to its enabled, toggled and value state. The same records
   drive drawing, folding, KeyTips, accessibility and the tests.
@@ -38,11 +38,11 @@ pixels UI Automation reports, divided by 1.75.
   Painter is H F P), so muscle memory carries over.
 - **Unavailable commands are shown disabled, as Excel shows them.** Excel
   never hides a built-in control because it cannot run now; it greys it
-  out (Breaks, Unhide, Group are disabled in the measurements). zcel does
+  out (Breaks, Unhide, Group are disabled in the measurements). axcel does
   the same for a command it lacks, inside a group where it has at least
-  one command. A group in which zcel has no command at all is left out
+  one command. A group in which axcel has no command at all is left out
   until one arrives, and so is a tab with no group left. A command that
-  depends on a Microsoft online service or on something zcel will not
+  depends on a Microsoft online service or on something axcel will not
   have (Copilot, Forms, Office Scripts, Python in Excel, Data Types,
   Translate, Show Changes, Sheet View, ink, OLAP, the Office Store) is
   left out for good. The Draw, Automate and Help tabs are left out.
@@ -61,19 +61,19 @@ pixels UI Automation reports, divided by 1.75.
   `AssetSource`, and take the theme's colour because GPUI paints an SVG
   as an alpha mask in the element's text colour. Icons Fluent does not
   have are composed from Fluent icons or drawn by us, in
-  `assets/icons/zcel/`. No Excel icon is used.
+  `assets/icons/axcel/`. No Excel icon is used.
 - **Counts.** Excel's ribbon as measured has 350 controls on the seven
-  main tabs and the seven contextual tabs zcel will show. 130 map to an
-  existing zcel command, 195 are missing, and 25 are out of scope. Of the
+  main tabs and the seven contextual tabs axcel will show. 130 map to an
+  existing axcel command, 195 are missing, and 25 are out of scope. Of the
   130, 11 need a small new action that runs what a dialog already does
   (piece R2). Of the 195 missing, 95 are shown disabled and 100 are left
   out with their groups.
 
-## What zcel has
+## What axcel has
 
-zcel's commands are GPUI actions, declared with `actions!` (or, for the
-few that carry data, `#[derive(Action)]`) in `crates/zcel/src/workbook.rs`
-and `crates/zcel/src/workbook/*.rs`, handled on the `Workbook` view, and
+axcel's commands are GPUI actions, declared with `actions!` (or, for the
+few that carry data, `#[derive(Action)]`) in `crates/axcel/src/workbook.rs`
+and `crates/axcel/src/workbook/*.rs`, handled on the `Workbook` view, and
 offered today in four places: the menu bar (`menus()` in `workbook.rs`,
 the system's on macOS and drawn by `workbook/menu.rs` elsewhere), the
 toolbar (`workbook/toolbar.rs`), the context menus of cells, headers and
@@ -127,7 +127,7 @@ offers today needs another home. Excel's own places are used:
 
 | Menu bar today | Its home with the ribbon |
 | --- | --- |
-| zcel > Quit zcel | File menu (interim, below): Exit |
+| axcel > Quit axcel | File menu (interim, below): Exit |
 | File > New, Open, Open Recent, Close, Save, Save As, Page Setup, Print, Export as PDF | The File tab. Until the backstage view (F2) exists, the File tab is a button that opens these as a menu, with Options (below) and Exit at its end. Save is also on the Quick Access Toolbar of the title bar (F1, title bar item) |
 | Edit > Undo, Redo | Quick Access Toolbar; Ctrl+Z, Ctrl+Y |
 | Edit > Cut, Copy, Paste, Paste Special and its three items | Home > Clipboard |
@@ -183,7 +183,7 @@ Top to bottom, Excel's window shows:
   KeyTip: Home H, Insert N, Draw J I, Page Layout P, Formulas M, Data A,
   Review R, View W, Automate U 2, Help Y, and after them the contextual
   tabs of the selection. At the right of the strip are a Comments toggle
-  (Z C) and a Share menu (Z S); zcel leaves both out (Comments opens a
+  (Z C) and a Share menu (Z S); axcel leaves both out (Comments opens a
   pane that F2 brings; Share is a cloud service).
 - The groups of the selected tab, each with its name under it and, for
   some, a dialog launcher at the bottom right. A group's own KeyTip (Z
@@ -191,7 +191,7 @@ Top to bottom, Excel's window shows:
 - At the bottom right of the ribbon, Ribbon Display Options (Z R), a menu
   with Full-screen mode, Show tabs only, Always show Ribbon and Hide
   Quick Access Toolbar, and nothing else (`docs/design.md`, section
-  3.4): Excel for Windows has no single-line ribbon, and zcel builds
+  3.4): Excel for Windows has no single-line ribbon, and axcel builds
   none.
 
 The backstage view of File lists Home (F, H), New (F, N), Open (F, O),
@@ -201,7 +201,7 @@ F2's.
 
 ### Tabs and when they show
 
-| Tab | KeyTip | Shown | zcel |
+| Tab | KeyTip | Shown | axcel |
 | --- | --- | --- | --- |
 | File | F | always | a menu until F2's backstage |
 | Home | H | always | shown |
@@ -247,22 +247,22 @@ stack of three, icon and maybe label), as Excel shows it in a window
 OpenSheet (`github.com/0xtlt/opensheet`, MIT OR Apache-2.0, read at
 commit `8afdbbf9c99edfa2e36f00119eafd11c64add656` of 2026-12-04) is a
 Rust and GPUI spreadsheet with a ribbon. It targets `gpui` 0.2.2 and
-copies Excel for Mac; zcel is on `gpui-pre` 0.3.12, has an accessibility
+copies Excel for Mac; axcel is on `gpui-pre` 0.3.12, has an accessibility
 tree to keep (0.2-E) and copies Excel for Windows. The files read:
 
-| File | What it is | zcel |
+| File | What it is | axcel |
 | --- | --- | --- |
-| `crates/app/src/ribbon.rs` (2,716 lines) | The tab strip and every tab, written as code: each group is a call to `group()` or `launcher_group()` with its controls built by helpers on the app (`cmd_large`, `cmd_labeled`, `cmd_icon`, `cmd_check`, `small`, `launcher`) from values of the `features::Command` trait (label, icon, enabled, checked, run). Contextual tabs come from `features::context_tabs(app)`. | **Write.** The tabs are Excel for Mac's (its groups, labels and order differ from Windows'), the controls are built on OpenSheet's app and command trait rather than on GPUI actions, nothing carries a KeyTip, a role, a name or a state for a screen reader, and the content is not data that a test or the KeyTips can read. One rule is **adapted**: `split_label`, which breaks a large button's label in two at the space nearest its middle when it is longer than 11 characters; zcel's large buttons break the same way and put the dropdown arrow on the second line, as Excel for Windows does. |
-| `crates/app/src/ribbon_fold.rs` (874 lines) and its tests (629 lines) | Folding. Groups go through four stages (full, stacked, compact, folded) in an order tabulated per tab from Excel for Mac's `Excel.ribbonb`, then from the right. Widths are found by building the tab's elements inside a `canvas`, laying each group out as a root, and rebuilding with one more step until it fits (up to 6 builds per group plus 8 per frame). A step that does not narrow the tab is marked useless and skipped; each step remembers the width the tab needed before it, so it is undone when that much room comes back; when every step is taken the ribbon scrolls. The drop-down of a folded group is the group itself, built in full and painted over the window. State is kept in thread-locals keyed by window. | **Adapt the algorithm, write the code.** Kept: the tabulated order (measured from Excel for Windows instead, below), skipping a step that gains less than it should, undoing steps as room returns, scrolling as the last resort, and the folded group's popup being the same group record drawn in full. Not kept: measuring by building elements. zcel computes each group's width from the model, the metrics in `docs/design.md` and the width of each label from the text system, in a pure function that tests call with a fake text measure and no window; elements are built once per frame. Not kept either: the per-window thread-local state (zcel keeps it on the `Workbook`), and the four Mac stages (Excel for Windows has per-group templates, below). |
-| `crates/app/src/icons.rs` (777 lines) | 191 monochrome icons drawn by hand as SVG path bodies on a 16 px grid, wrapped in an `<svg>` element at load time, and an `AssetSource` serving them under `icons/<name>.svg`. | **Write.** The icons are OpenSheet's own drawings, not Fluent, and zcel uses Fluent UI System Icons. The `AssetSource` pattern is the one GPUI documents and is eight lines; zcel writes its own over embedded files (see "Icons"). |
+| `crates/app/src/ribbon.rs` (2,716 lines) | The tab strip and every tab, written as code: each group is a call to `group()` or `launcher_group()` with its controls built by helpers on the app (`cmd_large`, `cmd_labeled`, `cmd_icon`, `cmd_check`, `small`, `launcher`) from values of the `features::Command` trait (label, icon, enabled, checked, run). Contextual tabs come from `features::context_tabs(app)`. | **Write.** The tabs are Excel for Mac's (its groups, labels and order differ from Windows'), the controls are built on OpenSheet's app and command trait rather than on GPUI actions, nothing carries a KeyTip, a role, a name or a state for a screen reader, and the content is not data that a test or the KeyTips can read. One rule is **adapted**: `split_label`, which breaks a large button's label in two at the space nearest its middle when it is longer than 11 characters; axcel's large buttons break the same way and put the dropdown arrow on the second line, as Excel for Windows does. |
+| `crates/app/src/ribbon_fold.rs` (874 lines) and its tests (629 lines) | Folding. Groups go through four stages (full, stacked, compact, folded) in an order tabulated per tab from Excel for Mac's `Excel.ribbonb`, then from the right. Widths are found by building the tab's elements inside a `canvas`, laying each group out as a root, and rebuilding with one more step until it fits (up to 6 builds per group plus 8 per frame). A step that does not narrow the tab is marked useless and skipped; each step remembers the width the tab needed before it, so it is undone when that much room comes back; when every step is taken the ribbon scrolls. The drop-down of a folded group is the group itself, built in full and painted over the window. State is kept in thread-locals keyed by window. | **Adapt the algorithm, write the code.** Kept: the tabulated order (measured from Excel for Windows instead, below), skipping a step that gains less than it should, undoing steps as room returns, scrolling as the last resort, and the folded group's popup being the same group record drawn in full. Not kept: measuring by building elements. axcel computes each group's width from the model, the metrics in `docs/design.md` and the width of each label from the text system, in a pure function that tests call with a fake text measure and no window; elements are built once per frame. Not kept either: the per-window thread-local state (axcel keeps it on the `Workbook`), and the four Mac stages (Excel for Windows has per-group templates, below). |
+| `crates/app/src/icons.rs` (777 lines) | 191 monochrome icons drawn by hand as SVG path bodies on a 16 px grid, wrapped in an `<svg>` element at load time, and an `AssetSource` serving them under `icons/<name>.svg`. | **Write.** The icons are OpenSheet's own drawings, not Fluent, and axcel uses Fluent UI System Icons. The `AssetSource` pattern is the one GPUI documents and is eight lines; axcel writes its own over embedded files (see "Icons"). |
 | `crates/app/src/shell.rs` (769 lines) | Modal dialogs, alerts and message boxes, and panes docked at the right of the grid. Nothing of the ribbon. | **Nothing for the ribbon.** F2's task panes may read `open_pane` and `PaneEntry` for ideas; that is F2's decision. |
-| `crates/app/src/features/mod.rs` | The `Command` trait (label, label in context, icon, run, enabled, checked), `ContextTab` and the `Feature` trait through which each feature module adds commands, contextual tabs and drawing. | **Adapt the idea.** zcel's commands are already GPUI actions with handlers on the `Workbook`; what OpenSheet's trait adds (enabled, checked, a label that depends on the state) zcel puts in each control's record as a function of `Facts`. Contextual tabs are keyed by a `Context` value computed from the selection, as OpenSheet's `context_tabs` does. |
+| `crates/app/src/features/mod.rs` | The `Command` trait (label, label in context, icon, run, enabled, checked), `ContextTab` and the `Feature` trait through which each feature module adds commands, contextual tabs and drawing. | **Adapt the idea.** axcel's commands are already GPUI actions with handlers on the `Workbook`; what OpenSheet's trait adds (enabled, checked, a label that depends on the state) axcel puts in each control's record as a function of `Facts`. Contextual tabs are keyed by a `Context` value computed from the selection, as OpenSheet's `context_tabs` does. |
 
 ### How the attribution is recorded
 
 No OpenSheet code is copied, so no copyright line has to travel. The
 adapted ideas are credited where they are used: the module comment of
-`crates/zcel/src/ribbon/fold.rs` says that the approach (tabulated
+`crates/axcel/src/ribbon/fold.rs` says that the approach (tabulated
 steps, skipping steps that gain nothing, undoing as room returns, the
 folded group drawn in full in its popup) follows OpenSheet's
 `ribbon_fold.rs`, with the repository, the commit above and its licence,
@@ -272,7 +272,7 @@ a line or two of a function or a test), it keeps OpenSheet's notice,
 `Copyright (c) 2026 The OpenSheet contributors`, in a comment above the
 copied item with the licence named (MIT, which OpenSheet offers beside
 Apache-2.0), and adds OpenSheet to a "Third-party code" section of
-`README.md` with the same line. zcel's own licence (MIT OR Apache-2.0)
+`README.md` with the same line. axcel's own licence (MIT OR Apache-2.0)
 is unchanged by either.
 
 ## The design
@@ -281,7 +281,7 @@ is unchanged by either.
 
 | Path | What | GPUI |
 | --- | --- | --- |
-| `crates/zcel/src/ribbon.rs` and `crates/zcel/src/ribbon/` | The ribbon's logic, testable without a window. A top-level module of the app crate beside `state` and `workbook`. | Types only (`Action`, `MenuItem`, `SharedString`); no window, no element |
+| `crates/axcel/src/ribbon.rs` and `crates/axcel/src/ribbon/` | The ribbon's logic, testable without a window. A top-level module of the app crate beside `state` and `workbook`. | Types only (`Action`, `MenuItem`, `SharedString`); no window, no element |
 | `ribbon/model.rs` | The types: `Tab`, `Group`, `Control`, `Kind`, `Form`, `Icon`, `Run`, `Context`, `ControlState` | |
 | `ribbon/content.rs` and `ribbon/content/` | Every tab, group and control as static data, in Excel's order, from the mapping table at the end of this file; a file for each tab | |
 | `ribbon/facts.rs` | `Facts`, read from `GridState` once per frame, and the state functions the content names | none: reads `GridState` only |
@@ -290,11 +290,11 @@ is unchanged by either.
 | `ribbon/fold/measured.rs` | Excel's group widths and the window width of each step, for the regression test. Generated by the same script | none |
 | `ribbon/keytips.rs` | The KeyTip state machine | none |
 | `ribbon/display.rs` | The display mode (always shown, tabs only) and the selected and remembered tabs | none |
-| `crates/zcel/src/workbook/ribbon_actions.rs` | What the content takes from the workbook's modules, which are private to it: their actions re-exported, and the menus they build for the menu bar | `MenuItem` |
-| `crates/zcel/src/workbook/ribbon_view.rs` | `impl Workbook`: drawing the tab strip, the groups and each kind of control, the popups of folded groups and galleries, KeyTip badges, and the accessibility of all of it | yes |
-| `crates/zcel/src/icons.rs` | The `AssetSource` that serves the embedded SVG files | `AssetSource` |
+| `crates/axcel/src/workbook/ribbon_actions.rs` | What the content takes from the workbook's modules, which are private to it: their actions re-exported, and the menus they build for the menu bar | `MenuItem` |
+| `crates/axcel/src/workbook/ribbon_view.rs` | `impl Workbook`: drawing the tab strip, the groups and each kind of control, the popups of folded groups and galleries, KeyTip badges, and the accessibility of all of it | yes |
+| `crates/axcel/src/icons.rs` | The `AssetSource` that serves the embedded SVG files | `AssetSource` |
 | `assets/icons/fluent/` | The Fluent SVG files used, with `LICENSE` (Microsoft's MIT notice) and `SOURCE` (the repository and commit they come from) | |
-| `assets/icons/zcel/` | The icons zcel composes or draws | |
+| `assets/icons/axcel/` | The icons axcel composes or draws | |
 
 `workbook/toolbar.rs` is deleted when the ribbon lands. `workbook/menu.rs`
 keeps the popup menus (context menus, and now the ribbon's dropdowns) and
@@ -395,8 +395,8 @@ pub enum Run {
     Action(fn(&Facts) -> Box<dyn gpui::Action>),
     /// Pressing it opens its menu: a dropdown, a combo box.
     Menu,
-    /// zcel has no such command: drawn disabled, with "Not available in
-    /// zcel yet" as its accessible description. On a split button it is
+    /// axcel has no such command: drawn disabled, with "Not available in
+    /// axcel yet" as its accessible description. On a split button it is
     /// the main half that is missing; the arrow still opens the menu.
     Missing,
 }
@@ -404,7 +404,7 @@ pub enum Run {
 pub enum Icon {
     Fluent(&'static str),                         // "clipboard_paste": size and variant are chosen when drawn
     Accent { base: &'static str, accent: &'static str }, // a colour bar drawn in the current colour
-    Zcel(&'static str),                           // composed or drawn by zcel
+    Axcel(&'static str),                           // composed or drawn by axcel
     None,
 }
 
@@ -423,16 +423,16 @@ bar's submenus today (`styling::menu_items()`, `merges::menu_items()`,
 `conditional::menu_items()`, `clipboard::menu_items()`, and the rest
 named in the mapping table), so the menus keep one definition; they are
 reached through `workbook/ribbon_actions.rs`, because the workbook's
-modules are private to it. A command a menu lists and zcel lacks is a
-disabled item. A control whose command zcel lacks has `Run::Missing`;
-one zcel does not show at all is not in `content.rs` (the mapping table
+modules are private to it. A command a menu lists and axcel lacks is a
+disabled item. A control whose command axcel lacks has `Run::Missing`;
+one axcel does not show at all is not in `content.rs` (the mapping table
 lists both). A test reads the mapping table from this file and checks
 the content against it: group, name, kind and KeyTip of every row
 marked shown or disabled, in order.
 
 A control's `label` is Excel's name for it, with the three dots of a
 command that opens a dialog ("Sort..."); Excel draws the label without
-them, and so does zcel (`Control::caption()`).
+them, and so does axcel (`Control::caption()`).
 
 Contextual tabs are in `content.rs` like the others, with `context`
 set. `Facts::contexts()` returns the set for the selection:
@@ -525,7 +525,7 @@ tests with Segoe UI's advance widths at 12 px. The view draws from these
 rectangles, the KeyTip badges are placed from them, and the tests check
 them (inside the group, none overlapping).
 
-Against Excel, the widths so computed of the 44 groups zcel holds whole
+Against Excel, the widths so computed of the 44 groups axcel holds whole
 are within 4 px, but for Sparkline's Style group, 16 px wider: Excel
 draws Sparkline Color, a split button, 15 px narrower with its label
 than its other labelled split buttons for the same text, and why was not
@@ -538,7 +538,7 @@ Excel for Windows gives each group a list of templates, widest first,
 and each tab an ordered list of steps; a step moves one group to its
 next template (or folds it into a single button). At a given width the
 ribbon takes the shortest prefix of the steps that makes the tab fit.
-zcel does the same:
+axcel does the same:
 
 ```text
 fit(tab, available, metrics, measure):
@@ -595,7 +595,7 @@ KeyTips). The popup closes when a command in it runs, unless the command
 opened a menu or a dialog, or on a press outside it or Escape.
 
 The measured steps for each tab are in "Folding, as measured" below.
-Groups zcel leaves out are skipped by `fit` (their steps have nothing to
+Groups axcel leaves out are skipped by `fit` (their steps have nothing to
 act on), so the tables can be copied as they are.
 
 ### Display modes and Ctrl+F1
@@ -692,8 +692,8 @@ Rules:
   an `access_key` field for it. (accesskit 0.24's Windows adapter does
   not yet pass the access key or the keyboard shortcut to UI Automation;
   the node carries both for when it does, and for AT-SPI.)
-- A control zcel lacks is `disabled` with the description "Not available
-  in zcel yet".
+- A control axcel lacks is `disabled` with the description "Not available
+  in axcel yet".
 - `place(i, n)` on tabs, and on the controls of a group in order.
 - Every control's press goes through `on_press`, and every popup's
   opener through `on_expand`, so a screen reader's Invoke, Toggle,
@@ -703,13 +703,13 @@ Rules:
   active descendant (`current`), as the menu bar's highlighted title
   does now; `RootFocus` gains a `Ribbon` case.
 - Excel puts the keyboard on the ribbon with F6 and moves along it with
-  the arrows and Tab after Alt. zcel's first version offers KeyTips;
+  the arrows and Tab after Alt. axcel's first version offers KeyTips;
   arrow-key navigation of the ribbon is part of piece R7.
 
 ### Replacing the toolbar and the in-window menu bar
 
 When the ribbon is drawn, `render_toolbar` and `ToggleToolbar` go, and
-`wants_menu_bar()` returns false on every platform unless `ZCEL_MENU_BAR`
+`wants_menu_bar()` returns false on every platform unless `AXCEL_MENU_BAR`
 is set (kept for comparing during the change). `menus()` stays: it is
 the source of the macOS menu bar, and its submenus are reused by the
 ribbon's dropdowns and the interim File menu. The heights the window
@@ -724,7 +724,7 @@ bar; Alt there stays Option.
 - `content.rs`: every tab's KeyTip is unique among the tabs; every
   control's KeyTip is unique within its tab (a two-letter KeyTip does
   not begin with a one-letter one); every `Run::Action` builds an action
-  whose name is one of zcel's (`gpui::Action::name`); every icon names a
+  whose name is one of axcel's (`gpui::Action::name`); every icon names a
   file that `icons::Assets` serves; every control of the mapping table
   marked shown or disabled is present, in order.
 - `facts.rs`: a `GridState` with the active cell in a table yields
@@ -739,11 +739,11 @@ bar; Alt there stays Option.
   down to its fully folded width; every control of a tab can be reached
   at every width (on the band or in a folded group's popup); no two
   controls of a group overlap; the groups change in the measured order;
-  the groups zcel holds whole are as wide as Excel's; and, as a
+  the groups axcel holds whole are as wide as Excel's; and, as a
   regression of the measurements, every one of the 152 measured steps
   is taken within 30 px of the window width at which Excel took it. That
-  test folds each tab with every group Excel has, those zcel leaves out
-  or holds in part given the widths measured for them, so that zcel's
+  test folds each tab with every group Excel has, those axcel leaves out
+  or holds in part given the widths measured for them, so that axcel's
   thresholds and Excel's can be compared.
 - `keytips.rs`: Alt shows tab badges; H then 1 runs ToggleBold; F then O
   runs nothing (the Office Clipboard is missing) and stays; Z L opens the
@@ -800,8 +800,8 @@ groups together, and one of them may grow while the other shrinks more
 The window width matters only for the regression test; `fit` works on
 the width available to the groups, and the difference is constant
 (130.9 px, `fold::EXCEL_FRAME`). Groups that
-zcel leaves out are in the tables because Excel had them; `fit` skips
-their steps, so zcel folds later than Excel at the same width, by the
+axcel leaves out are in the tables because Excel had them; `fit` skips
+their steps, so axcel folds later than Excel at the same width, by the
 width of what it leaves out.
 
 On a tab not measured, and for groups added after these measurements,
@@ -1047,12 +1047,12 @@ The licence is recorded three ways:
 MIT is already allowed by `deny.toml`; `cargo deny` does not see asset
 files, which is why the README section exists. The files keep their
 upstream names (`ic_fluent_text_bold_16_regular.svg`) so that updating them is a
-copy from a newer commit. zcel's own icons live in `assets/icons/zcel/`,
-under zcel's licence, named the same way (`zcel_fx_16_regular.svg`).
+copy from a newer commit. axcel's own icons live in `assets/icons/axcel/`,
+under axcel's licence, named the same way (`axcel_fx_16_regular.svg`).
 
 ### Into the binary
 
-`crates/zcel/src/icons.rs` holds a table built at compile time:
+`crates/axcel/src/icons.rs` holds a table built at compile time:
 
 ```rust
 pub struct Assets;
@@ -1110,13 +1110,13 @@ takes `.text_color(...)` from the theme: the control's foreground token,
 its disabled token when disabled, and the accent token where
 `docs/design.md` says so (a toggled control). Light and dark themes need
 no second set of files. A file that relies on two colours does not
-survive this; Fluent's do not, and zcel's own must be single-colour too.
+survive this; Fluent's do not, and axcel's own must be single-colour too.
 
 Font Color, Fill Color, Shape Fill, Shape Outline, Text Fill, Sparkline
 Color and Marker Color show a bar of the colour they apply. Fluent draws
 those icons as a base (`text_color_16_regular`) and a separate accent
 file holding only the bar (`text_color_accent_16_filled`,
-`color_fill_accent_16_regular`, `color_line_accent_16_regular`). zcel
+`color_fill_accent_16_regular`, `color_line_accent_16_regular`). axcel
 draws the base in the foreground colour and the accent, stacked on it,
 in the colour the button applies now (the last one chosen).
 
@@ -1152,12 +1152,12 @@ icon of each group, drawn when it is folded into one button, is:
 | Sparkline | Sparkline, Type, Show, Style, Group | `data_line` 32, `data_bar_vertical` 32, `eye` 32, `paint_brush` 32, `group` 24→32 |
 
 A group that folds and is not listed (Excel's Python, Data Types and so
-on) is left out by zcel.
+on) is left out by axcel.
 
 ### Controls Fluent has no icon for
 
 Of the 350 controls in the mapping table, Fluent supplies the icon of
-172, the 14 dialog launchers share one icon of zcel's, and 73 draw none
+172, the 14 dialog launchers share one icon of axcel's, and 73 draw none
 (combo boxes, spin boxes, text fields, check boxes and galleries, which
 Excel draws without one, and the controls left out of scope). The other
 91 are listed below, each with what to do, one of:
@@ -1165,30 +1165,30 @@ Excel draws without one, and the controls left out of scope). The other
 - **compose** (55): two Fluent icons in one file, the second scaled to
   the lower-right quarter over a cut-out of the first, the way Fluent
   itself builds `table_add` from `table` and `add`. Done by hand once,
-  in Inkscape or as path data, saved in `assets/icons/zcel/` under a
-  name of zcel's (`zcel_pivot_table_32_regular.svg`). Both inputs are MIT, so
-  the result carries Fluent's notice beside zcel's: the `SOURCE` file of
-  `assets/icons/zcel/` lists the composed ones and what each is made of.
+  in Inkscape or as path data, saved in `assets/icons/axcel/` under a
+  name of axcel's (`axcel_pivot_table_32_regular.svg`). Both inputs are MIT, so
+  the result carries Fluent's notice beside axcel's: the `SOURCE` file of
+  `assets/icons/axcel/` lists the composed ones and what each is made of.
 - **draw our own** (29): a new single-colour icon on Fluent's grid (2 px
   strokes at 32, 1 px at 16, round joins, 1 px inset), in
-  `assets/icons/zcel/`. These are spreadsheet ideas Fluent has nothing
+  `assets/icons/axcel/`. These are spreadsheet ideas Fluent has nothing
   near: sparklines, Slicer, trace arrows, Outline's group and subtotal,
   What-If, Text to Columns, the PivotTable layout buttons, Quick
   Layout. They must not copy Excel's drawings: draw from the idea, not
   from a picture of Excel's button.
-- **text** (7): a glyph drawn as an SVG path from zcel's own lettering
+- **text** (7): a glyph drawn as an SVG path from axcel's own lettering
   (`fx` for Insert Function and Show Formulas, `100` for 100%), or no
   icon where Excel's control has none worth drawing (Recent Sources,
   Properties, Show Details, Filter Connections). Excel shows these as
   text-only in a small row too.
 
-The launcher at the corner of a group is zcel's own 16 px icon (a corner
+The launcher at the corner of a group is axcel's own 16 px icon (a corner
 and an arrow out of it), drawn once.
 
 None of these are needed before the control they belong to does
 something: a control drawn disabled can show its label alone until its
 icon exists. Piece R1 brings the Fluent files and the icons of the
-controls zcel can run; each later piece that makes a control work brings
+controls axcel can run; each later piece that makes a control work brings
 its icon.
 
 | Tab | Group | Control | What to do |
@@ -1323,21 +1323,21 @@ become. None is drawn from Excel's.
 
 ## The mapping table
 
-Every control of Excel's ribbon on the tabs zcel shows, in Excel's order,
+Every control of Excel's ribbon on the tabs axcel shows, in Excel's order,
 group by group, as Excel draws them at 2,000 px. Columns:
 
 - **Kind** and **Size**: as defined under "Excel's ribbon". "toggle
   (on)" is a toggle that was on in the measured workbook.
 - **KeyTip**: the tab's KeyTip, then the control's; `content.rs` stores
   the control's part (H, 1 is stored as tab "H", control "1").
-- **zcel**: the action the control dispatches (in `zcel::` unless a
+- **axcel**: the action the control dispatches (in `axcel::` unless a
   module is named: `styling::ToggleBold` is in `workbook/styling.rs`), or
   the menu it opens, or "missing", or "out of scope" with the reason.
-  "(new, see piece R2)" marks an action that R2 adds over a dialog zcel
+  "(new, see piece R2)" marks an action that R2 adds over a dialog axcel
   already has.
 - **Shown**: "yes", "disabled" (missing, drawn disabled because its group
-  has a command zcel runs) or "left out" (out of scope, or missing in a
-  group where zcel has nothing). When a missing command arrives in zcel,
+  has a command axcel runs) or "left out" (out of scope, or missing in a
+  group where axcel has nothing). When a missing command arrives in axcel,
   its row changes to "yes" and, if it was the first in its group, the
   group appears.
 - **Icon**: the Fluent base name and the sizes drawn (32 for the large
@@ -1345,11 +1345,11 @@ group by group, as Excel draws them at 2,000 px. Columns:
   when a toggle draws the filled variant while on, "accent" for the
   colour bar, or what to do when Fluent has none (see "Icons").
 
-Counts over the 350 controls: 130 run a zcel command (11 of them through
+Counts over the 350 controls: 130 run a axcel command (11 of them through
 an action of R2), 195 are missing (95 shown disabled, 100 left out with
 their groups), and 25 are out of scope.
 
-Groups, tabs and controls zcel leaves out entirely, and why: Draw (ink),
+Groups, tabs and controls axcel leaves out entirely, and why: Draw (ink),
 Automate (Office Scripts), Help (online help and Microsoft support);
 Home > Add-ins (Office Store); Insert > Controls
 (Forms is an online service); Insert > Pictures' Stock Images and Online Pictures, Icons, 3D Models,
@@ -1366,7 +1366,7 @@ each.
 
 KeyTip H.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Clipboard | Paste | split | large | H, V | `Paste`; menu `clipboard::menu_items()` (Paste Special, Values, Formats, Transposed) | yes | `clipboard_paste` 32/16 |
 | 2 |  | Cut | button | small | H, X | `Cut` | yes | `cut` 16 |
@@ -1420,7 +1420,7 @@ KeyTip H.
 
 KeyTip N.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Tables | PivotTable | split | large | N, V | `pivots::InsertPivotTable`; menu: From Table/Range (`InsertPivotTable`); external and Data Model sources missing | yes | compose: table + arrow_rotate_clockwise |
 | 2 |  | Recommended PivotTables | button | large | N, S P | missing | disabled | compose: table + lightbulb |
@@ -1464,7 +1464,7 @@ KeyTip N.
 
 KeyTip P.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Themes | Themes | dropdown | large | P, T H | missing | left out | compose: color + text_font |
 | 2 |  | Colors | dropdown | small | P, T C | missing | left out | `color` 16 |
@@ -1498,7 +1498,7 @@ KeyTip P.
 
 KeyTip M.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Function Library | Insert Function... | button | large | M, F | `function_dialogs::InsertFunction` | yes | text: fx, drawn as our own SVG |
 | 2 |  | AutoSum | split | large | M, U | `autosum::AutoSum` | yes | `autosum` 24→32/16 |
@@ -1525,7 +1525,7 @@ KeyTip M.
 | 23 |  | Error Checking... | split | small | M, K | `error_checking::ErrorChecking`; menu: Error Checking, Trace Error (`tracing::TraceError`), Circular References missing as an item | yes | `error_circle` |
 | 24 |  | Evaluate Formula | button | small | M, V | `evaluate::EvaluateFormula` | yes | `math_formula` |
 | 25 |  | Watch Window | toggle | large | M, W | missing | disabled | compose: window + eye |
-| 26 | Calculation | Calculation Options | dropdown | large | M, X | menu: Automatic, Automatic Except for Data Tables, Manual missing as items; Calculation Options (`calc::CalculationOptions`) opens zcel's dialog | yes | `calculator` 24→32/16 |
+| 26 | Calculation | Calculation Options | dropdown | large | M, X | menu: Automatic, Automatic Except for Data Tables, Manual missing as items; Calculation Options (`calc::CalculationOptions`) opens axcel's dialog | yes | `calculator` 24→32/16 |
 | 27 |  | Calculate Now | button | small | M, B | `calc::CalculateNow` | yes | `calculator_arrow_clockwise` 20→16 |
 | 28 |  | Calculate Sheet | button | small | M, J | `calc::CalculateSheet` | yes | compose: calculator + document |
 
@@ -1533,7 +1533,7 @@ KeyTip M.
 
 KeyTip A.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Get & Transform Data | Get Data | dropdown | large | A, P N | missing | left out | compose: database + arrow_download |
 | 2 |  | From Text/CSV | button | large | A, F T | missing | left out | `document_text` 32/16 |
@@ -1574,7 +1574,7 @@ KeyTip A.
 
 KeyTip R.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Proofing | Spelling... | button | large | R, S | missing | left out | `text_grammar_checkmark` 24→32/20→16 |
 | 2 |  | Thesaurus... | button | large | R, E | missing | left out | `book_open` 32/16 |
@@ -1599,7 +1599,7 @@ KeyTip R.
 
 KeyTip W.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Sheet View | Switch Sheet View | combo | small | W, V C | out of scope (needs cloud co-authoring) | left out | none (field) |
 | 2 |  | Keep | button | small | W, V K | out of scope | left out | n/a |
@@ -1636,7 +1636,7 @@ KeyTip W.
 
 KeyTip J T. Shown while the selection is a cell of a table.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Properties | Table Name | textbox | small | J T, A | `tables::RenameTable` (a text field later; the dialog until then) | yes | none (field) |
 | 2 |  | Resize Table | button | small | J T, I | `tables::ResizeTable` | yes | `table_resize_column` 16 |
@@ -1662,7 +1662,7 @@ KeyTip J T. Shown while the selection is a cell of a table.
 
 KeyTip J T. Shown while the selection is a cell of a PivotTable.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | PivotTable | PivotTable Name | textbox | small | J T, N | missing | disabled | none (field) |
 | 2 |  | Options | split | small | J T, T | `pivots::PivotOptions` | yes | `settings` 16 |
@@ -1695,7 +1695,7 @@ KeyTip J T. Shown while the selection is a cell of a PivotTable.
 
 KeyTip J Y. Shown while the selection is a cell of a PivotTable.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Layout | Subtotals | dropdown | large | J Y, T | menu: the three `pivots::DesignPivot { Subtotals(..) }` items | yes | draw our own |
 | 2 |  | Grand Totals | dropdown | large | J Y, G | menu: the four `DesignPivot { GrandTotals {..} }` items | yes | draw our own |
@@ -1711,7 +1711,7 @@ KeyTip J Y. Shown while the selection is a cell of a PivotTable.
 
 KeyTip J C. Shown while the selection is a chart.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Chart Layouts | Add Chart Element | dropdown | large | J C, A | `charts::EditChart` (title, legend, axes are on its pages; the element menu missing) | yes | compose: data_bar_vertical + add |
 | 2 |  | Quick Layout | dropdown | large | J C, L | missing | disabled | draw our own |
@@ -1726,7 +1726,7 @@ KeyTip J C. Shown while the selection is a chart.
 
 KeyTip J A. Shown while the selection is a chart.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Current Selection | Chart Elements | combo | small | J A, E | missing | left out | none (field) |
 | 2 |  | Format Selection | button | small | J A, M | missing | left out | compose: select_object + paint_brush |
@@ -1758,7 +1758,7 @@ KeyTip J A. Shown while the selection is a chart.
 
 KeyTip J P. Shown while the selection is a picture.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Adjust | Place in Cell | button | large | J P, P | missing | left out | compose: image + table_cell_center |
 | 2 |  | Remove Background | toggle | large | J P, E 1 | missing | left out | `image_edit` 24→32/16, filled |
@@ -1790,7 +1790,7 @@ KeyTip J P. Shown while the selection is a picture.
 
 KeyTip J D. Shown while the selection is a cell with a sparkline.
 
-| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |
+| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Sparkline | Edit Data | split | large | J D, D | `sparkline_edit::EditSparklineData`; menu: Edit Group Location & Data (`EditSparklineData`), Edit Single Sparkline's Data (`EditSingleSparklineData`), Hidden & Empty Cells (`sparkline_dialog::SparklineOptions`) | yes | compose: data_line + edit |
 | 2 | Type | Line | toggle | large | J D, L | `SetSparklineKind { Line }` (new, R2; the kind is on `SparklineOptions` today); toggled for the group's kind | yes | `data_line` 32/16, filled |
@@ -1818,20 +1818,20 @@ gate green.
 
 | Piece | Size | After | Files | What | Exit test |
 | --- | --- | --- | --- | --- | --- |
-| R1 Icons | S | none | `assets/icons/fluent/` (the 241 files, `LICENSE`, `SOURCE`), `assets/icons/zcel/` (the launcher and the 45 other files zcel composes or draws for commands it runs), `tools/icons/`, `crates/zcel/src/icons.rs`, `crates/zcel/src/main.rs`, `README.md` | The asset source, registered; the Fluent files named in the mapping table; the licence recorded three ways | A unit test loads every file through `Assets::load`, checks that it is an `<svg>` with a square view box whose only colour is `#212121` (so the theme colour applies), and that the table and `assets/icons/` list the same files; GPUI's renderer draws pixels from every file; a headless window lays out `svg().path(...)` of one icon (it paints none there: the test application has no asset source) |
+| R1 Icons | S | none | `assets/icons/fluent/` (the 241 files, `LICENSE`, `SOURCE`), `assets/icons/axcel/` (the launcher and the 45 other files axcel composes or draws for commands it runs), `tools/icons/`, `crates/axcel/src/icons.rs`, `crates/axcel/src/main.rs`, `README.md` | The asset source, registered; the Fluent files named in the mapping table; the licence recorded three ways | A unit test loads every file through `Assets::load`, checks that it is an `<svg>` with a square view box whose only colour is `#212121` (so the theme colour applies), and that the table and `assets/icons/` list the same files; GPUI's renderer draws pixels from every file; a headless window lays out `svg().path(...)` of one icon (it paints none there: the test application has no asset source) |
 | R2 Small actions | S | none | `workbook/format_cells.rs`, `workbook/print.rs`, `workbook/sparkline_edit.rs`, `workbook.rs` (registration only) | `FormatCellsOn { page }` (Number, Alignment, Font, Border, Fill, Protection) opening Format Cells at a page; `PageSetupOn { page }` (Page, Margins, Header/Footer, Sheet) likewise; `SetSparklineKind { kind }` (Line, Column, Win/Loss) and `ToggleSparklinePoint { point }` (High, Low, Negative, First, Last, Markers) on the selected sparkline group, undoable, as the Sparkline dialog does | `GridState` tests for the two sparkline actions (kind and points change, undo restores); headless tests that the two dialogs open at the asked page |
-| R3 Model, content and facts | M | R1 | `crates/zcel/src/ribbon.rs`, `ribbon/model.rs`, `ribbon/content.rs`, `ribbon/content/`, `ribbon/facts.rs`, `ribbon/steps.rs`, `workbook/ribbon_actions.rs` | The types; all tabs, groups and controls of the mapping table that are shown or disabled, with KeyTips, icons, actions, menus and state functions; `Facts::read` | The content and facts tests under "Testing without a window" |
+| R3 Model, content and facts | M | R1 | `crates/axcel/src/ribbon.rs`, `ribbon/model.rs`, `ribbon/content.rs`, `ribbon/content/`, `ribbon/facts.rs`, `ribbon/steps.rs`, `workbook/ribbon_actions.rs` | The types; all tabs, groups and controls of the mapping table that are shown or disabled, with KeyTips, icons, actions, menus and state functions; `Facts::read` | The content and facts tests under "Testing without a window" |
 | R4 Folding | M | R3 | `ribbon/fold.rs`, `ribbon/fold/measured.rs` | `Metrics`, `Measure`, `group_width`, `layout_group`, `stages`, `fit`; the credit to OpenSheet in its module comment | The fold tests, including the regression against the measured tables |
-| R5 Drawing, and the toolbar and menu bar replaced | L | R4 | `workbook/ribbon_view.rs` (new), `workbook.rs`, `workbook/toolbar.rs` (deleted), `workbook/menu.rs`, `workbook/names.rs`, `workbook/windows.rs`, `workbook/a11y_shell.rs` (`access_key`), `docs/shortcuts.md` (regenerated), `CHANGELOG.md` | The tab strip, File's interim menu, every control kind, folded groups and their popups, tooltips, the launcher, disabled controls; the toolbar and the in-window menu bar go on Windows and Linux; accessibility as in the table above | A headless test reads the `Access` frame: the tab list with Home selected, Home's groups in order, Bold as a toggle that turns on after `ToggleBold`, Format Painter disabled with its description; another narrows the window and finds Clipboard folded at 700 px (with Excel's frame zcel's Home, which has no Add-ins group, folds it at about 724 px of window; Excel at 773 to 787). Run by hand on Windows: Narrator reads Home, Bold, toggled |
+| R5 Drawing, and the toolbar and menu bar replaced | L | R4 | `workbook/ribbon_view.rs` (new), `workbook.rs`, `workbook/toolbar.rs` (deleted), `workbook/menu.rs`, `workbook/names.rs`, `workbook/windows.rs`, `workbook/a11y_shell.rs` (`access_key`), `docs/shortcuts.md` (regenerated), `CHANGELOG.md` | The tab strip, File's interim menu, every control kind, folded groups and their popups, tooltips, the launcher, disabled controls; the toolbar and the in-window menu bar go on Windows and Linux; accessibility as in the table above | A headless test reads the `Access` frame: the tab list with Home selected, Home's groups in order, Bold as a toggle that turns on after `ToggleBold`, Format Painter disabled with its description; another narrows the window and finds Clipboard folded at 700 px (with Excel's frame axcel's Home, which has no Add-ins group, folds it at about 724 px of window; Excel at 773 to 787). Run by hand on Windows: Narrator reads Home, Bold, toggled |
 | R6 Contextual tabs | M | R5 | `ribbon/tabs.rs` (new: selected tab, remembered tab, contexts), `workbook/ribbon_view.rs` | Contextual tabs shown and hidden from `Facts::contexts()`, Excel's return-to-previous rule, the switch after inserting a table or chart, the coloured label of a contextual tab | `ribbon/tabs.rs` unit tests of the rules; a headless test selects a table cell and finds Table Design, selects outside and finds it gone with the previous tab selected |
 | R7 KeyTips | M | R5; can start with R6 | `ribbon/keytips.rs`, `workbook/menu.rs` (routing), `workbook/ribbon_view.rs` (badges) | The state machine, the routing of Alt, F10 and Escape, the badges | `keytips.rs` unit tests; a headless test sends Alt, H, 1 and finds the active cell bold |
 | R8 Display modes | M | R5 | `ribbon/display.rs`, `workbook/ribbon_view.rs`, `workbook/settings.rs` | Always show, Show tabs only (with the band over the grid), Ctrl+F1, double-click on a tab, the Ribbon Display Options menu, the saved setting | `display.rs` unit tests of the mode switches; a headless test presses Ctrl+F1 and finds the grid's top moved up by the band's height and the tab list still present |
 | R9 Keyboard and screen reader pass | M | R7, R8 | `workbook/ribbon_view.rs`, `workbook/a11y_shell.rs` | Arrow keys and Tab along the ribbon after Alt, F6 to the ribbon, the focus claims, checked with Narrator and Orca | Headless tests of the arrow-key moves; recorded in the roadmap: Narrator on Windows and Orca on Linux reach every control of Home and run Bold |
 
-Icons zcel composes or draws come with the piece that makes their
+Icons axcel composes or draws come with the piece that makes their
 control work, not before (a missing command is drawn disabled with its
 label alone until then, `Icon::None` in the content). R1 made those of
-the commands zcel runs now: `tools/icons/compose.py` composes two
+the commands axcel runs now: `tools/icons/compose.py` composes two
 Fluent icons into one, and the rest are drawn as strokes.
 
 R1 to R4 are done (2026-12-14). What R5 starts from that this file does
@@ -1878,7 +1878,7 @@ it differs from or adds to the above:
   keyboard. R7 replaces `ribbon_alt_letter` and the Alt binding with
   the KeyTip state machine; `Access::access_key` is already set on
   every part.
-- **The menu bar.** `wants_menu_bar()` is true only with `ZCEL_MENU_BAR`
+- **The menu bar.** `wants_menu_bar()` is true only with `AXCEL_MENU_BAR`
   (tests set `menu::shown_in_tests`). `menu.rs` keeps its dropdown code
   and keys. A test (`every_command_of_the_menu_bar_is_still_within_reach`)
   walks the menu bar's actions; five stay off the ribbon by its list
@@ -1891,7 +1891,7 @@ it differs from or adds to the above:
   lists the ribbon's commands (`ribbon_command_menus`: a menu a group,
   named "Tab > Group", then File and Ribbon Display Options; missing
   commands left out) unless the menu bar is drawn. With
-  `ZCEL_SYSTEM_TITLE_BAR` the box goes at the right end of the tab
+  `AXCEL_SYSTEM_TITLE_BAR` the box goes at the right end of the tab
   strip (`ribbon_strip_room`).
 - **Contrast themes.** The colours come from the theme; the card,
   which a shadow tells from the window elsewhere, has an outline.
@@ -1909,8 +1909,8 @@ it differs from or adds to the above:
   641 and 645 px of window frame, that is between 595 and 599 px of
   room for the groups (the frame less the card's margins, the options
   button and the slack), where `fold`'s tests put it at about 593.
-- **For pictures.** `ZCEL_RIBBON_TAB=<tab id>` starts on a tab
-  (debugging only, like `ZCEL_PAGE_SETUP`).
+- **For pictures.** `AXCEL_RIBBON_TAB=<tab id>` starts on a tab
+  (debugging only, like `AXCEL_PAGE_SETUP`).
 
 R6, R7 and R9 are done (2026-12-14), with the leftovers of R5. As
 built:
@@ -1925,7 +1925,7 @@ rules were tried in Excel 365 for Windows on its own instance, with
 `Range.Select` and `Shape.Select` through COM, with real clicks, and
 with the Insert tab's buttons through UI Automation:
 
-| What happens | Excel | zcel |
+| What happens | Excel | axcel |
 | --- | --- | --- |
 | The selection enters a table, PivotTable, chart, picture or sparkline | Its tabs are offered; the selected tab stays (from Home and from Data) | The same |
 | The selected contextual tab's context goes | Home is selected, also when Data or Insert was selected before the contextual tab. (Excel does this a moment after the selection changes.) | The same, in the same frame |
@@ -1941,8 +1941,8 @@ with the Insert tab's buttons through UI Automation:
 
 The label of a contextual tab is in the brand colour. Excel puts the
 tabs of a context under a group named "Table Tools", "Chart Tools" and
-so on in UI Automation; zcel's are plain tabs of the tab list.
-`ZCEL_RIBBON_CONTEXTS=table,pivot,chart,picture,sparkline` shows
+so on in UI Automation; axcel's are plain tabs of the tab list.
+`AXCEL_RIBBON_CONTEXTS=table,pivot,chart,picture,sparkline` shows
 contextual tabs without a selection, for pictures and the walk below.
 
 ### KeyTips, as built
@@ -1959,22 +1959,22 @@ cell sees a key the badges take. KeyTips are not offered on macOS,
 which has no Alt convention for them.
 
 What was tried in Excel 365 (16.0.20625, light theme, at 175%) and what
-zcel does:
+axcel does:
 
-| | Excel | zcel |
+| | Excel | axcel |
 | --- | --- | --- |
-| Alt alone, F10 | Badges on File, the tabs and the title bar's buttons (AutoSave 1, Save 2, Undo 3, Redo 4, the file name B, Search Q, the account, Comments, Share, Ribbon Display Options ZR) | Badges on File, the tabs and the Quick Access buttons zcel has: Save 1, Undo 2, Redo 3 |
+| Alt alone, F10 | Badges on File, the tabs and the title bar's buttons (AutoSave 1, Save 2, Undo 3, Redo 4, the file name B, Search Q, the account, Comments, Share, Ribbon Display Options ZR) | Badges on File, the tabs and the Quick Access buttons axcel has: Save 1, Undo 2, Redo 3 |
 | F6 to the ribbon | The keyboard on the selected tab, the same badges shown | The same |
 | A tab's letter | The tab is selected, the first badges go and the commands' show (47 on Home) | The same; ZR is among the commands' badges, the button being in the band |
 | A KeyTip of two keys | The first key narrows the badges to those that begin with it | The same |
 | A dimmed badge's keys | Nothing | Nothing |
 | Escape | Commands' badges, then the tabs' with the keyboard on the tab, then the grid | The same |
 | An arrow key or Tab | The badges go and the key moves along the ribbon | The same |
-| A menu's KeyTip (Alt, H, B) | The menu opens with its first item current and badges on its items; Escape closes it and shows the commands' badges again | The menu opens and its items' access letters are underlined and choose (`menu.rs`); Escape as in Excel (`tip_menu`). zcel's letters are the menus' own, not Excel's badges |
+| A menu's KeyTip (Alt, H, B) | The menu opens with its first item current and badges on its items; Escape closes it and shows the commands' badges again | The menu opens and its items' access letters are underlined and choose (`menu.rs`); Escape as in Excel (`tip_menu`). axcel's letters are the menus' own, not Excel's badges |
 | A folded group's KeyTip | The group opens with its commands' badges | The same (`Level::Popup`) |
 | Alt with a tab's letter held (Alt+W) | As Alt then the letter | The same |
-| Alt+E, Alt+D, Alt+I, Alt+O, Alt+T, Alt+V | A box at the top, "Office access key: ALT, E," and a line asking for the rest of the old menu's keys; no badges; the keys then run the Excel 2003 command | The same box for E, D, I, O and T, and the sequences of `keytips::LEGACY`. Tried in Excel: E S, E A A, D S, D F F, I R, O E, T O (Options); V Z opens a Zoom dialog zcel lacks and is left out |
-| Alt, F | The backstage view opens with a badge on each item of its navigation; the letter shows the page or runs the command | The same, with Excel's letters for the items zcel has (H, N, O, I, S, A, P, E, C, T; `RibbonUi::file_tips`, `backstage_nav_places`). Alt in the view shows them again; Escape puts them away. Where Excel draws them on an item was not measured: zcel's begin 24 px in, at the item's middle |
+| Alt+E, Alt+D, Alt+I, Alt+O, Alt+T, Alt+V | A box at the top, "Office access key: ALT, E," and a line asking for the rest of the old menu's keys; no badges; the keys then run the Excel 2003 command | The same box for E, D, I, O and T, and the sequences of `keytips::LEGACY`. Tried in Excel: E S, E A A, D S, D F F, I R, O E, T O (Options); V Z opens a Zoom dialog axcel lacks and is left out |
+| Alt, F | The backstage view opens with a badge on each item of its navigation; the letter shows the page or runs the command | The same, with Excel's letters for the items axcel has (H, N, O, I, S, A, P, E, C, T; `RibbonUi::file_tips`, `backstage_nav_places`). Alt in the view shows them again; Escape puts them away. Where Excel draws them on an item was not measured: axcel's begin 24 px in, at the item's middle |
 | While a cell is edited | Alt shows the badges; Alt, H, 1 turns Bold on and the entry goes on; a tab can be changed | The same |
 | What an entry leaves enabled | Text: Cut, Copy, the font controls, Font Color, the Font launcher, Format, AutoSum, Clear, Find & Select; Insert's Symbol; Sheet Options' check boxes; Formulas' AutoSum and Use in Formula; a few of Review and View. A formula: no font controls but Font Color, and Formulas' function library | Cut, Copy, Paste and, for text, the font controls and the Font launcher. The rest is disabled until its command is known to be safe in an entry |
 
@@ -1997,21 +1997,21 @@ middle (`badge_place`, `rows_span`). Looked at in a debug build at 175%
 on each of the 14 tabs in light, and on Home and the tabs' level in
 dark.
 
-`ZCEL_RIBBON_KEYTIPS=tabs` or `commands` starts with the badges shown,
+`AXCEL_RIBBON_KEYTIPS=tabs` or `commands` starts with the badges shown,
 for pictures.
 
 ### Keyboard and screen readers, as built
 
 Every tab of a debug build was walked over UI Automation by script
-(`tools/excel_ribbon/walk_zcel.ps1`, one row an element: control type,
+(`tools/excel_ribbon/walk_axcel.ps1`, one row an element: control type,
 name, enabled, focusable, access key, accelerator, help text and
 patterns) and compared with the same walk of Excel's ribbon at 2,000 px
 (`tools/excel_ribbon/compare.py`), control by control under each
-group's name. Of the controls zcel draws, 266 have Excel's kind and
+group's name. Of the controls axcel draws, 266 have Excel's kind and
 name on the 14 tabs; the 172 only Excel has are the groups and controls
 the mapping table leaves out. The differences, by control type:
 
-| Control | Excel | zcel | Kept or changed |
+| Control | Excel | axcel | Kept or changed |
 | --- | --- | --- | --- |
 | Tab list | Tab "Ribbon Tabs", tab items with SelectionItem | The same | Same |
 | Contextual tab | A tab item under a group "Table Tools", "Chart Tools", ... | A tab item of the tab list | Kept: the group is the coloured band Excel no longer draws |
@@ -2019,22 +2019,22 @@ the mapping table leaves out. The differences, by control type:
 | Band | Pane "Lower Ribbon", then a group named after the tab | Pane named after the tab | Kept |
 | Group | Group with the group's name | The same | Same |
 | Button | Button, Invoke | The same | Same |
-| Toggle button | Button, Toggle | The same. A toggle zcel lacks said nothing of its state and read as a plain button | Changed: it reads off |
+| Toggle button | Button, Toggle | The same. A toggle axcel lacks said nothing of its state and read as a plain button | Changed: it reads off |
 | Split button | SplitButton, Invoke and ExpandCollapse, holding a button named for what it runs and a menu item "More Options" | Group with the control's name, holding the button and a button "More Options" with ExpandCollapse | Kept: accesskit has no split button role |
 | Dropdown | MenuItem or Button, ExpandCollapse | Button, ExpandCollapse | Kept |
 | Combo box | ComboBox with ExpandCollapse and Value, holding an Edit and a button "Open" | ComboBox with ExpandCollapse and Value; the value is the typed text while it is edited | Kept |
-| Spin box (Page Layout's Scale) | Spinner | ComboBox, disabled | zcel lacks the command |
+| Spin box (Page Layout's Scale) | Spinner | ComboBox, disabled | axcel lacks the command |
 | Check box | CheckBox, Toggle. Sheet Options' four are "View" and "Print" under groups "Gridlines" and "Headings" | CheckBox, Toggle; the four are "Gridlines View", "Gridlines Print", "Headings View", "Headings Print" | Kept: the name says it without the group |
 | Gallery | Group with the gallery's name, holding a data grid of list items (SelectionItem, Invoke) and a button with the name that opens it | List with the gallery's name, holding list items for the styles shown (SelectionItem, their place of how many) and the button | Changed: the button was "More" and has the gallery's name |
 | Launcher | Button named for its dialog ("Office Clipboard...") | The same name without the dots | Kept |
 | Ribbon Display Options | Menu item beside the band | Button with ExpandCollapse inside the band's pane | Kept |
-| Disabled control | IsEnabled false | The same. Its description says "Not available in zcel yet." where zcel lacks the command | zcel's own |
-| Access key | "Alt, H, 1" | Set on every part in zcel's tree and not passed on by accesskit 0.34 | accesskit's |
+| Disabled control | IsEnabled false | The same. Its description says "Not available in axcel yet." where axcel lacks the command | axcel's own |
+| Access key | "Alt, H, 1" | Set on every part in axcel's tree and not passed on by accesskit 0.34 | accesskit's |
 | Accelerator | "Ctrl+B" | The same limit | accesskit's |
 | Keyboard focusable | True on each control | False: the window keeps one focus and names the part with the keys as the focused element | Kept |
 | Help text | Empty | Empty (the description goes to UIA's FullDescription) | Same |
 
-Where the two walks differ on a control's enabled state, zcel lacks
+Where the two walks differ on a control's enabled state, axcel lacks
 the command (Format Painter, the vertical alignments) or the walk had
 no table, chart or sparkline selected behind the forced contextual
 tabs.
@@ -2077,7 +2077,7 @@ until Escape. After a command the grid has the keyboard again (tests:
   `sparkline_style_bars`); a press applies one, and the arrow opens the
   whole gallery. Cell Styles shows two rows, as Excel's (`gallery_rows`),
   and a right-click on a style opens its menu. The chart styles stay a
-  button: zcel has no gallery of those to draw from.
+  button: axcel has no gallery of those to draw from.
 - **Sizes.** `controls.rs` has `split_button_sized`,
   `check_mark_sized` and `combo_box_sized` beside the functions the
   dialogs call; the ribbon passes Excel's 15 px arrow half (24 alone in
@@ -2117,12 +2117,12 @@ under `%TEMP%\excel-ribbon`) stays out of the repository.
 | `fold.ps1` | Adds a picture and dumps Picture Format; records the screen's scale; narrows the window from 1,500 to 330 points in 15-point steps on each main tab and logs every group's width and state |
 | `backstage.ps1` | Opens the File tab and records the backstage's navigation, then selects a sparkline and dumps the Sparkline tab. Its output holds the names of recent files and the account |
 | `fold2.ps1` | The same sweep in 20-point steps, on the main tabs and on Table Design, PivotTable Analyze, PivotTable Design, Chart Design and Sparkline, logging every control's size at each width where something changes |
-| `rows.ps1` | The sweep again in 10-point steps, on every tab zcel shows (Chart Format and Picture Format too), logging each group's width and each control's position, size and enabled state at each width where something changes |
+| `rows.ps1` | The sweep again in 10-point steps, on every tab axcel shows (Chart Format and Picture Format too), logging each group's width and each control's position, size and enabled state at each width where something changes |
 | `steps.py` | Reduces `rows.ps1`'s output to `ribbon/steps.rs` and `ribbon/fold/measured.rs` |
 | `summarize.py` | Reduces a dump to rows of kind, size, label and KeyTip |
 | `fold2sum.py`, `foldmd.py` | Reduce the sweeps to the steps and the tables of "Folding, as measured" |
-| `mapping.py` | The hand-made part: for each control, the zcel action, the Fluent icon and a note |
-| `walk_zcel.ps1` | Walks the ribbon of a running zcel, given its process id, over UI Automation: a row an element (start zcel with `ZCEL_RIBBON_TAB` and `ZCEL_RIBBON_CONTEXTS` for each tab) |
+| `mapping.py` | The hand-made part: for each control, the axcel action, the Fluent icon and a note |
+| `walk_axcel.ps1` | Walks the ribbon of a running axcel, given its process id, over UI Automation: a row an element (start axcel with `AXCEL_RIBBON_TAB` and `AXCEL_RIBBON_CONTEXTS` for each tab) |
 | `compare.py` | Compares that walk with one of Excel's ribbon, tab by tab: kinds that differ, controls only one has, enabled states that differ. Excel's walk is a file a tab of tab-separated rows under a header (depth, ControlType, LocalizedControlType, Name, AutomationId, ClassName, IsEnabled, IsKeyboardFocusable, AccessKey, AcceleratorKey, HelpText, Patterns, Group, X, Y, W, H) from the pane "Lower Ribbon" down. The script that wrote it for this comparison was a throwaway tied to its test workbook and is not here; `walk.ps1`'s dumps hold the same facts in another layout |
 | `gen.py` | Joins the dumps, `mapping.py` and the list of Fluent file names into the tables of "The mapping table", the counts and the list of icon files |
 
@@ -2130,7 +2130,7 @@ To redo it after an Excel update: run `walk.ps1`, `fold.ps1`,
 `backstage.ps1` and `fold2.ps1` with an output folder outside the repository, then
 `gen.py <dump folder> <fluent-names.txt>` and
 `foldmd.py <fold2 folder>/*.txt`, and compare with this file; then
-`rows.ps1` and `steps.py <rows folder> crates/zcel/src/ribbon`, and run
+`rows.ps1` and `steps.py <rows folder> crates/axcel/src/ribbon`, and run
 the tests. The list of Fluent names comes from the
 Fluent repository at the pinned commit: `git ls-tree -r --name-only HEAD
 assets`, each `ic_fluent_<name>.svg` reduced to `<name>`.
@@ -2138,7 +2138,7 @@ assets`, each `ic_fluent_<name>.svg` reduced to `<name>`.
 The display was at 175%; widths here are UI Automation's physical
 pixels divided by 1.75. Excel's ribbon scales its fixed sizes with the
 display and lays its labels out in the scaled font, so the logical
-widths are what zcel compares against at 100% too, within rounding.
+widths are what axcel compares against at 100% too, within rounding.
 
 ## Not verified
 
@@ -2146,14 +2146,14 @@ widths are what zcel compares against at 100% too, within rounding.
   Automation on this build; its items are as `docs/design.md`, section
   3.4, records them.
 - Widths at 100% scale were not measured: everything was read at 175%
-  and divided. R4's tests compare zcel's widths, with Segoe UI's advance
+  and divided. R4's tests compare axcel's widths, with Segoe UI's advance
   widths and no kerning, against those: groups within 4 px (one within
   16), steps within 30 px of the window width.
 - Not matched: why Excel draws Sparkline Color 15 px narrower than its
   other labelled split buttons; where Excel breaks the two-line label of
   a folded group ("External Table Data" is wider in Excel than the
   narrowest split gives); the spare padding Excel lets Queries &
-  Connections and Accessibility keep between two steps, which zcel does
+  Connections and Accessibility keep between two steps, which axcel does
   not imitate.
 - The KeyTips of the four check boxes of Sheet Options read "P, Y, V G"
   and so on in UI Automation; the content stores "VG", "PG", "VH" and
@@ -2163,7 +2163,7 @@ widths are what zcel compares against at 100% too, within rounding.
 - Inserting a picture through Excel's file dialog was not tried, so
   that Excel then selects Picture Format is assumed.
 - Excel's badges in its dark theme were not looked at (the Office
-  theme of the machine was left alone); zcel draws the light theme's
+  theme of the machine was left alone); axcel draws the light theme's
   grey box in both.
 - Of the old menus' sequences, only those the KeyTips section names
   were tried in Excel.

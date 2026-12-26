@@ -2,8 +2,8 @@
 # (en-US) formula is set through Range.Formula and read back through
 # Range.FormulaLocal, which Excel writes with its UI language's function
 # names, TRUE/FALSE and error values and with Windows' list and decimal
-# separators. The cases are every function zcel knows (from
-# crates/zcel_core/src/formula/catalog.rs, each called with as few
+# separators. The cases are every function axcel knows (from
+# crates/axcel_core/src/formula/catalog.rs, each called with as few
 # arguments as Excel takes) and the separator cases in
 # formula-local-cases.txt.
 #
@@ -13,10 +13,10 @@
 # as Excel writes them back, Formula2 and Formula2Local), with a
 # header line saying Excel's UI language and Windows' separators, which
 # the ignored test `formula::locale::tests::matches_a_localised_excel`
-# compares with zcel:
+# compares with axcel:
 #
-#     $env:ZCEL_FORMULA_LOCAL = "de-DE.tsv"
-#     cargo test -p zcel_core --lib matches_a_localised_excel -- --ignored
+#     $env:AXCEL_FORMULA_LOCAL = "de-DE.tsv"
+#     cargo test -p axcel_core --lib matches_a_localised_excel -- --ignored
 #
 # It needs an Excel whose UI language is the one checked (a language pack,
 # File > Options > Language) and Windows' regional format set to the same
@@ -31,7 +31,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..\..')
-$catalog = Get-Content -Raw -Encoding utf8 (Join-Path $root 'crates\zcel_core\src\formula\catalog.rs')
+$catalog = Get-Content -Raw -Encoding utf8 (Join-Path $root 'crates\axcel_core\src\formula\catalog.rs')
 $body = ($catalog -split 'const FUNCTIONS: &\[FunctionInfo\] = &\[', 2)[1]
 $body = ($body -split '\n\];', 2)[0]
 $functions = [regex]::Matches($body, '\bf\(\s*"([^"]+)"') | ForEach-Object { $_.Groups[1].Value }

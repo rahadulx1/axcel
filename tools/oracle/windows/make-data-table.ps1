@@ -1,5 +1,5 @@
 # Has Excel for Windows make the data table fixtures (Data > What-If
-# Analysis > Data Table) in crates/zcel_io/tests/fixtures/excel-oracle
+# Analysis > Data Table) in crates/axcel_io/tests/fixtures/excel-oracle
 # (or $Out):
 #
 #   pwsh tools/oracle/windows/make-data-table.ps1 [-Out dir]
@@ -29,13 +29,13 @@
 #                         "refused" in Z1 of its sheet.
 #
 # `data_tables_change_as_excel_changes_them` in
-# crates/zcel_io/tests/structure.rs does the same to "Src" in zcel and
+# crates/axcel_io/tests/structure.rs does the same to "Src" in axcel and
 # compares the tables saved with each sheet's.
 #
 # The files carry the name of the account that ran Excel: scrub them with
 # scrub.py before committing. PowerShell 7 and a desktop Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle",
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle",
     # Cases to run in place of the list below, for trying a command out.
     [string[]] $Cases
 )
@@ -136,7 +136,7 @@ function Run($ws, [string] $command) {
 }
 
 try {
-    # ---- The sheet zcel keeps --------------------------------------------
+    # ---- The sheet axcel keeps --------------------------------------------
     $wb = $x.Workbooks.Add()
     while ($wb.Sheets.Count -gt 1) { $wb.Sheets($wb.Sheets.Count).Delete() }
     $ws = $wb.Sheets(1); $ws.Name = 'Src'

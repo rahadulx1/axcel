@@ -1,9 +1,9 @@
 # Has Excel for Windows make chart-style-src.xlsx and, editing its charts
-# as zcel's Edit Chart can, chart-style-edited.xlsx:
+# as axcel's Edit Chart can, chart-style-edited.xlsx:
 #
 #   pwsh tools/oracle/windows/make-chart-style.ps1 [-Out dir] [-Images dir]
 #
-# The default output is crates/zcel_io/tests/fixtures/excel-oracle. The
+# The default output is crates/axcel_io/tests/fixtures/excel-oracle. The
 # source has three charts on the Sales sheet: Columns (North and South as
 # columns, West as a line on a secondary axis, the value axis titled from
 # a cell), Pie (North by month) and Mono (North and South as columns).
@@ -13,7 +13,7 @@
 # Palette 1 and a new series. With -Images each edited chart is exported
 # as a PNG there (Chart.Export), and what Excel reads back is printed.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle",
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle",
     [string] $Images
 )
 $Out = [IO.Path]::GetFullPath($Out)

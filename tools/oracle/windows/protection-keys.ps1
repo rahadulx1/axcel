@@ -5,14 +5,14 @@
 #   Ranges  for each cell typed into, whether Excel asked for a range's
 #           password, and what the cell holds after a wrong password, the
 #           right one, or none asked for
-# zcel's tests encode the answers (state/protection.rs and
+# axcel's tests encode the answers (state/protection.rs and
 # book/protection.rs). Excel takes the keyboard and focus while this runs;
 # leave the machine alone until it ends. Only the Excel it starts is
 # stopped. Usage: protection-keys.ps1 [-File protection.xlsx] [-Shift 0]
 # where -Shift is how many rows the Ranges sheet's ranges were moved down
-# (2 for zcel's protection-moved.xlsx).
+# (2 for axcel's protection-moved.xlsx).
 param(
-    [string] $File = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle\protection.xlsx",
+    [string] $File = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle\protection.xlsx",
     [int] $Shift = 0
 )
 $File = [IO.Path]::GetFullPath($File)

@@ -1,23 +1,23 @@
 # Known limitations
 
-This page lists what zcel does not do yet, or does differently from Excel.
-It is meant to be read before you trust zcel with a workbook. Items marked
+This page lists what axcel does not do yet, or does differently from Excel.
+It is meant to be read before you trust axcel with a workbook. Items marked
 **Data-loss risk** can lose or misplace content when you save; the rest are
 missing features or differences in how things look.
 
-zcel is a pre-1.0 prototype. The list reflects the state recorded in
+axcel is a pre-1.0 prototype. The list reflects the state recorded in
 [ROADMAP.md](../ROADMAP.md) and [CHANGELOG.md](../CHANGELOG.md); for the
-worksheet functions zcel computes, see [functions.md](functions.md).
+worksheet functions axcel computes, see [functions.md](functions.md).
 
 ## Files and formats
 
-- **Editable formats.** zcel opens and saves `.xlsx`, `.xlsm`, `.csv`,
+- **Editable formats.** axcel opens and saves `.xlsx`, `.xlsm`, `.csv`,
   `.tsv` and `.txt`. Saving an xlsx or xlsm file writes into the package it
-  was loaded from, so parts zcel does not model (VBA project, charts,
+  was loaded from, so parts axcel does not model (VBA project, charts,
   pictures, threaded comments, pivot caches, printer settings, document
   properties and so on) are copied through unchanged.
 - **Read-only formats.** `.xls`, `.xlsb` and `.ods` open read only. Saving
-  in those formats is refused and zcel offers a `.xlsx` name instead.
+  in those formats is refused and axcel offers a `.xlsx` name instead.
 - **Data-loss risk: converting `.xls`, `.xlsb` or `.ods` to `.xlsx`.** These
   formats are read as cells, formulas, merges, defined names and sheet
   visibility only. Formatting, column widths, charts, pictures, comments
@@ -45,7 +45,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   and no command makes one. Any `xfComplement` of a cell format is read
   as a checkbox, the only kind Excel writes.
 - **A workbook not loaded from an xlsx file is written from scratch.** Only
-  what zcel models is saved; there is no original package to carry other
+  what axcel models is saved; there is no original package to carry other
   content over from.
 - **Row and column groups** (Data > Group) are kept through a save:
   each row's and column's level, the collapsed marks, the hidden lines
@@ -53,10 +53,10 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   deleted rows and columns, a sort moves each outermost group with its
   summary row as Excel's does, and a copied sheet takes them along. The
   Data tab's Outline group and the outline bar beside the headers work
-  them as Excel's do. zcel's collapsed marks differ from
+  them as Excel's do. axcel's collapsed marks differ from
   Excel's in three cases: a sort moves a mark with its row, where Excel
   leaves it on the row number; after a row is inserted into a collapsed
-  group, Excel marks some of the hidden groups inside it and zcel does
+  group, Excel marks some of the hidden groups inside it and axcel does
   not; and Excel leaves one column unmarked after showing level 1 and
   then level 2. The levels and hidden lines agree in all of them. The
   outline's automatic styles (`applyStyles`) are kept from the file and
@@ -67,7 +67,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   decimal and thousands separators) are disabled; a column break is put
   in and taken away with a click or Space, not dragged; and it starts
   from Tab each time, not from the last delimiters used. A General piece
-  is read as zcel reads typing, which keeps as text some entries Excel
+  is read as axcel reads typing, which keeps as text some entries Excel
   takes as numbers: `(5)`, `1 1/2`, `5-Jan-24`. A date without its year
   (`1/2`) is not read in the order chosen.
 - **Remove Duplicates** compares text as Windows does for case and for
@@ -81,7 +81,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   list that has them moves its groups once for each subtotal row: 1.5
   and 0.7 seconds for the smaller list, but 150 and 65 for the larger,
   and the window waits meanwhile. Where subtotals by a second column are added above their rows and the two sets of groups
-  cross, Excel puts some rows a level deeper and zcel does not.
+  cross, Excel puts some rows a level deeper and axcel does not.
 - **Data tables** (Data > What-If Analysis > Data Table) are kept
   through a save and computed: a table's results show the values the
   file had until something they depend on changes or a calculation is
@@ -89,7 +89,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   another table's results is computed after it; Excel computes tables
   in an order of its own and can show the other table's earlier values
   until the next recalculation. Excel recomputes every data table at
-  every recalculation; zcel recomputes one when something it reads has
+  every recalculation; axcel recomputes one when something it reads has
   changed, which shows only with volatile functions inside a table. A
   table whose formula reads the table's own results reads them all as
   they stood before, where Excel reads the ones already worked out. As in
@@ -99,20 +99,20 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   a table are refused ("Can't change part of a data table."), writing
   over all the results ends the table, and a cut moves a table only
   together with the row above it and the column to its left. Differences
-  from Excel: zcel refuses to cut a table or one of its input cells to
+  from Excel: axcel refuses to cut a table or one of its input cells to
   another sheet; there is no Data Table dialog, so a table cannot be made
   or its input cells changed; and "Automatic except for data tables" is
   kept through a save but cannot be chosen.
 - **Advanced filters** (Data > Advanced) are kept, not run: a list
   Excel filtered in place comes back filtered, with the rows hidden, and
-  Excel can clear it. zcel has no command that clears or reruns it yet;
+  Excel can clear it. axcel has no command that clears or reruns it yet;
   select across the hidden rows and choose Unhide. The criteria and
   copy-to ranges Excel remembers (`_xlnm.Criteria`, `_xlnm.Extract`)
   stay only when saving into the file they came from and do not follow
   inserted or deleted rows.
 - **Default font.** The workbook's default font (the Normal style) is
   kept and cells without a font of their own draw and print in it, but
-  it cannot be changed in zcel, and a book read from CSV, ODS, XLS or
+  it cannot be changed in axcel, and a book read from CSV, ODS, XLS or
   XLSB is Calibri 11, as is a new book (Excel's is Aptos Narrow 11,
   which has the same digit width and line height). A default font that
   is not installed draws in the first installed of Aptos Narrow,
@@ -122,7 +122,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   books with different defaults take the other book's default. The
   default row height is written in whole pixels (12.5 points as 12.75),
   which Excel works out again from the font on opening.
-- **Kept formulas.** A formula zcel cannot parse is kept as text with the
+- **Kept formulas.** A formula axcel cannot parse is kept as text with the
   value the file cached; it is not recalculated. Its references follow
   renamed and deleted sheets, inserted and deleted rows, columns and
   cells, cut and paste and dragging, as in Excel. A copy made by pasting
@@ -130,7 +130,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   is absolute) until Excel recalculates it on opening the file. Sorting
   moves a kept formula without shifting its references as Excel would.
 - **Notes and comments.** Note boxes stay where the file placed them but
-  cannot be moved or resized in zcel; a new note's box goes where Excel
+  cannot be moved or resized in axcel; a new note's box goes where Excel
   puts one, beside its cell. Other people's comments cannot be edited,
   as in Excel. Only people already named in the workbook can be
   mentioned (Excel looks people up in your organisation's directory),
@@ -139,16 +139,16 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   On a sheet whose notes or threads changed, the form controls and other
   shapes in the sheet's VML are kept as written, VML that is not
   well-formed XML included (Excel 2007 and 2010 write unclosed `<br>`
-  tags, and zcel reads it as loosely as Excel does). A VML that cannot be
+  tags, and axcel reads it as loosely as Excel does). A VML that cannot be
   read even so, where a shape is never closed or the part is not UTF-8,
   makes the save fail with a message naming the sheet, rather than lose
   what it holds; saving with that sheet's notes as the file had them
   works. (Header and footer pictures, in a VML of their own, are kept
   since 0.2.)
 - **External links.** References to other workbooks read the values cached
-  in the file; zcel does not open the other workbook to update them. A
+  in the file; axcel does not open the other workbook to update them. A
   reference to a workbook the file has no link part for cannot be made in
-  zcel.
+  axcel.
 - **Other kept content.** `app.xml`'s sheet list and the modified date in
   `core.xml` are not updated on save. `calcChain.xml` is dropped for Excel
   to rebuild. Indexed rich-text run colours are written back as RGB.
@@ -175,7 +175,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   made; `#BUSY!`, `#PYTHON!` and `#TIMEOUT!` are text; and the formula bar
   may round a time that ends in exactly half a second to the other
   second. Every known difference is in
-  `crates/zcel_core/src/entry/oracle/known.txt`.
+  `crates/axcel_core/src/entry/oracle/known.txt`.
 - **Fraction number formats by built-in id** (12, 13, 69, 70) show as
   General. Typing into a Text-format cell does not store the entry as
   text. A format's text section (`"ID "@`, the fourth section of an
@@ -207,7 +207,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   it on and a file's setting is not read. A number already in a cell
   is not rounded again when the cell's format changes, until it is
   typed or calculated again; Excel rounds it at once and for good. A formula typed into a General cell
-  takes its format from the cells it reads by zcel's rules, which are
+  takes its format from the cells it reads by axcel's rules, which are
   not all of Excel's, so its rounding can differ from Excel's there.
 - **R1C1 reference style** is in the engine only: no option turns it
   on, a file's `refMode` is not read, and column headers are letters.
@@ -217,7 +217,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   change, all of them at once. An arrow from or to another sheet has a
   picture of one but no list to go there by, and double-clicking an
   arrow does not follow it. One press draws at most 2,000 arrows. Trace
-  Error follows one path. The arrows' colours and sizes are zcel's, not
+  Error follows one path. The arrows' colours and sizes are axcel's, not
   measured in Excel.
   A table named without brackets (`=ROWS(Sales)`) is not understood by
   formulas at all yet, so it has no precedents either. References to
@@ -225,14 +225,14 @@ worksheet functions zcel computes, see [functions.md](functions.md).
 - **Goal Seek** has no Step and Pause in its status, as a search is done
   before it shows. Of 60 searches
   checked against Excel under 20 pairs of limits each, 52 end on
-  Excel's value to 13 digits. In the others zcel's steps part from
+  Excel's value to 13 digits. In the others axcel's steps part from
   Excel's on the way: both end within the maximum change of the
   target on values that differ from the fourth digit or later (cubes
   sought from the far side of zero or from very near the answer), or
   both find nothing and leave different values in the cell (a target
   the formula cannot reach). From a start where the formula does not
   change in its last digit (`=A1^2` from 1E-10 for 1000), Excel finds
-  a solution that zcel can run out of tries before. The texts of
+  a solution that axcel can run out of tries before. The texts of
   Excel's Goal Seek messages are written from memory, not read from
   Excel.
 - **Functions.** See [functions.md](functions.md) for the supported list.
@@ -248,7 +248,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   equal to 15 digits, empty cells, criteria and database functions). Not
   compared: binary searches (approximate VLOOKUP, MATCH, LOOKUP and
   XLOOKUP's binary modes) over unsorted data with empty cells among it,
-  where zcel searches the filled cells and Excel may land elsewhere.
+  where axcel searches the filled cells and Excel may land elsewhere.
   Database criteria under a heading the table lacks (computed criteria)
   are ignored.
 - **Odd-period bonds.** ODDFYIELD with a negative yield returns the
@@ -258,7 +258,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   Excel in every case tried.
 - **Functions checked against Excel.** The functions added for 0.4 are
   compared with results Excel 365 computed, case by case
-  (`crates/zcel_core/src/formula/eval/tests/oracle/`). Where they still
+  (`crates/axcel_core/src/formula/eval/tests/oracle/`). Where they still
   differ: MULTINOMIAL gives the whole number where Excel is off in the
   last digits (1259.999999999999 for 2, 3 and 4). AMORDEGRC with a period between 0
   and 1 gives the first period's amount; Excel returns whatever its
@@ -270,7 +270,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   their text unchanged and PHONETIC is `#N/A`, as in an Excel whose
   default language is not Japanese, Chinese or Korean. A workbook made
   where one of those is the default counts two bytes for a full-width
-  character, converts widths, and reads furigana; zcel does not, and
+  character, converts widths, and reads furigana; axcel does not, and
   has no JIS function. PHONETIC given a constant is entered and shows
   `#N/A`, where Excel refuses the formula.
 - **Thai functions.** THAIDAYOFWEEK, THAIDIGIT, THAIMONTHOFYEAR,
@@ -280,10 +280,10 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   there is one, was not available to compare with. BAHTTEXT is computed.
 - **FORECAST.ETS, FORECAST.ETS.CONFINT, FORECAST.ETS.SEASONALITY and
   FORECAST.ETS.STAT** are not there (`#NAME?`). Excel does not document
-  how it chooses the smoothing parameters, and zcel does not ship a
+  how it chooses the smoothing parameters, and axcel does not ship a
   forecast that differs from Excel's; the roadmap records what is known.
 - **GETPIVOTDATA.** It reads what the PivotTable shows, as Excel does,
-  so it has the limits of zcel's PivotTables: a table with fields only
+  so it has the limits of axcel's PivotTables: a table with fields only
   across the top, or with no field at all, is not refreshed and gives
   `#REF!`. Grouped fields, calculated items and values shown as a share
   were not compared with Excel. It is recalculated with every change, as
@@ -311,7 +311,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   point. Array constants split columns by `;` and rows by `\` in
   Turkish, as two of Microsoft's Turkish articles write them; Microsoft's
   articles in Russian, Italian and Norwegian show other separators than
-  zcel uses there (`{1;2:3;4}`, `{1\2.3\4}`), which were left as they
+  axcel uses there (`{1;2:3;4}`, `{1\2.3\4}`), which were left as they
   were. None of this has been checked against a localised Excel: the
   names come from LibreOffice's translations and the headings of
   Microsoft's function reference, the error values from Microsoft's
@@ -329,7 +329,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   formula in a filled column rather than 160. Copies whose formula names
   a sheet or a table are written out in full (Excel 365 will not open a
   shared formula that does), and so are LET and LAMBDA formulas, which
-  zcel writes as dynamic array formulas where Excel writes LET plainly.
+  axcel writes as dynamic array formulas where Excel writes LET plainly.
 - **CELL("row")** without a reference returns the formula's own cell, where
   Excel uses the last changed cell.
 - **SUBTOTAL and AGGREGATE** treat every hidden row as filtered, because a
@@ -349,16 +349,16 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   sparklines out (Excel refuses it), and a copy pasted into another
   window brings no sparklines. Excel lets two links cover one cell, as
   when a cut, sort or Insert Cells moves a link onto part of one that
-  stays; zcel's links never overlap, so the moved link takes those cells.
+  stays; axcel's links never overlap, so the moved link takes those cells.
   Pasting cells whose link reaches into where they are pasted loses the
-  link in Excel; zcel pastes it.
+  link in Excel; axcel pastes it.
 - **Format Painter.** The pointer over the sheet is a crosshair, not
   Excel's brush. Only cells selected with the mouse are painted; Excel
   also paints a selection made with the keyboard. Data validation is
   not painted.
 - **AutoSum.** Beside a table Excel proposes a structured reference
-  (`=SUM(Table1[@[Q1]:[Q2]])`); zcel proposes the same cells as
-  `=SUM(B2:C2)`. On a cell inside a table zcel proposes a formula as on
+  (`=SUM(Table1[@[Q1]:[Q2]])`); axcel proposes the same cells as
+  `=SUM(B2:C2)`. On a cell inside a table axcel proposes a formula as on
   any other cell, which was not compared with Excel. While a cell is
   being edited AutoSum first takes the entry, where Excel puts the
   function into it. With the proposed range pointed at, the arrow keys
@@ -366,7 +366,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   tried. Whole rows or columns selected are read to the last cell in use.
 - **Clipboard.** Only text and images pass through the system clipboard:
   no HTML is read or written, so pasting from Excel or a browser brings
-  text only, and a second zcel process receives text only.
+  text only, and a second axcel process receives text only.
 - **Cut and paste.** Formulas pointing at cells a paste overwrites are left
   as they are (Excel makes them `#REF!`). Dragging cells to move them does
   not ask before overwriting.
@@ -378,9 +378,9 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   so that rule was not checked against its cell editor. A formula's entry has no runs: the font commands commit it
   and format the cell, where Excel disables them. Ctrl+Enter over a
   selection fills it with the text plain, and phonetic guides are
-  dropped when the text is edited. Wrapped runs break where zcel's fonts
+  dropped when the text is edited. Wrapped runs break where axcel's fonts
   end a line, which is not always where Excel's do, and Excel's fitted rows sometimes keep a
-  blank line that zcel's do not. Fitted rows come out up to about 4%
+  blank line that axcel's do not. Fitted rows come out up to about 4%
   taller than Excel's.
 - **Text drawing.** Rotated text is kept but drawn level. An underline of
   justified or distributed text stops between the words it spreads, and
@@ -406,8 +406,8 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   fill-series lists. The Row Height and
   Column Width dialogs work in the 96 dpi pixels of the book's font
   whatever the screen: Excel rounds to its screen's pixels, so on a
-  scaled screen it reads 18.8 points where zcel wrote 18.5, and stores
-  other widths than zcel for the same characters. Sizing every column
+  scaled screen it reads 18.8 points where axcel wrote 18.5, and stores
+  other widths than axcel for the same characters. Sizing every column
   sets each column, not the sheet's default width.
 - **Sizes of the grid.** Rows and columns are sized from the default
   font by Excel's rules at 100% and multiplied by the screen's scale and
@@ -419,7 +419,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   come out a pixel or two taller or shorter (Arial above 32 points,
   Aptos Narrow above 22, Times New Roman, Courier New, Segoe UI,
   Verdana, Georgia), and Excel gives a row whose tallest font is not the
-  book's default a pixel or two more than zcel does. A Calibri 8 row
+  book's default a pixel or two more than axcel does. A Calibri 8 row
   at 100% is 15 pixels where Excel's is 14 (Excel draws the smallest
   sizes, 7 to 11 pixels to the em, a pixel off its own rule). The
   selection's border, the fill
@@ -438,9 +438,9 @@ worksheet functions zcel computes, see [functions.md](functions.md).
 - **Conditional formatting.** Colours for scales and bars are picked from a
   fixed palette (no hex or "More Colors"). A bar's shortest and longest
   lengths are kept but not editable (Excel's dialog lacks them too). Bars
-  "as the sheet reads" always grow left to right, as zcel draws no sheet
+  "as the sheet reads" always grow left to right, as axcel draws no sheet
   right to left. Percentile ends of a bar with an automatic axis are drawn
-  as zcel works them out; Excel draws them otherwise, unexplained. The
+  as axcel works them out; Excel draws them otherwise, unexplained. The
   axis is drawn dashed where Excel dots it. A new rule is a scale, bar or
   icon set from the menu, then edited; there is no New Rule dialog for
   them.
@@ -465,10 +465,10 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   Format Cells can still change the Locked flag where formatting is
   allowed. Protecting clears the undo history, as in Excel.
 - **Tables.** Where a table is to move down for its header row and a
-  merged cell lies across its columns below, zcel refuses where Excel
+  merged cell lies across its columns below, axcel refuses where Excel
   unmerges it. Custom table styles cannot be edited.
 - **Insert and Delete Cells.** Where a merged cell lies across the moving
-  cells' edge, Excel offers to unmerge it and zcel refuses. The inserted
+  cells' edge, Excel offers to unmerge it and axcel refuses. The inserted
   cells are left unformatted (Excel takes the format of the cells above or
   to the left), and formatting past the last value or note in the moving
   lanes stays where it is. Deleting a table's totals row, or all of its
@@ -478,7 +478,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
 - **Split panes and windows.** Freeze Panes on a split view freezes from
   the sheet's first row and column. With two windows on one book, reloading
   after an outside change replaces the book in both.
-- **Title bar.** zcel draws its own. On Windows the snap layouts over
+- **Title bar.** axcel draws its own. On Windows the snap layouts over
   Maximize rest on the hit test Windows asks, which is answered, though
   the flyout itself was not watched appearing. The window's top edge
   resizes it within a few pixels of the top, across the caption buttons
@@ -494,7 +494,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   title bar the search box sits at the right end of the ribbon's tabs,
   and is left out when the tabs leave it no room or only the ribbon's
   line shows (Full-screen mode).
-  `ZCEL_SYSTEM_TITLE_BAR` in the environment gives the system's title
+  `AXCEL_SYSTEM_TITLE_BAR` in the environment gives the system's title
   bar back. There are no Undo and Redo history lists, no AutoSave
   switch and no account control.
 - **Search.** The search box finds commands by name, among those the
@@ -512,7 +512,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   functions of several forms show one form, without asking which; its
   boxes have no button that folds the dialog away (cells can be pressed
   while it is open); a whole column's value is written from its first 64
-  rows. The search looks for the words in zcel's own names and
+  rows. The search looks for the words in axcel's own names and
   descriptions. The Function Library's menus name the functions in
   English whatever the formula language.
 - **Go To Special.** Of several areas found one is selected: the one
@@ -547,7 +547,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   settings are one line each, without Excel's pictures. There is no
   Show Margins and no Zoom to Page.
 - **Options.** The dialog has four of Excel's categories and only the
-  settings zcel has: the ribbon's display and the Office Theme
+  settings axcel has: the ribbon's display and the Office Theme
   (General), calculation and the formula language (Formulas),
   AutoRecover (Save), and for the sheet shown formulas, page breaks
   and gridlines (Advanced). AutoRecover is every minute unless set
@@ -556,14 +556,14 @@ worksheet functions zcel computes, see [functions.md](functions.md).
 - **Task panes.** PivotTable Fields is Excel's live pane. Ticking a
   date field puts Years, Quarters and Months in Rows, all expanded;
   Excel adds the date itself under them and shows the years collapsed,
-  which zcel has no state for. In the field list's Tools menu, Expand
+  which axcel has no state for. In the field list's Tools menu, Expand
   All, Collapse All and Group Related Tables are disabled. The Comments pane lists the threads of the
   sheet shown with Reply, Resolve and Delete; a comment cannot be
   edited there, a reply mentions no one, and there is no filter. There
   is no Format Chart Area pane yet (the chart's options are in Edit
   Chart). A pane cannot be undocked, moved to the left or closed from
   a Task Pane Options menu, which is not there; its least width and
-  the sheet's are zcel's own numbers.
+  the sheet's are axcel's own numbers.
 - **The ribbon.** KeyTips: the title bar's badges
   are those of Save, Undo and Redo (1, 2, 3; Excel numbers AutoSave
   first and has badges on the search box and the file name too);
@@ -572,16 +572,16 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   letters where Excel puts further badges on the items; on the Home
   tab's menus they are Excel's letters, on the other tabs' menus the
   menus' own, which may not be. Of the Excel 2003 menu
-  sequences zcel takes those of commands it has (Alt+E, S; Alt+D, S;
+  sequences axcel takes those of commands it has (Alt+E, S; Alt+D, S;
   Alt+D, F, F; Alt+I, R; Alt+O, E; Alt+T, O and their like); Alt+V, Z
-  is not among them, zcel having no Zoom dialog. While a cell is edited zcel leaves
+  is not among them, axcel having no Zoom dialog. While a cell is edited axcel leaves
   Cut, Copy, Paste, the font commands, Clear, Find & Select, Format and
   Switch Windows enabled, as Excel does; Excel also leaves AutoSum, the
-  function library and Arrange All, which zcel lacks, and Clear All in
-  Clear's menu, which zcel disables since it does nothing during an
+  function library and Arrange All, which axcel lacks, and Clear All in
+  Clear's menu, which axcel disables since it does nothing during an
   entry. Borders' command half applies the border last chosen from its
   menu, and is disabled until one is; Excel's applies Bottom Border,
-  which zcel lacks. There are no KeyTips on macOS. The
+  which axcel lacks. There are no KeyTips on macOS. The
   badge is the one of Excel's light theme in both themes. Contextual
   tabs: a picture inserted selects Picture Format, which was not
   tried in Excel. The Font box takes any name typed, installed or
@@ -599,7 +599,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   the model's order, Up goes to the tab and Down opens a menu or
   list; in Excel the four arrows move by rows and columns, Down and
   Up step a combo box through its list, and Alt+Down opens. Twenty-five commands show a Fluent
-  icon standing in for one still to be drawn, and a command zcel
+  icon standing in for one still to be drawn, and a command axcel
   lacks may show its label alone. When the window is too narrow even
   for every group folded, the band scrolls under an arrow at each
   end; the arrows were not compared with Excel's. Full-screen mode
@@ -612,7 +612,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   accesskit limit); the styles a gallery shows in the band are not
   keyboard stops. Not checked: Narrator, NVDA and Orca on the ribbon,
   and the ribbon on macOS and Linux.
-- **Menus.** The in-window menu bar is drawn only when `ZCEL_MENU_BAR`
+- **Menus.** The in-window menu bar is drawn only when `AXCEL_MENU_BAR`
   is set. Its keyboard handling (Alt, F10, access letters, arrows) is
   tested on its state, not by keys pressed in a window.
 - **Dialogs and the keyboard.** Tab goes through a dialog's controls in
@@ -627,7 +627,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   control the keyboard reaches.
 - **Rebuilt dialogs.** The dialogs follow Excel's layout as measured in
   Excel 16.0.20625; they are drawn inside the window and are not
-  resizable. A control Excel has and zcel lacks is drawn disabled. By
+  resizable. A control Excel has and axcel lacks is drawn disabled. By
   dialog:
   - *Sort.* Sort On offers Cell Values and Cell Color; Font Color,
     Conditional Formatting Icon and Custom List are disabled, as is
@@ -639,7 +639,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
     box. "Apply these changes to all other cells with the same
     settings" is disabled. The Error Alert page has no picture of the
     alert's icon. The labels of the Date, Time and Length fields for
-    "equal to" were not measured and are zcel's guess at Excel's.
+    "equal to" were not measured and are axcel's guess at Excel's.
   - *Page Setup.* Print quality, Options, Comments and notes and, in
     the Header and Footer dialogs, Format Text and the picture buttons
     are disabled. A header's sections are typed on one line each, with
@@ -668,16 +668,16 @@ worksheet functions zcel computes, see [functions.md](functions.md).
     Sparkline tab and in Hidden and Empty Cell Settings and Sparkline
     Date Range.
   - *Charts.* Insert Chart has Excel's All Charts page with the six
-    types zcel draws, one subtype each, and one preview; it has no
+    types axcel draws, one subtype each, and one preview; it has no
     Recommended Charts tab, no Recent or Templates. Over a selected
-    chart it is Change Chart Type, without Excel's subtypes. Edit Chart is zcel's own arrangement; the
+    chart it is Change Chart Type, without Excel's subtypes. Edit Chart is axcel's own arrangement; the
     chart types in its gallery are named, not pictured.
   - *AutoFilter.* The flyout is Excel's in content and width. Sort by
     Color and Sheet View are shown disabled; the flyout has no resize
     grip, its list is as high as Excel opens it or as the window leaves
     room for, and the list is flat where Excel groups dates by year and
     month. Excel's colour submenus and its Date Filters submenu were not
-    measured: zcel's are its own arrangement of the same choices, and
+    measured: axcel's are its own arrangement of the same choices, and
     the items of a conditions submenu have no access keys. Custom
     AutoFilter's values are plain fields where Excel has combo boxes
     listing the column's values. The first condition has no blank
@@ -688,7 +688,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
     sheet, cell and value in one column where Excel has six, and the
     list is not sorted by a click on a heading. A search that finds
     nothing is said in the status bar, not in a message box. The count
-    of matches under the buttons is zcel's own. Only the Replace tab
+    of matches under the buttons is axcel's own. Only the Replace tab
     was measured in Excel; the Find tab is laid out from it.
   - *Go To.* The list has the names that stand for cells; Excel also
     lists tables and the places gone to before. Special is disabled.
@@ -698,7 +698,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   - *Message box.* One mark, a disc in the brand colour with "i" or
     "!", where Excel has an icon for each kind of message. The box is
     not dragged.
-  - *PivotTables.* The dialogs are laid out as Excel's, and what zcel
+  - *PivotTables.* The dialogs are laid out as Excel's, and what axcel
     does not do is shown disabled in them: adding the data to the Data
     Model (PivotTable from table or range); Custom subtotals, new items
     in a manual filter and page breaks (Field Settings); and in
@@ -728,10 +728,10 @@ worksheet functions zcel computes, see [functions.md](functions.md).
 - **Opening a file a window has open.** The window comes forward, and
   asks before reading the file again if it has changes, as Excel does;
   Excel also refuses to open a different file of the same name, which
-  zcel opens.
+  axcel opens.
 - **After a crash.** Unsaved changes are written to the recovery copy
   only with AutoRecover on, and as the window last drew them: a change
-  made by the command that crashed is lost. zcel does not tell the
+  made by the command that crashed is lost. axcel does not tell the
   crash to anyone, and does not offer Excel's Document Recovery pane:
   each recovered workbook opens in a window with a notice.
 - **Waiting on GPUI.** Pinch to zoom, file-type filters in the Open
@@ -740,9 +740,9 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   Black; Colorful and Dark Gray are not offered, and the dark-cells
   option of Excel's Black theme is not there, so the sheet stays white.
 - **Contrast themes.** Only Windows' contrast themes are followed, read
-  from the registry; nobody has turned one on to compare zcel with
+  from the registry; nobody has turned one on to compare axcel with
   Excel (the mapping is `docs/design.md` section 7, and
-  `ZCEL_APPEARANCE=contrast` shows it with Night sky's colours). zcel
+  `AXCEL_APPEARANCE=contrast` shows it with Night sky's colours). axcel
   learns of a contrast theme turned on or off while it runs when its
   window is next activated, not at the moment of the change. An item
   under the pointer or selected is drawn in the highlight colour mixed
@@ -752,16 +752,16 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   window text colour, and button faces are the window colour rather
   than the system's button face. On macOS "Increase contrast" and on
   Linux the desktop's contrast setting are not read (GPUI exposes
-  neither), so zcel draws its light or dark theme there.
+  neither), so axcel draws its light or dark theme there.
 - **Motion.** Menus, dropdowns, dialogs and panes animate as they
   open but close at once, hover and pressed colours change at once
   rather than over 100 ms, and a submenu opening inside a menu that is
   already open does not animate (waiting on GPUI; see the roadmap).
   Reduced motion is read from Windows' Animation effects setting only;
   on macOS ("Reduce motion") and Linux it is not read, and
-  `ZCEL_REDUCE_MOTION=1` turns animation off on every system.
+  `AXCEL_REDUCE_MOTION=1` turns animation off on every system.
 
-- Format Cells shows these of Excel's controls disabled, as zcel has
+- Format Cells shows these of Excel's controls disabled, as axcel has
   not what they set: Justify and Distributed (vertical), Justify
   distributed, the Locale of dates and times, and One color and Preset in
   Fill Effects. A selection whose cells differ shows so for its borders
@@ -774,9 +774,9 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   (United States), the pound, the two yen, the two Euro forms, and the
   euro of France and Germany), in the codes Excel writes for them; a
   code with another symbol opens in Custom. The Date and Time lists are
-  those of an English (United States) system, as zcel's system is.
+  those of an English (United States) system, as axcel's system is.
 - Access keys are always underlined in dialogs, not only while Alt is
-  down as Windows does by default: zcel keeps them in sight, as Windows
+  down as Windows does by default: axcel keeps them in sight, as Windows
   does with its "Underline access keys" setting on. A dragged dialog
   returns to its place the next time it opens. In a window too low for a
   dialog the whole dialog scrolls, title row and all.
@@ -801,11 +801,11 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   read from a cell, bounds, a unit, a number format and gridlines, and
   given a style of Excel's Chart Styles gallery for its kind, which is
   written as Excel writes it (with the style's part, so Excel reports
-  it). zcel draws what a style shows (legend, data labels, axes,
+  it). axcel draws what a style shows (legend, data labels, axes,
   gridlines) and its series' lines and markers, but not its fills,
   gradients, patterns, shadows, dark backgrounds or fonts. Stacked
   plots, doughnuts, scatter charts with lines and combinations of plots
-  have no gallery in zcel and keep the style they have. A series' width
+  have no gallery in axcel and keep the style they have. A series' width
   or markers, or a colour set by hand, on a chart in a style may leave
   Excel reporting the style as 2. Not editable: the colours of single
   points of lines, areas and scatter series, and the secondary axis'
@@ -840,21 +840,21 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   `#REF!` where their cells are lost, as in Excel; the values cached
   beside a range that changed are written afresh. Where a chart's
   categories are lost, Excel moves their formula out of the series into
-  an extension and numbers the points 1, 2, 3; zcel keeps it in the
+  an extension and numbers the points 1, 2, 3; axcel keeps it in the
   series. The caches of a range that did not change still go stale when
   the cells it reads are edited, until Excel redraws the chart.
 - **Copying a sheet** takes its charts, shapes and pictures along, and
   its charts and sparklines read the copy where they read the original,
   as Excel's copies do. A copy saved, and saved again after the sheet it
   was copied from was deleted, has its charts written afresh (dropping
-  formatting zcel does not model) and loses its shapes.
+  formatting axcel does not model) and loses its shapes.
 - **Pictures.** No cropping, rotation, effects or alternative-text editing.
   EMF and WMF pictures and shapes show as a dashed outline. Linked (not
   embedded) pictures are reported but not shown. Charts and shapes cannot
   be copied, and a pasted picture comes in at its natural size.
 - **Sparklines.** Insert > Sparklines has Options…, Excel's 36 styles,
   Group and Ungroup, Edit Data for a group and for one sparkline, and
-  both Clears. zcel selects one range at a time, so sparklines Excel
+  both Clears. axcel selects one range at a time, so sparklines Excel
   would reach with a Ctrl selection have to be grouped or ungrouped in
   steps. The gallery's pictures are small columns, not Excel's lines.
   A pasted copy keeps its group's date range unshifted.
@@ -871,7 +871,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   kept as it is, where Excel numbers the second. Grouping follows Excel's English labels ("Qtr1", "Jan",
   "1/15/2024 - 3/14/2024", "1-4") whatever the system's language.
   Group (Alt+Shift+Right) groups the items whose labels are selected,
-  as Excel's Group Selection does, but zcel selects one range at a time,
+  as Excel's Group Selection does, but axcel selects one range at a time,
   so items that are not next to each other are ticked in the Grouping
   dialog instead, which Group opens on a single label (where Excel says
   "Cannot group that selection."). A name typed over a label that
@@ -886,7 +886,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
   A calculated item names items of its own field; Insert Calculated Item
   takes no other field's (`Region[North]`, which a file's are worked out
   from where that field is on the rows or columns), and one naming
-  items by place (`Product[+1]`) shows `#NAME?`. Like Excel, zcel will
+  items by place (`Product[+1]`) shows `#NAME?`. Like Excel, axcel will
   not average (nor take deviations or variances) with calculated items;
   "Show Values As" over calculated items was not checked against Excel. "Show items with no data" is followed only on the innermost
   fields: on a field above one that does not show its own, it changes
@@ -899,16 +899,16 @@ worksheet functions zcel computes, see [functions.md](functions.md).
 - Formatting Excel applied to parts of a pivot table (its formats,
   conditional formats and pivot chart formats) is kept through
   rearranging and refreshing, and goes with a field or value field taken
-  off as in Excel. zcel cannot apply new ones (format the cells in Excel),
+  off as in Excel. axcel cannot apply new ones (format the cells in Excel),
   and a refresh draws them on the table's labels, values, totals, field
   headings and corner but not on its filters' cells, nor a format's
   number format, which Excel puts back when it next refreshes the table.
   A table's own captions for its grand totals and the compact form's
   "Row Labels" and "Column Labels" are shown; with several value fields
-  zcel still heads each grand total "Total Sum of ...", which was not
+  axcel still heads each grand total "Total Sum of ...", which was not
   checked against Excel. A field's items are listed in the order of the
-  data in a table made in zcel; Excel sorts them when it first puts a
-  field on an axis (zcel does so only for a column of numbers of a
+  data in a table made in axcel; Excel sorts them when it first puts a
+  field on an axis (axcel does so only for a column of numbers of a
   file's table that no table had used).
 
 ## Printing and PDF
@@ -924,7 +924,7 @@ worksheet functions zcel computes, see [functions.md](functions.md).
 - Columns print at Windows Excel's widths, so page breaks can differ
   somewhat from Excel for Mac.
 - Changing page setup cannot be undone.
-- Printing to a real printer has not been tested on any platform; zcel
+- Printing to a real printer has not been tested on any platform; axcel
   hands a PDF to Preview on macOS, `lp` on Linux and the PDF viewer's print
   command on Windows.
 
@@ -933,17 +933,17 @@ worksheet functions zcel computes, see [functions.md](functions.md).
 - **macOS.** The app is signed ad-hoc, which runs on the Mac that built it;
   release builds are not Developer ID signed or notarised, so Gatekeeper
   warns when opening a downloaded copy. The icon is a placeholder.
-- **Windows.** The installer and `zcel.exe` are unsigned, so SmartScreen
-  warns on first run. Files opened from Explorer go to the zcel already
-  running for the user, so their windows share one process; a zcel run as
+- **Windows.** The installer and `axcel.exe` are unsigned, so SmartScreen
+  warns on first run. Files opened from Explorer go to the axcel already
+  running for the user, so their windows share one process; a axcel run as
   administrator is a process of its own beside a normal one, as is one
-  started with `ZCEL_SINGLE_INSTANCE=0`, and the rich clipboard between
+  started with `AXCEL_SINGLE_INSTANCE=0`, and the rich clipboard between
   two processes carries text only. There is no arm64 build and no MSI for
   managed deployment.
 - **Linux.** Builds are x86_64 only and need a glibc at least as new as
-  Ubuntu 22.04's. zcel needs xkbcommon's X11 library and a Vulkan driver
+  Ubuntu 22.04's. axcel needs xkbcommon's X11 library and a Vulkan driver
   (`libxkbcommon-x11-0`, `libvulkan1`, `mesa-vulkan-drivers` on
   Debian/Ubuntu). The AppImage needs FUSE, or `--appimage-extract-and-run`.
-- **File associations.** zcel registers as an alternative handler for the
+- **File associations.** axcel registers as an alternative handler for the
   formats it reads and never takes over the default; double-clicking a
-  file opens it in zcel only if you choose zcel as the default.
+  file opens it in axcel only if you choose axcel as the default.

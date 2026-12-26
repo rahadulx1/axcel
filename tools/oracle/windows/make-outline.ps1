@@ -1,5 +1,5 @@
 # Has Excel for Windows make the row and column group fixtures in
-# crates/zcel_io/tests/fixtures/excel-oracle (or $Out):
+# crates/axcel_io/tests/fixtures/excel-oracle (or $Out):
 #
 #   pwsh tools/oracle/windows/make-outline.ps1 [-Out dir]
 #
@@ -28,15 +28,15 @@
 #                      Excel refuses ends the case and leaves "refused" in
 #                      L1 of its sheet.
 #
-# `groups_change_as_excel_changes_them` in crates/zcel_io/tests/structure.rs
-# does the same to "Src" in zcel and compares what is saved with each
-# sheet; `write_files_for_excel` there writes zcel's files for
+# `groups_change_as_excel_changes_them` in crates/axcel_io/tests/structure.rs
+# does the same to "Src" in axcel and compares what is saved with each
+# sheet; `write_files_for_excel` there writes axcel's files for
 # open-check.ps1.
 #
 # The files carry the name of the account that ran Excel: scrub them with
 # scrub.py before committing. PowerShell 7 and a desktop Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle",
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle",
     # Cases to run in place of the list below, for trying a command out.
     [string[]] $Cases
 )
@@ -172,7 +172,7 @@ function Run($ws, [string] $command) {
 }
 
 try {
-    # ---- The sheets zcel keeps -------------------------------------------
+    # ---- The sheets axcel keeps -------------------------------------------
     $wb = $x.Workbooks.Add()
     while ($wb.Sheets.Count -lt 2) { $wb.Sheets.Add([Type]::Missing, $wb.Sheets($wb.Sheets.Count)) | Out-Null }
     while ($wb.Sheets.Count -gt 2) { $wb.Sheets($wb.Sheets.Count).Delete() }

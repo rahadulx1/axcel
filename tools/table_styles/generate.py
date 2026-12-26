@@ -1,12 +1,12 @@
-"""Writes crates/zcel_core/src/book/table_presets.rs from presetTableStyles.xml.
+"""Writes crates/axcel_core/src/book/table_presets.rs from presetTableStyles.xml.
 
 presetTableStyles.xml is the list of built-in table styles that ships with
 ECMA-376 Part 1 (Apache POI keeps a copy under
 poi-ooxml/src/main/resources/org/apache/poi/xssf/usermodel/). Excel does not
-write its built-in styles into files, so zcel carries them:
+write its built-in styles into files, so axcel carries them:
 
     python3 tools/table_styles/generate.py presetTableStyles.xml \
-        > crates/zcel_core/src/book/table_presets.rs
+        > crates/axcel_core/src/book/table_presets.rs
 
 A table style's dxfId counts its <dxf>s from 1, a pivot style's from 0.
 """

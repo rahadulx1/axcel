@@ -1,5 +1,5 @@
 # Has Excel for Windows make protection.xlsx in
-# crates/zcel_io/tests/fixtures/excel-oracle (or $Out):
+# crates/axcel_io/tests/fixtures/excel-oracle (or $Out):
 #   Ranges  a protected sheet with editable ranges: One (A1:A3) and Same
 #           (C1:C3) under the password "one", Two (E1:E3) under "two",
 #           Open (G1:G3) under none; B2 unlocked
@@ -7,7 +7,7 @@
 #           (B2, D2, E3, B4, C5 and B8), with 1s in B2:B6
 # Scrub it with scrub.py before committing. PowerShell 7 and a desktop Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

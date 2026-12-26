@@ -1,5 +1,5 @@
 # Has Excel for Windows make rich-edit.xlsx in
-# crates/zcel_io/tests/fixtures/excel-oracle (or $Out): on its one sheet,
+# crates/axcel_io/tests/fixtures/excel-oracle (or $Out): on its one sheet,
 # Edits, each row has in A a cell as it was before an edit and in B the
 # same cell after Excel formatted some of its characters, typed into it or
 # replaced some, through Characters(start, length).Font and .Insert, which
@@ -24,7 +24,7 @@
 # Scrub it with scrub.py before committing. PowerShell 7 and a
 # desktop Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

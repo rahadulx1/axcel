@@ -1,0 +1,3451 @@
+//! Reading and writing workbooks as CSV or xlsx.
+//!
+//! xlsx files keep every worksheet, with defined names, number formats,
+//! cell styles, conditional formats, data validation, column widths, row
+//! heights, merged cells and dynamic arrays. CSV holds one sheet of values only:
+//! saving writes what cells display, and loading treats every field as
+//! data, never as a formula.
+
+mod archive;
+mod arrays;
+mod cells;
+mod charts;
+mod compare;
+mod conditional;
+mod data_tables;
+pub mod delimited;
+mod ignored_errors;
+mod layout;
+mod merges;
+mod metadata;
+mod names;
+mod outline;
+mod package;
+mod panes;
+mod pdf;
+mod print;
+mod protection;
+mod report;
+mod rich;
+mod shared_formulas;
+mod sheet_data;
+mod styles;
+mod survey;
+mod tables;
+mod validation;
+
+use std::fmt;
+use std::io::Write;
+use std::path::Path;
+
+pub use pdf::{FontBook, export_job, export_pdf, layout_job, layout_pages, write_pdf};
+
+use archive::Archive;
+use calamine::{Data, Reader};
+use rust_xlsxwriter::{Format as XlsxFormat, Workbook, Worksheet};
+use std::collections::{HashMap, HashSet};
+
+pub use archive::{MAX_ENTRIES, MAX_RATIO, MAX_UNCOMPRESSED, PackageLimit, RATIO_FLOOR};
+use axcel_core::{
+    Book, CellError, CellInput, CellRange, CellRef, CellStyle, CellValue, DateSystem, KeptFormula,
+    MAX_COLS, MAX_ROWS, NumberFormat, SheetId, SheetVisibility, formula,
+};
+pub use compare::{Comparison, Mismatch, TOLERANCE, compare_cached, compare_with};
+pub use report::{LoadReport, NotUnderstood, Unsupported, Warning};
+
+#[derive(Debug)]
+pub enum Error {
+    Io(std::io::Error),
+    /// The xlsx reader or writer failed.
+    Xlsx(String),
+    /// The file has no worksheet to read.
+    NoWorksheet,
+    /// The data does not fit in a sheet.
+    TooLarge,
+    /// The file extension is not one we read or write.
+    UnsupportedFormat(String),
+    /// An .xlsm file was asked for, but there is no VBA project to put in
+    /// it; Excel does not open a macro-enabled file without one.
+    NoMacros,
+    /// A format axcel reads but does not write (.xls, .xlsb, .ods).
+    ReadOnlyFormat(String),
+    /// The file is a zip archive larger than any workbook axcel can hold,
+    /// as a zip bomb is.
+    PackageTooLarge(PackageLimit),
+    /// The workbook is encrypted with a password to open it: an OLE
+    /// compound file holding an `EncryptedPackage`, not a zip.
+    Encrypted,
+    /// The file is an Excel 97-2003 workbook under another extension.
+    LegacyWorkbook,
+    /// The file is neither a zip package nor a compound file: damaged, or
+    /// not a workbook at all.
+    Corrupt(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(e) => e.fmt(f),
+            Self::Xlsx(e) => write!(f, "xlsx: {e}"),
+            Self::NoWorksheet => f.write_str("the workbook has no worksheets"),
+            Self::TooLarge => write!(
+                f,
+                "the data does not fit in {MAX_ROWS} rows by {MAX_COLS} columns"
+            ),
+            Self::UnsupportedFormat(ext) => write!(f, "unsupported file type \"{ext}\""),
+            Self::NoMacros => f.write_str(
+                "there are no macros to keep in an .xlsm file; save it as .xlsx instead",
+            ),
+            Self::ReadOnlyFormat(ext) => {
+                write!(
+                    f,
+                    "axcel reads .{ext} files but cannot write them; save as .xlsx instead"
+                )
+            }
+            Self::PackageTooLarge(limit) => write!(f, "{limit}"),
+            Self::Encrypted => f.write_str(
+                "the workbook is encrypted with a password, which axcel can't open yet; remove \
+                 the password in Excel and open it again",
+            ),
+            Self::LegacyWorkbook => f.write_str(
+                "the file is an Excel 97-2003 workbook with an .xlsx name; rename it to .xls to \
+                 open it",
+            ),
+            Self::Corrupt(detail) => {
+                write!(f, "the file is damaged or is not a workbook ({detail})")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<calamine::Error> for Error {
+    fn from(e: calamine::Error) -> Self {
+        Self::Xlsx(e.to_string())
+    }
+}
+
+impl From<rust_xlsxwriter::XlsxError> for Error {
+    fn from(e: rust_xlsxwriter::XlsxError) -> Self {
+        Self::Xlsx(e.to_string())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// Delimited text (.csv, .tsv, .txt): one sheet of values.
+    Csv,
+    Xlsx,
+    /// xlsx with a VBA project, which the book does not model but a save
+    /// carries over from the file it was loaded from, like every other
+    /// part the book does not hold.
+    Xlsm,
+    /// Excel 97-2003, read only.
+    Xls,
+    /// Excel binary, read only.
+    Xlsb,
+    /// OpenDocument spreadsheet, read only.
+    Ods,
+}
+
+impl Format {
+    /// The format implied by a file's extension.
+    pub fn from_path(path: &Path) -> Result<Self, Error> {
+        let ext = extension_of(path);
+        match ext.as_str() {
+            "csv" | "tsv" | "txt" => Ok(Self::Csv),
+            "xlsx" => Ok(Self::Xlsx),
+            "xlsm" => Ok(Self::Xlsm),
+            "xls" => Ok(Self::Xls),
+            "xlsb" => Ok(Self::Xlsb),
+            "ods" => Ok(Self::Ods),
+            _ => Err(Error::UnsupportedFormat(ext)),
+        }
+    }
+
+    /// Whether axcel reads the format but cannot write it.
+    pub fn is_read_only(self) -> bool {
+        matches!(self, Self::Xls | Self::Xlsb | Self::Ods)
+    }
+}
+
+fn extension_of(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+/// The delimiter a text file's extension implies: tabs for .tsv, else
+/// commas.
+fn delimiter_for(path: &Path) -> char {
+    if extension_of(path) == "tsv" {
+        '\t'
+    } else {
+        ','
+    }
+}
+
+/// A loaded book, with what loading it had to leave out.
+#[derive(Debug)]
+pub struct Loaded {
+    pub book: Book,
+    pub report: LoadReport,
+}
+
+/// Reads a CSV or xlsx file, chosen by extension. A CSV file becomes a
+/// one-sheet book whose sheet is named after the file. The report says
+/// what the file holds that the book does not, and what was not
+/// understood; it is empty for a file axcel holds in full.
+pub fn load(path: &Path) -> Result<Loaded, Error> {
+    let format = Format::from_path(path)?;
+    // An encrypted workbook is a compound file whatever its extension.
+    if format != Format::Csv && is_encrypted(path)? {
+        return Err(Error::Encrypted);
+    }
+    match format {
+        Format::Csv => {
+            let bytes = std::fs::read(path)?;
+            load_delimited(path, &bytes, &delimited::ImportOptions::detect(&bytes))
+        }
+        Format::Xlsx | Format::Xlsm => read_package(path),
+        Format::Xls | Format::Xlsb | Format::Ods => {
+            let mut loaded = read_other(path)?;
+            loaded.report.read_only(&extension_of(path));
+            Ok(loaded)
+        }
+    }
+}
+
+/// Reads a delimited file's `bytes` with the import prompt's `options`
+/// into a one-sheet book named after the file at `path`.
+pub fn load_delimited(
+    path: &Path,
+    bytes: &[u8],
+    options: &delimited::ImportOptions,
+) -> Result<Loaded, Error> {
+    let mut book = delimited::read(bytes, options)?;
+    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+        // Names other spreadsheets reject just keep the default.
+        let _ = book.rename_sheet(book.first_sheet(), stem);
+    }
+    Ok(Loaded {
+        book,
+        report: LoadReport::new(),
+    })
+}
+
+/// The signature that starts an OLE compound file, the container of old
+/// .xls workbooks and of encrypted ones.
+const COMPOUND_FILE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+fn is_compound_file(path: &Path) -> Result<bool, Error> {
+    use std::io::Read;
+    let mut head = [0u8; 8];
+    let mut file = std::fs::File::open(path)?;
+    let n = file.read(&mut head)?;
+    Ok(n == 8 && head == COMPOUND_FILE)
+}
+
+/// Whether the file at `path` is an encrypted Office document: a compound
+/// file with an `EncryptedPackage` stream (named in UTF-16 in its
+/// directory).
+fn is_encrypted(path: &Path) -> Result<bool, Error> {
+    if !is_compound_file(path)? {
+        return Ok(false);
+    }
+    let bytes = std::fs::read(path)?;
+    let name: Vec<u8> = "EncryptedPackage"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    Ok(bytes.windows(name.len()).any(|w| w == name.as_slice()))
+}
+
+/// Writes a CSV or xlsx file, chosen by extension. CSV holds one sheet, so
+/// only `sheet` is written; xlsx holds them all. The file is replaced only
+/// once the new one is complete, so a failed save leaves it as it was.
+pub fn save(book: &Book, sheet: SheetId, path: &Path) -> Result<(), Error> {
+    save_as(book, sheet, path, None)
+}
+
+/// Like [`save`], also carrying over what `source`, the file the book was
+/// loaded from, holds that the book does not model: the VBA project,
+/// charts, pictures, comments, tables, pivot tables, print settings,
+/// document properties and anything else. The saved file is that package
+/// with the parts the book models replaced; sheets are matched by the ids
+/// the file gave them, so a renamed sheet keeps its drawings. Without a
+/// source the content comes from `path` itself, which is what saving a file
+/// in place needs. A book that was not loaded from an xlsx file is written
+/// from scratch. Saving as .xlsm with no macros to carry fails with
+/// [`Error::NoMacros`], since Excel would not open the result.
+pub fn save_as(
+    book: &Book,
+    sheet: SheetId,
+    path: &Path,
+    source: Option<&Path>,
+) -> Result<(), Error> {
+    save_with(book, sheet, path, source, SaveOptions::default())
+}
+
+/// How delimited text is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SaveOptions {
+    /// Start a delimited file with a UTF-8 byte order mark, as Excel's
+    /// "CSV UTF-8" type does (its plain "CSV" writes the system code
+    /// page instead; axcel always writes UTF-8). Other formats ignore it.
+    pub utf8_bom: bool,
+}
+
+/// Like [`save_as`], writing delimited text as `options` say.
+pub fn save_with(
+    book: &Book,
+    sheet: SheetId,
+    path: &Path,
+    source: Option<&Path>,
+    options: SaveOptions,
+) -> Result<(), Error> {
+    let format = Format::from_path(path)?;
+    if format.is_read_only() {
+        return Err(Error::ReadOnlyFormat(extension_of(path)));
+    }
+    let bytes = match format {
+        Format::Csv => {
+            let text = write_delimited(book, sheet, delimiter_for(path));
+            let bom: &[u8] = if options.utf8_bom {
+                &[0xEF, 0xBB, 0xBF]
+            } else {
+                &[]
+            };
+            [bom, text.as_bytes()].concat()
+        }
+        Format::Xls | Format::Xlsb | Format::Ods => {
+            unreachable!("read-only formats are refused above")
+        }
+        Format::Xlsx | Format::Xlsm => {
+            let file_ids: Vec<Option<u32>> = book
+                .sheet_ids()
+                .iter()
+                .map(|&s| book.file_sheet_id(s))
+                .collect();
+            // Only a book loaded from a package has one to save into.
+            let original = file_ids
+                .iter()
+                .any(Option::is_some)
+                .then(|| std::fs::read(source.unwrap_or(path)).ok())
+                .flatten()
+                .filter(|bytes| package::is_package(bytes));
+            let merged = original.is_some();
+            // A sheet from the file whose notes and threads did not change
+            // keeps the file's comment parts as they were.
+            let keep_notes: Vec<bool> = book
+                .sheet_ids()
+                .iter()
+                .zip(&file_ids)
+                .map(|(&s, id)| merged && id.is_some() && !book.notes_changed(s))
+                .collect();
+            let (generated, marks, rows) = write_xlsx(book, &keep_notes, merged)?;
+            let package = match &original {
+                Some(original) => {
+                    // Merging inflates the original's parts too.
+                    archive::check_bytes(original)?;
+                    if format == Format::Xlsm && !package::has_macros(original) {
+                        return Err(Error::NoMacros);
+                    }
+                    package::merge(original, &generated, &file_ids, &keep_notes, format)?
+                }
+                None if format == Format::Xlsm => return Err(Error::NoMacros),
+                None => generated,
+            };
+            // Named styles and gradient fills, which the writer cannot say.
+            let package = marks.apply(&package)?;
+            let package = package::drawings::apply(package, book, original.as_deref())?;
+            let package = package::pivots::apply(package, book)?;
+            sheet_data::restore(&package, rows)?
+        }
+    };
+    replace_file(path, &bytes)
+}
+
+/// Writes `bytes` to a temporary file beside `path` and renames it into
+/// place, so `path` is either untouched or complete.
+fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    let mut temp = tempfile::Builder::new()
+        .prefix(".axcel-")
+        .suffix(".tmp")
+        .tempfile_in(dir)?;
+    temp.write_all(bytes)?;
+    temp.flush()?;
+    // A replaced file keeps its permissions rather than the temporary
+    // file's private ones.
+    if let Ok(meta) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(temp.path(), meta.permissions());
+    }
+    temp.persist(path).map_err(|e| Error::Io(e.error))?;
+    Ok(())
+}
+
+/// `chart`, on `sheet` of `book`, given Excel's chart style `id` (the
+/// gallery of Edit Chart, [`Chart::styles`](axcel_core::chart::Chart::styles)):
+/// with the style's number, and showing what Excel's chart in the style
+/// shows (the legend, which axes and gridlines show, data labels) and
+/// drawing its series as it does (gaps, line widths, markers), its data
+/// and colours of its own kept. The style's fills, lines and text are
+/// written when the chart is saved. `None` if axcel has no such style for
+/// the chart's kind.
+pub fn chart_in_style(
+    chart: &axcel_core::chart::Chart,
+    id: u32,
+    book: &Book,
+    sheet: SheetId,
+) -> Option<axcel_core::chart::Chart> {
+    package::chart_parts::styled(chart, id, true, book, sheet)
+}
+
+/// `chart` drawn as its style draws its kind (gaps, line widths,
+/// markers), what it shows kept: for a chart given another kind, which
+/// keeps its style ([`Chart::set_type`](axcel_core::chart::Chart::set_type)).
+/// The chart as it is when it has no style axcel has.
+pub fn chart_in_its_style(
+    chart: &axcel_core::chart::Chart,
+    book: &Book,
+    sheet: SheetId,
+) -> axcel_core::chart::Chart {
+    chart
+        .style
+        .and_then(|id| package::chart_parts::styled(chart, id, false, book, sheet))
+        .unwrap_or_else(|| chart.clone())
+}
+
+/// Parses delimited text into a one-sheet book, treating every field as
+/// data. The delimiter is whichever of comma, semicolon, tab and pipe the
+/// text uses most on its first lines.
+pub fn read_csv(text: &str) -> Result<Book, Error> {
+    read_delimited(text, detect_delimiter(text))
+}
+
+/// Parses text split by `delimiter` into a one-sheet book, treating every
+/// field as data.
+pub fn read_delimited(text: &str, delimiter: char) -> Result<Book, Error> {
+    delimited::read_text(
+        text,
+        &delimited::ImportOptions {
+            delimiter,
+            ..Default::default()
+        },
+    )
+}
+
+/// The delimiter the text's first lines use most, outside quotes; a comma
+/// when none appears.
+pub fn detect_delimiter(text: &str) -> char {
+    let mut counts = [(',', 0usize), (';', 0), ('\t', 0), ('|', 0)];
+    let mut quoted = false;
+    for (lines, c) in text.chars().scan(0usize, |lines, c| {
+        if c == '\n' {
+            *lines += 1;
+        }
+        Some((*lines, c))
+    }) {
+        if lines >= 20 {
+            break;
+        }
+        if c == '"' {
+            quoted = !quoted;
+        } else if !quoted && let Some(count) = counts.iter_mut().find(|(d, _)| *d == c) {
+            count.1 += 1;
+        }
+    }
+    counts
+        .iter()
+        .max_by_key(|(_, n)| *n)
+        .filter(|(_, n)| *n > 0)
+        .map_or(',', |(d, _)| *d)
+}
+
+/// The text of a file that may be UTF-8 (with or without a byte order
+/// mark), UTF-16 with one, or Windows-1252.
+pub fn decode_text(bytes: &[u8]) -> String {
+    delimited::Encoding::detect(bytes).decode(bytes)
+}
+
+/// The character a Windows-1252 byte stands for.
+fn windows_1252(byte: u8) -> char {
+    const HIGH: [char; 32] = [
+        '\u{20AC}', '\u{FFFD}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}',
+        '\u{2021}', '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{FFFD}',
+        '\u{017D}', '\u{FFFD}', '\u{FFFD}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}',
+        '\u{2022}', '\u{2013}', '\u{2014}', '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}',
+        '\u{0153}', '\u{FFFD}', '\u{017E}', '\u{0178}',
+    ];
+    match byte {
+        0x80..=0x9F => HIGH[usize::from(byte - 0x80)],
+        other => char::from(other),
+    }
+}
+
+/// The displayed values of a sheet's used range, as CSV with CRLF line
+/// endings.
+pub fn write_csv(book: &Book, sheet: SheetId) -> String {
+    write_delimited(book, sheet, ',')
+}
+
+/// The displayed values of a sheet's used range, split by `delimiter`,
+/// with CRLF line endings. Text that another program could take for a
+/// formula (`=`, `+`, `-`, `@`, or a leading tab or return) gets a
+/// quote in front, so a file axcel writes cannot carry a formula in.
+///
+/// A number in the General format is written with all fifteen of its
+/// digits. Excel writes the eleven characters a cell shows, which loses
+/// the rest for good; axcel does not follow it there.
+pub fn write_delimited(book: &Book, sheet: SheetId, delimiter: char) -> String {
+    let Some(used) = book.used_range(sheet) else {
+        return String::new();
+    };
+    let mut text = axcel_core::delimited::write(
+        (used.start.row..=used.end.row).map(|row| {
+            (used.start.col..=used.end.col).map(move |col| {
+                let at = CellRef::new(row, col);
+                let value = book.get(sheet, at);
+                let shown = match value {
+                    Some(CellValue::Number(n)) if book.format_at(sheet, at).is_none() => {
+                        axcel_core::entry::general_edit(*n)
+                    }
+                    _ => book.display(sheet, at).unwrap_or_default(),
+                };
+                let is_text = matches!(value, Some(CellValue::Text(_)));
+                if is_text && shown.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+                    format!("'{shown}")
+                } else {
+                    shown
+                }
+            })
+        }),
+        delimiter,
+        "\r\n",
+    );
+    text.push_str("\r\n");
+    text
+}
+
+/// A formula as an OpenDocument file writes it (`of:=[.B1]*2`,
+/// `[Sheet2.A1:.B3]`, arguments split by `;`) in Excel's form.
+pub(crate) fn odf_formula(text: &str) -> String {
+    let src = text
+        .strip_prefix("of:")
+        .or_else(|| text.strip_prefix("oooc:"))
+        .unwrap_or(text);
+    let src = src.strip_prefix('=').unwrap_or(src);
+    let mut out = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                in_string = !in_string;
+                out.push(c);
+            }
+            _ if in_string => out.push(c),
+            ';' => out.push(','),
+            '[' => {
+                let mut inner = String::new();
+                for c in chars.by_ref() {
+                    if c == ']' {
+                        break;
+                    }
+                    inner.push(c);
+                }
+                out.push_str(&odf_reference(&inner));
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// `Sheet.A1:.B3` or `.A1` as `Sheet!A1:B3` or `A1`.
+fn odf_reference(inner: &str) -> String {
+    let mut sheet: Option<String> = None;
+    let mut cells = Vec::new();
+    for part in inner.split(':') {
+        let (s, cell) = match part.rsplit_once('.') {
+            Some((s, cell)) => (s.trim_start_matches('$'), cell),
+            None => ("", part),
+        };
+        if !s.is_empty() {
+            sheet = Some(s.to_owned());
+        }
+        cells.push(cell.to_owned());
+    }
+    let range = cells.join(":");
+    match sheet {
+        Some(s) => format!(
+            "{}!{range}",
+            formula::quote_sheet_name(&s.replace('\'', ""))
+        ),
+        None => range,
+    }
+}
+
+/// Creates a sheet for each of `names` in a new book, so formulas can
+/// refer to any of them; a name the book refuses gets one of its own,
+/// which the report mentions.
+fn add_sheets(names: &[String], report: &mut LoadReport) -> Result<(Book, Vec<SheetId>), Error> {
+    let mut book = Book::new();
+    let mut sheets = Vec::with_capacity(names.len());
+    for (i, name) in names.iter().enumerate() {
+        let sheet = if i == 0 {
+            let first = book.first_sheet();
+            if book.rename_sheet(first, name).is_err() {
+                report.sheet_renamed(name, book.sheet_name(first));
+            }
+            first
+        } else {
+            match book.add_sheet(Some(name), None) {
+                Ok(sheet) => sheet,
+                Err(_) => {
+                    let sheet = book
+                        .add_sheet(None, None)
+                        .map_err(|e| Error::Xlsx(e.to_string()))?;
+                    report.sheet_renamed(name, book.sheet_name(sheet));
+                    sheet
+                }
+            }
+        };
+        sheets.push(sheet);
+    }
+    Ok((book, sheets))
+}
+
+/// Defines the file's names, before any formula, so formulas link to what
+/// they name.
+fn define_names(
+    book: &mut Book,
+    defined: Vec<names::FileName>,
+    sheet_named: &dyn Fn(&str) -> Option<SheetId>,
+    report: &mut LoadReport,
+) {
+    let mut names_skipped = 0;
+    for def in defined {
+        // Built-in names (print areas, the filter range) are not ours to
+        // keep; the writer adds the filter range itself.
+        if def.name.starts_with("_xlnm.") {
+            continue;
+        }
+        let scope = match &def.sheet {
+            Some(name) => match sheet_named(name) {
+                Some(sheet) => Some(sheet),
+                None => {
+                    names_skipped += 1;
+                    continue;
+                }
+            },
+            None => None,
+        };
+        // Definitions we cannot read, such as references to other files,
+        // are kept as text; a name axcel cannot accept at all is left out.
+        let formula = arrays::from_file(&def.formula);
+        let defined = match book.define_name(&def.name, scope, &formula) {
+            Ok(_) => true,
+            Err(axcel_core::NameError::Formula(_)) => book
+                .define_opaque_name(&def.name, scope, &def.formula)
+                .is_ok(),
+            Err(_) => false,
+        };
+        if defined {
+            book.set_name_details(&def.name, scope, def.hidden, def.comment.as_deref());
+        } else {
+            names_skipped += 1;
+        }
+    }
+    report.not_understood(NotUnderstood::Names, None, names_skipped);
+}
+
+/// A formula's text as axcel writes it, from the text in a file:
+/// OpenDocument's form translated, the function prefixes taken off and
+/// other workbooks named rather than numbered.
+fn formula_source(text: &str, book_name: &dyn Fn(&str) -> Option<String>) -> String {
+    if text.starts_with("of:") || text.starts_with("oooc:") {
+        return odf_formula(text);
+    }
+    let src = arrays::from_file(text);
+    // Only a reference in brackets can name another book.
+    if src.contains('[') {
+        formula::map_external_books(&src, book_name)
+    } else {
+        src
+    }
+}
+
+/// What a file's formula `src` at `at` becomes, and whether it is kept as
+/// the file had it: a formula axcel cannot evaluate is, showing `value`
+/// (the value the file stored for it). `array` is the array formula
+/// starting at the cell, if any.
+fn formula_input(
+    book: &Book,
+    sheet: SheetId,
+    src: String,
+    array: Option<arrays::ArrayFormula>,
+    value: impl FnOnce() -> CellValue,
+) -> (CellInput, bool) {
+    if book.check_formula(&src).is_ok() {
+        let input = match array {
+            // Entered with Ctrl+Shift+Enter: it fills its block.
+            Some(a) if !a.dynamic => CellInput::Array {
+                formula: format!("={src}"),
+                rows: a.range.rows(),
+                cols: a.range.cols(),
+            },
+            Some(_) => CellInput::Typed(format!("={src}")),
+            // Written before dynamic arrays: it keeps the one value it
+            // showed, marked with `@`.
+            None => {
+                let src = book.legacy_formula(sheet, &src).unwrap_or(src);
+                CellInput::Typed(format!("={src}"))
+            }
+        };
+        return (input, false);
+    }
+    let kept = KeptFormula {
+        formula: src,
+        value: value(),
+        array: array.map(|a| a.range),
+        dynamic: array.is_some_and(|a| a.dynamic),
+    };
+    (CellInput::Kept(kept), true)
+}
+
+/// Blocks taller than this are checked for every cell rather than indexed
+/// by row.
+const TALL_ARRAY: u32 = 4096;
+
+/// The array formulas of a sheet read so far, to tell the anchor of each
+/// and the cells it spilled into, whose cached values loading leaves out
+/// so it can spill there again. A formula axcel cannot evaluate is kept as
+/// the file had it, with its cached value, and so are the cells it
+/// spilled into.
+#[derive(Default)]
+struct Arrays {
+    by_start: HashMap<CellRef, arrays::ArrayFormula>,
+    /// Blocks of more than one cell, and which of them each row crosses.
+    blocks: Vec<CellRange>,
+    by_row: HashMap<u32, Vec<usize>>,
+    tall: Vec<usize>,
+    /// Anchors whose formula is kept.
+    kept: HashSet<CellRef>,
+}
+
+impl Arrays {
+    fn add(&mut self, array: arrays::ArrayFormula) {
+        let range = array.range;
+        self.by_start.entry(range.start).or_insert(array);
+        if range.is_single() {
+            return;
+        }
+        let index = self.blocks.len();
+        self.blocks.push(range);
+        if range.rows() > TALL_ARRAY {
+            self.tall.push(index);
+        } else {
+            for row in range.start.row..=range.end.row {
+                self.by_row.entry(row).or_default().push(index);
+            }
+        }
+    }
+
+    fn starting_at(&self, at: CellRef) -> Option<arrays::ArrayFormula> {
+        self.by_start.get(&at).copied()
+    }
+
+    /// Whether `at` is a cell an array formula spilled into, other than
+    /// its anchor, with a formula axcel evaluates.
+    fn spilled_into(&self, at: CellRef) -> bool {
+        self.by_row
+            .get(&at.row)
+            .into_iter()
+            .flatten()
+            .chain(&self.tall)
+            .any(|&i| {
+                let block = self.blocks[i];
+                block.contains(at) && block.start != at && !self.kept.contains(&block.start)
+            })
+    }
+}
+
+/// Reads an xlsx package: cells straight from the worksheet parts in one
+/// pass each, then layout, styles, names, validation, conditional formats,
+/// links, notes and the rest from the other parts. The file is read once
+/// and each part inflated at most once.
+fn read_package(path: &Path) -> Result<Loaded, Error> {
+    let archive = match Archive::open(path) {
+        Ok(archive) => archive,
+        // Not a zip archive: an old workbook, or not a workbook at all.
+        Err(Error::Xlsx(e)) => {
+            return Err(if is_compound_file(path)? {
+                Error::LegacyWorkbook
+            } else {
+                Error::Corrupt(e)
+            });
+        }
+        Err(e) => return Err(e),
+    };
+    let mut report = LoadReport::new();
+    let file_sheets = names::workbook_sheets(&archive)?;
+    if file_sheets.is_empty() {
+        return Err(Error::NoWorksheet);
+    }
+    let names: Vec<String> = file_sheets.iter().map(|s| s.name.clone()).collect();
+    let (mut book, sheets) = add_sheets(&names, &mut report)?;
+    // Sheets the file hides stay hidden. Should a file hide every sheet,
+    // the last one stays visible, as the book refuses to hide it.
+    for (&sheet, file) in sheets.iter().zip(&file_sheets) {
+        let _ = book.set_sheet_visibility(sheet, file.visibility);
+    }
+    // Before any value or formula, so dates are read in the file's system.
+    book.set_date_system(names::read_date_system(&archive));
+    // The file's sheet names, which may differ from the book's where one
+    // was renamed, paired with the book's ids.
+    let named: Vec<(String, SheetId)> = names.iter().cloned().zip(sheets.iter().copied()).collect();
+    let sheet_named = |name: &str| {
+        named
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, sheet)| *sheet)
+    };
+    // The ids the file gave its sheets, by which a save finds their parts.
+    for (name, id) in package::sheet_file_ids(&archive) {
+        if let Some(sheet) = sheet_named(&name) {
+            book.set_file_sheet_id(sheet, Some(id));
+        }
+    }
+    let defined = names::read_defined_names(&archive).unwrap_or_default();
+    // The list each sheet's filter ran over: an advanced filter's, where
+    // the sheet turns out to have no AutoFilter.
+    let filter_databases: HashMap<String, axcel_core::CellRange> = defined
+        .iter()
+        .filter(|d| d.name == package::FILTER_DATABASE)
+        .filter_map(|d| Some((d.sheet.clone()?, package::name_range(&d.formula)?)))
+        .collect();
+    define_names(&mut book, defined, &sheet_named, &mut report);
+
+    // Tables, for structured references, and other workbooks' cached
+    // cells, for external references; formulas number the books, axcel
+    // names them.
+    for file_table in tables::read_tables(&archive, &sheet_named) {
+        if book.add_table(file_table.table).is_err() {
+            report.not_understood(NotUnderstood::Names, None, 1);
+        }
+    }
+    book.set_table_looks(tables::read_table_looks(&archive));
+    let external_books = tables::read_external_books(&archive);
+    book.set_external_books(external_books.clone());
+    let book_name = |index: &str| -> Option<String> {
+        let n: usize = index.parse().ok()?;
+        external_books
+            .get(n.checked_sub(1)?)
+            .map(|b| b.name.clone())
+            .filter(|name| !name.is_empty())
+    };
+
+    // Constants go straight into the book as each sheet streams past;
+    // formulas wait until every constant is in, so each one is computed
+    // once, from the values it reads, and infers its format from them.
+    let (_, dir) = names::workbook_part(&archive);
+    let strings = cells::read_shared_strings(&archive, &format!("{dir}sharedStrings.xml"));
+    // The newer errors are saved as `#VALUE!` with metadata saying which.
+    let errors = metadata::errors_by_vm(&archive);
+    let mut later: Vec<(SheetId, CellRef, CellInput)> = Vec::new();
+    let mut formulas: Vec<(SheetId, CellRef, CellInput)> = Vec::new();
+    let mut kept_count = 0;
+    let mut found: HashMap<String, cells::SheetRead> = HashMap::new();
+    for (file, &sheet) in file_sheets.iter().zip(&sheets) {
+        let mut arrays = Arrays::default();
+        let mut visit = |cell: &cells::CellRecord<'_>| -> Result<(), Error> {
+            let at = cell.at().ok_or(Error::TooLarge)?;
+            if let Some(range) = cell.array {
+                arrays.add(arrays::ArrayFormula {
+                    range,
+                    dynamic: cell.dynamic,
+                });
+            }
+            let patched;
+            let value = match (
+                &cell.value,
+                cell.error_metadata.and_then(|vm| errors.get(&vm)),
+            ) {
+                (Some(cells::Value::Error(CellError::Value)), Some(e)) => {
+                    patched = cells::Value::Error(*e);
+                    Some(&patched)
+                }
+                (value, _) => value.as_ref(),
+            };
+            let stored = value.map(|v| cells::stored(v, &strings));
+            if let Some(text) = &cell.formula {
+                let src = formula_source(text, &book_name);
+                if !src.is_empty() {
+                    let cached = || {
+                        stored
+                            .as_ref()
+                            .and_then(|s| CellValue::parse_input(s.input()))
+                            .unwrap_or_else(|| CellValue::Text(String::new()))
+                    };
+                    let array = arrays.starting_at(at);
+                    let (input, kept) = formula_input(&book, sheet, src, array, cached);
+                    if kept {
+                        arrays.kept.insert(at);
+                        kept_count += 1;
+                    }
+                    formulas.push((sheet, at, input));
+                    return Ok(());
+                }
+            }
+            // Text in runs keeps them.
+            let rich = match &cell.value {
+                Some(cells::Value::Shared(i)) => strings.rich(*i),
+                Some(cells::Value::Text(_)) => cell.rich.as_ref(),
+                _ => None,
+            };
+            match stored {
+                _ if arrays.spilled_into(at) => {}
+                Some(_) if rich.is_some() => {
+                    book.load_rich(sheet, at, rich.expect("checked"));
+                }
+                Some(cells::Stored::Value(input, value)) => {
+                    book.load_value(sheet, at, &input, value);
+                }
+                Some(cells::Stored::Typed(input)) => {
+                    later.push((sheet, at, CellInput::Typed(input)));
+                }
+                None => {}
+            }
+            Ok(())
+        };
+        let read = archive.stream(&file.entry, |source| {
+            cells::read_sheet(source, &strings, &mut visit)
+        });
+        if let Some(read) = read {
+            let mut read = read?;
+            archive.set_skeleton(&file.entry, std::mem::take(&mut read.skeleton));
+            found.insert(file.name.clone(), read);
+        }
+        archive.check()?;
+    }
+    later.extend(formulas);
+    book.apply_inputs(&later);
+    report.kept_formulas(kept_count);
+    // After the cells, so a manual-calculation file still computes once.
+    if let Some(settings) = names::read_calc_settings(&archive) {
+        book.set_calc_settings(settings);
+    }
+    let parts: Vec<(&str, &str, SheetId)> = file_sheets
+        .iter()
+        .zip(&sheets)
+        .map(|(file, &sheet)| (file.name.as_str(), file.entry.as_str(), sheet))
+        .collect();
+    merges::read_merges(&archive, &parts, &mut book, &mut report);
+    // After the cells, so each sheet's part is read without them.
+    protection::read(&archive, &mut book, &sheet_named);
+    ignored_errors::read(&archive, &mut book, &sheet_named);
+    let print_names = print::load(&archive, &mut book, &named);
+    report.not_understood(NotUnderstood::Names, None, print_names);
+    validation::load(&archive, &mut book, &named, &mut report);
+    match package::read_hyperlinks(&archive) {
+        Some(links) => {
+            for (name, links) in links {
+                if let Some(sheet) = sheet_named(&name) {
+                    for (range, link) in links {
+                        book.set_hyperlink(sheet, range, link);
+                    }
+                }
+            }
+        }
+        None => report.unreadable("hyperlinks"),
+    }
+    match package::read_notes(&archive) {
+        Some(read) => {
+            book.set_persons(read.persons);
+            for (name, notes) in read.sheets {
+                if let Some(sheet) = sheet_named(&name) {
+                    for (at, note) in notes {
+                        book.set_note(sheet, at, Some(note));
+                    }
+                }
+            }
+        }
+        None => report.unreadable("notes"),
+    }
+    book.remember_loaded_notes();
+    {
+        let styles = archive.read_entry("xl/styles.xml").unwrap_or_default();
+        let theme = archive.read_entry("xl/theme/theme1.xml");
+        book.set_chart_accents(styles::theme_accents(theme.as_deref()));
+        book.set_named_styles(styles::named_styles(&styles, theme.as_deref()));
+        let palette = styles::Palette::new(&styles, theme.as_deref());
+        match package::sparklines::read(&archive, &palette) {
+            Some(groups) => {
+                for (name, groups) in groups {
+                    if let Some(sheet) = sheet_named(&name) {
+                        book.set_sparkline_groups(sheet, groups);
+                    }
+                }
+            }
+            None => report.unreadable("sparklines"),
+        }
+    }
+    let mut read_pivots = 0;
+    match package::pivots::read(&archive, &sheet_named) {
+        Some(pivots) => {
+            read_pivots = pivots.len();
+            book.set_pivot_tables(pivots);
+        }
+        None => report.unreadable("pivot tables"),
+    }
+    let mut drawn_charts = 0;
+    match package::drawings::read(&archive) {
+        Some(drawings) => {
+            // A picture linked to a file elsewhere has no image to show.
+            let unseen = drawings
+                .values()
+                .flatten()
+                .filter(
+                    |d| matches!(&d.kind, axcel_core::DrawingKind::Other(kind) if &**kind == "pic"),
+                )
+                .count();
+            report.unsupported(Unsupported::Pictures, unseen);
+            drawn_charts = drawings
+                .values()
+                .flatten()
+                .filter(|d| match &d.kind {
+                    axcel_core::DrawingKind::Chart(chart) => !chart
+                        .plots
+                        .iter()
+                        .any(|p| matches!(p.kind, axcel_core::chart::PlotKind::Other(_))),
+                    _ => false,
+                })
+                .count();
+            for (name, drawings) in drawings {
+                if let Some(sheet) = sheet_named(&name) {
+                    book.load_drawings(sheet, drawings);
+                }
+            }
+        }
+        None => report.unreadable("drawings"),
+    }
+
+    match layout::read_layout(&archive, &mut found) {
+        Some(layouts) => {
+            // The default font, and the height Excel gave rows in it: a
+            // sheet's default row height that nobody set.
+            let (family, size) =
+                styles::default_font(&archive.read_entry("xl/styles.xml").unwrap_or_default());
+            let natural = names
+                .iter()
+                .filter_map(|name| layouts.get(name))
+                .filter(|layout| !layout.custom_default_height)
+                .find_map(|layout| layout.default_row_height);
+            book.set_default_font(axcel_core::DefaultFont {
+                family,
+                size,
+                row_points: natural.unwrap_or_else(|| natural_row_points(size)),
+            });
+            let mut parsed: HashMap<String, NumberFormat> = HashMap::new();
+            for (name, &sheet) in names.iter().zip(&sheets) {
+                let Some(layout) = layouts.get(name) else {
+                    continue;
+                };
+                for &(col, width) in &layout.widths {
+                    book.put_col_width(sheet, col, Some(width));
+                }
+                for &(row, height) in &layout.row_heights {
+                    book.set_row_height(sheet, row, Some(height));
+                }
+                book.set_default_row_height(
+                    sheet,
+                    layout
+                        .default_row_height
+                        .filter(|_| layout.custom_default_height),
+                );
+                book.set_default_col_width(sheet, layout.default_col_width);
+                book.set_frozen(sheet, layout.frozen);
+                book.set_show_gridlines(sheet, !layout.gridlines_hidden);
+                book.set_show_formulas(sheet, layout.show_formulas);
+                book.set_show_outline_symbols(sheet, !layout.outline_symbols_hidden);
+                for (at, code) in &layout.formats {
+                    let format = parsed
+                        .entry(code.clone())
+                        .or_insert_with(|| NumberFormat::new(code.as_str()))
+                        .clone();
+                    book.set_cell_format(sheet, *at, Some(format));
+                }
+                book.set_lines_hidden(
+                    sheet,
+                    axcel_core::Axis::Rows,
+                    layout.hidden_rows.iter().copied(),
+                    true,
+                );
+                for &col in &layout.hidden_cols {
+                    book.set_col_hidden(sheet, col, true);
+                }
+                book.set_data_tables(sheet, layout.data_tables.clone());
+                book.load_outline(
+                    sheet,
+                    axcel_core::Axis::Rows,
+                    layout.row_levels.iter().copied(),
+                    layout.collapsed_rows.iter().copied(),
+                    layout.summary_above,
+                );
+                book.load_outline(
+                    sheet,
+                    axcel_core::Axis::Cols,
+                    layout.col_levels.iter().copied(),
+                    layout.collapsed_cols.iter().copied(),
+                    layout.summary_left,
+                );
+                book.set_auto_filter(sheet, layout.auto_filter.clone());
+                if layout.auto_filter.is_none()
+                    && let Some(&range) = filter_databases.get(name)
+                {
+                    let filter = axcel_core::AdvancedFilter {
+                        range,
+                        active: layout.filter_mode,
+                    };
+                    book.set_advanced_filter(sheet, Some(filter));
+                }
+                report.not_understood(NotUnderstood::Filters, Some(name), layout.skipped_filters);
+                for (at, style) in &layout.styles {
+                    book.set_cell_style(sheet, *at, Some(*style));
+                }
+                for (col, style) in &layout.col_styles {
+                    book.set_col_style(sheet, *col, Some(*style));
+                }
+                for (row, style) in &layout.row_styles {
+                    book.set_row_style(sheet, *row, Some(*style));
+                }
+                book.set_tab_color(sheet, layout.tab_color);
+                book.set_sheet_view(sheet, layout.view);
+                book.set_sheet_split(sheet, layout.split);
+                // CELL reads formats, styles and widths, applied just now.
+                book.calculate_now();
+            }
+        }
+        None => report.unreadable(
+            "column widths, number formats, styles, hidden rows and columns, and filters",
+        ),
+    }
+    if let Some(index) = names::read_active_tab(&archive)
+        && let Some(&sheet) = sheets.get(index)
+    {
+        book.set_active_sheet(Some(sheet));
+    }
+    match conditional::read_conditional_formats(&archive, &mut report) {
+        Some(rules) => {
+            for (name, rules) in rules {
+                if let Some(sheet) = sheet_named(&name) {
+                    book.set_conditional_rules(sheet, rules);
+                }
+            }
+        }
+        None => report.unreadable("conditional formatting"),
+    }
+    survey::survey(&archive, drawn_charts, read_pivots, &mut report);
+    archive.check()?;
+    report.finish();
+    Ok(Loaded { book, report })
+}
+
+/// The cells of a sheet calamine reads, as typed input, without the grid
+/// spanning them that calamine builds where it can avoid it: a sparse
+/// sheet with cells far apart would need billions of slots.
+fn calamine_values(
+    workbook: &mut calamine::Sheets<std::io::BufReader<std::fs::File>>,
+    name: &str,
+) -> Result<Vec<(CellRef, String)>, Error> {
+    let mut inputs = Vec::new();
+    if let calamine::Sheets::Xlsb(xlsb) = workbook {
+        let xlsb_error = |e| Error::from(calamine::Error::Xlsb(e));
+        let mut reader = xlsb.worksheet_cells_reader(name).map_err(xlsb_error)?;
+        while let Some(cell) = reader.next_cell().map_err(xlsb_error)? {
+            let (row, col) = cell.get_position();
+            let data: Data = cell.get_value().clone().into();
+            if let Some(input) = data_to_input(&data) {
+                let at = cell_at(row as usize, col as usize).ok_or(Error::TooLarge)?;
+                inputs.push((at, input));
+            }
+        }
+        return Ok(inputs);
+    }
+    let range = workbook.worksheet_range(name)?;
+    if let Some((row0, col0)) = range.start() {
+        for (r, c, data) in range.used_cells() {
+            let at = cell_at(row0 as usize + r, col0 as usize + c).ok_or(Error::TooLarge)?;
+            if let Some(input) = data_to_input(data) {
+                inputs.push((at, input));
+            }
+        }
+    }
+    Ok(inputs)
+}
+
+/// The formulas of a sheet calamine reads, by position, without the grid
+/// spanning them where that can be avoided; `None` when the reader cannot
+/// decode them (some binary files).
+fn calamine_formulas(
+    workbook: &mut calamine::Sheets<std::io::BufReader<std::fs::File>>,
+    name: &str,
+) -> Option<Vec<(CellRef, String)>> {
+    let mut out = Vec::new();
+    if let calamine::Sheets::Xlsb(xlsb) = workbook {
+        let mut reader = xlsb.worksheet_cells_reader(name).ok()?;
+        while let Some(cell) = reader.next_formula().ok()? {
+            let (row, col) = cell.get_position();
+            if let Some(at) = cell_at(row as usize, col as usize) {
+                out.push((at, cell.get_value().clone()));
+            }
+        }
+        return Some(out);
+    }
+    let range = workbook.worksheet_formula(name).ok()?;
+    if let Some((row0, col0)) = range.start() {
+        for (r, c, text) in range.used_cells() {
+            if let Some(at) = cell_at(row0 as usize + r, col0 as usize + c) {
+                out.push((at, text.clone()));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Whether calamine wrote the formula `src` with its `User(NAME, ...)`
+/// notation, which it uses in .xls files for a function the format names
+/// only indirectly: one newer than the format (`SEQUENCE`, `FILTER`) or an
+/// add-in's. axcel cannot evaluate that, and computing it would show
+/// `#NAME?`, so such a cell is left with the value the file saved for it,
+/// as when calamine could not decode these formulas at all.
+fn names_user_function(src: &str) -> bool {
+    // Outside strings and quoted sheet names, where `User(` is only text.
+    let mut quote: Option<char> = None;
+    let mut prev: Option<char> = None;
+    for (i, ch) in src.char_indices() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None => {
+                let starts_name =
+                    !prev.is_some_and(|p| p.is_alphanumeric() || p == '_' || p == '.');
+                if starts_name && src[i..].starts_with("User(") {
+                    return true;
+                }
+            }
+        }
+        prev = Some(ch);
+    }
+    false
+}
+
+/// Reads a spreadsheet axcel only reads (.xls, .xlsb, .ods) through
+/// calamine, as cells, formulas and names only: the package readers for
+/// layout and the rest do not apply.
+fn read_other(path: &Path) -> Result<Loaded, Error> {
+    // .xlsb and .ods files are zip packages too; one past the limits is
+    // refused before calamine inflates it.
+    if let Ok(file) = std::fs::File::open(path)
+        && let Ok(zip) = zip::ZipArchive::new(file)
+    {
+        archive::check_declared(&zip)?;
+    }
+    let mut report = LoadReport::new();
+    let mut workbook = calamine::open_workbook_auto(path)?;
+    let names = workbook.sheet_names();
+    if names.is_empty() {
+        return Err(Error::NoWorksheet);
+    }
+    let (mut book, sheets) = add_sheets(&names, &mut report)?;
+    let visibility: Vec<SheetVisibility> = workbook
+        .sheets_metadata()
+        .iter()
+        .map(|meta| match meta.visible {
+            calamine::SheetVisible::Visible => SheetVisibility::Visible,
+            calamine::SheetVisible::Hidden => SheetVisibility::Hidden,
+            calamine::SheetVisible::VeryHidden => SheetVisibility::VeryHidden,
+        })
+        .collect();
+    for (&sheet, visibility) in sheets.iter().zip(visibility) {
+        let _ = book.set_sheet_visibility(sheet, visibility);
+    }
+    let named: Vec<(String, SheetId)> = names.iter().cloned().zip(sheets.iter().copied()).collect();
+    let sheet_named = |name: &str| {
+        named
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, sheet)| *sheet)
+    };
+    // Other formats give their names through calamine, without a scope.
+    let defined: Vec<names::FileName> = workbook
+        .defined_names()
+        .iter()
+        .map(|(name, formula)| names::FileName {
+            name: name.clone(),
+            sheet: None,
+            formula: formula.strip_prefix('=').unwrap_or(formula).to_owned(),
+            hidden: false,
+            comment: None,
+        })
+        .collect();
+    define_names(&mut book, defined, &sheet_named, &mut report);
+    let no_books = |_: &str| -> Option<String> { None };
+
+    let mut values = Vec::new();
+    let mut formulas = Vec::new();
+    let mut kept_count = 0;
+    for (name, &sheet) in names.iter().zip(&sheets) {
+        let inputs = calamine_values(&mut workbook, name)?;
+        // Formulas the reader cannot decode leave their cells as values,
+        // which were read above.
+        let texts = calamine_formulas(&mut workbook, name).unwrap_or_else(|| {
+            report.unreadable("some formulas");
+            Vec::new()
+        });
+        // Where each cell's value is, for the formulas kept with theirs.
+        let mut by_cell: Option<HashMap<CellRef, usize>> = None;
+        for (at, text) in texts {
+            let src = formula_source(&text, &no_books);
+            if src.is_empty() {
+                continue;
+            }
+            if names_user_function(&src) {
+                report.unreadable("some formulas");
+                continue;
+            }
+            let cached = || {
+                let index = by_cell.get_or_insert_with(|| {
+                    inputs
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .map(|(i, (at, _))| (*at, i))
+                        .collect()
+                });
+                index
+                    .get(&at)
+                    .and_then(|&i| CellValue::parse_input(&inputs[i].1))
+                    .unwrap_or_else(|| CellValue::Text(String::new()))
+            };
+            let (input, kept) = formula_input(&book, sheet, src, None, cached);
+            kept_count += usize::from(kept);
+            formulas.push((sheet, at, input));
+        }
+        values.extend(
+            inputs
+                .into_iter()
+                .map(|(at, input)| (sheet, at, CellInput::Typed(input))),
+        );
+    }
+    values.extend(formulas);
+    book.apply_inputs(&values);
+    report.kept_formulas(kept_count);
+    report.finish();
+    Ok(Loaded { book, report })
+}
+
+/// The height of a row in a default font of `size` when the file does not
+/// say: Calibri 11's 15 points scaled, in whole pixels of 0.75 points.
+fn natural_row_points(size: axcel_core::FontSize) -> f32 {
+    let points = axcel_core::DEFAULT_ROW_POINTS * size.points() / 11.;
+    (points / 0.75).round().max(1.) * 0.75
+}
+
+/// A package holding what the book models, written from scratch. Saving
+/// into the file a book came from merges this into that file.
+/// `keep_notes[i]` says the i-th sheet keeps the comment parts of the file
+/// saved into, so its notes and threads are not written.
+fn write_xlsx(
+    book: &Book,
+    keep_notes: &[bool],
+    themed: bool,
+) -> Result<(Vec<u8>, styles::Marks, sheet_data::Rows), Error> {
+    let mut workbook = Workbook::new();
+    // The book's default font is the format of cells with no style, and
+    // what every other format's text is in unless it says otherwise.
+    let font = book.default_font();
+    let base = styles::default_format(&font);
+    if font != axcel_core::DefaultFont::calibri() {
+        // The rows' height in it, in the whole pixels the writer keeps.
+        // Widths stay in pixels of a 7-pixel digit, as below: the file's
+        // widths are in characters of the default font, kept as read.
+        let row_px = (font.row_points / 0.75).round().max(1.) as u32;
+        workbook.set_default_format(&base, row_px, 64)?;
+    }
+    // The sheet in front: the one the book was left on, if it can be shown.
+    let active = book
+        .active_sheet()
+        .filter(|s| book.sheet_visibility(*s) == SheetVisibility::Visible)
+        .unwrap_or_else(|| book.first_visible_sheet());
+    let mut formats: HashMap<(Option<String>, CellStyle), XlsxFormat> = HashMap::new();
+    // Cells' rich text, in the order placeholders stand for it.
+    let mut riches: Vec<axcel_core::RichText> = Vec::new();
+    // Colours named by theme, by the rgb the writer puts down for them, so
+    // the package can name them by theme again.
+    let mut themes: HashMap<u32, (u8, f64)> = HashMap::new();
+    // The formats in a named style or with a gradient fill, which the
+    // writer has no setting for; see `styles::Marks`. Shared by the cells'
+    // formats and the rows' and columns'.
+    let marks = std::cell::RefCell::new(styles::Marks::default());
+    // The writer format for a cell's number format and style.
+    let mut format_of = |book: &Book, sheet: SheetId, at: CellRef| {
+        let code = book.format_at(sheet, at).map(|f| f.code().to_owned());
+        let style = book.style_at(sheet, at);
+        formats
+            .entry((code, style))
+            .or_insert_with_key(|(code, style)| {
+                marks.borrow_mut().format(code.as_deref(), style, &base)
+            })
+            .clone()
+    };
+    // Package entries of the sheets that show formulas, which the writer
+    // cannot mark; see `patched`.
+    let mut formula_sheets = Vec::new();
+    // Package entries of the sheets whose outline bar is hidden.
+    let mut no_symbol_sheets = Vec::new();
+    // Package entries of the sheets whose columns have a default width of
+    // their own, which the writer has no setting for; see `patched`.
+    let mut col_default_sheets: Vec<(String, axcel_core::DefaultColWidth)> = Vec::new();
+    // Package entries of the sheets with shared formulas, and those
+    // formulas; see `shared_formulas`.
+    let mut shared_sheets: Vec<(String, Vec<shared_formulas::Run>)> = Vec::new();
+    // Package entries of the sheets with groups, and what of them the
+    // writer does not write; see `outline`.
+    let mut collapsed_sheets: Vec<(String, outline::Collapsed)> = Vec::new();
+    // Package entries of the sheets with data tables, which are declared
+    // on their first cells once the writer has written those.
+    let mut data_table_sheets: Vec<(String, Vec<axcel_core::DataTable>)> = Vec::new();
+    let threads = package::threads::Plan::new(book, keep_notes);
+    for (index, sheet) in book.sheet_ids().into_iter().enumerate() {
+        let worksheet = workbook.add_worksheet();
+        if !book.show_gridlines(sheet) {
+            worksheet.set_screen_gridlines(false);
+        }
+        if book.show_formulas(sheet) {
+            formula_sheets.push(format!("xl/worksheets/sheet{}.xml", index + 1));
+        }
+        if !book.show_outline_symbols(sheet) {
+            no_symbol_sheets.push(format!("xl/worksheets/sheet{}.xml", index + 1));
+        }
+        let col_default = book.default_col_width(sheet);
+        if col_default != axcel_core::DefaultColWidth::default() {
+            col_default_sheets.push((format!("xl/worksheets/sheet{}.xml", index + 1), col_default));
+        }
+        worksheet.set_name(book.sheet_name(sheet))?;
+        match book.sheet_visibility(sheet) {
+            SheetVisibility::Visible => {}
+            SheetVisibility::Hidden => {
+                worksheet.set_hidden(true);
+            }
+            SheetVisibility::VeryHidden => {
+                worksheet.set_very_hidden(true);
+            }
+        }
+        // The first sheet is active by default, which a hidden one cannot be.
+        if sheet == active {
+            worksheet.set_active(true);
+        }
+        if let Some(color) = book.tab_color(sheet) {
+            worksheet.set_tab_color(rust_xlsxwriter::Color::RGB(color.to_rgb()));
+        }
+        if let Some(view) = book.sheet_view(sheet) {
+            // The writer puts the active cell at the selection's first cell;
+            // `with_views` moves it where the book has it.
+            let r = view.selection;
+            worksheet.set_selection(
+                r.start.row,
+                r.start.col as u16,
+                r.end.row,
+                r.end.col as u16,
+            )?;
+            let frozen = book.frozen(sheet);
+            let top_left = view.top_left;
+            if frozen.is_none() {
+                if top_left != CellRef::new(0, 0) {
+                    worksheet.set_top_left_cell(top_left.row, top_left.col as u16)?;
+                }
+            } else if top_left.row >= frozen.rows && top_left.col >= frozen.cols {
+                worksheet.set_freeze_panes_top_cell(top_left.row, top_left.col as u16)?;
+            }
+        }
+        for (col, width) in book.col_widths(sheet) {
+            // The writer stores widths as pixels of a 7-pixel digit, so a
+            // width that is a whole number of sevenths is written exactly.
+            // MAX_COLS is 16 384, so every column fits in a u16.
+            let pixels = (f64::from(width) * 7.).round() as u32;
+            worksheet.set_column_width_pixels(col as u16, pixels)?;
+        }
+        // Hidden after the widths, which the writer keeps for them.
+        for col in book.hidden_cols(sheet) {
+            worksheet.set_column_hidden(col as u16)?;
+        }
+        for (col, style) in book.col_styles(sheet) {
+            themed_colors(&style, &mut themes);
+            let format = marks.borrow_mut().format(None, &style, &base);
+            worksheet.set_column_format(col as u16, &format)?;
+        }
+        for (row, style) in book.row_styles(sheet) {
+            themed_colors(&style, &mut themes);
+            let format = marks.borrow_mut().format(None, &style, &base);
+            worksheet.set_row_format(row, &format)?;
+        }
+        if let Some(color) = book
+            .tab_color(sheet)
+            .and_then(|c| c.theme().map(|t| (c, t)))
+        {
+            themes.insert(color.0.to_rgb(), color.1);
+        }
+        for rule in book.conditional_rules(sheet) {
+            for color in rule.rule.colors() {
+                if let Some(theme) = color.theme() {
+                    themes.insert(color.to_rgb(), theme);
+                }
+            }
+            let mut style = CellStyle::default();
+            rule.format.apply(&mut style);
+            themed_colors(&style, &mut themes);
+        }
+        // The writer stores heights in whole pixels of 0.75 points, as
+        // Excel does, and marks every height it writes as custom: a
+        // fitted height comes back as a custom one. A sheet whose default
+        // is the font's leaves it to the font, as Excel does.
+        if let Some(default_height) = book.custom_default_row_height(sheet) {
+            worksheet.set_default_row_height(f64::from(default_height));
+        }
+        for (row, height) in book.row_heights(sheet) {
+            worksheet.set_row_height(row, f64::from(height.points))?;
+        }
+
+        write_filter(book, sheet, worksheet)?;
+        outline::write_groups(book, sheet, worksheet)?;
+        if let Some(marks) = outline::Collapsed::of(book, sheet) {
+            collapsed_sheets.push((format!("xl/worksheets/sheet{}.xml", index + 1), marks));
+        }
+        if !book.data_tables(sheet).is_empty() {
+            data_table_sheets.push((
+                format!("xl/worksheets/sheet{}.xml", index + 1),
+                book.data_tables(sheet).to_vec(),
+            ));
+        }
+        validation::write(book, sheet, worksheet)?;
+        conditional::write_conditional_formats(book, sheet, worksheet)?;
+        let frozen = book.frozen(sheet);
+        if !frozen.is_none() {
+            // Frozen columns are below MAX_COLS, so they fit in a u16.
+            worksheet.set_freeze_panes(frozen.rows, frozen.cols as u16)?;
+        }
+        merges::write_merges(book, sheet, worksheet)?;
+        // Notes, and for each thread the placeholder note Excel pairs it
+        // with, signed with the thread's id; `package::threads` writes the
+        // threads themselves.
+        let kept = keep_notes.get(index).copied().unwrap_or(false);
+        if let Some(notes) = book.notes(sheet).filter(|_| !kept) {
+            for (at, note) in notes.iter().filter(|(_, n)| !n.threaded) {
+                let mut written = rust_xlsxwriter::Note::new(note.text.clone())
+                    .set_visible(note.shape.is_some_and(|b| b.visible));
+                written = match &note.author {
+                    Some(author) => written.set_author(author),
+                    None => written.set_author("").add_author_prefix(false),
+                };
+                worksheet.insert_note(at.row, at.col as u16, &written)?;
+            }
+        }
+        for thread in &threads.sheets[index] {
+            let written = rust_xlsxwriter::Note::new(thread.placeholder())
+                .set_author(format!("tc={}", thread.id()))
+                .add_author_prefix(false);
+            let at = thread.at();
+            worksheet.insert_note(at.row, at.col as u16, &written)?;
+        }
+        // Empty cells that are styled are written blank, keeping the style.
+        for at in book.styled_cells(sheet) {
+            if !book.is_occupied(sheet, at) {
+                let format = format_of(book, sheet, at);
+                worksheet.write_blank(at.row, at.col as u16, &format)?;
+            }
+        }
+        let Some(used) = book.used_range(sheet) else {
+            continue;
+        };
+        let mut shared = shared_formulas::Runs::default();
+        for (at, input) in book.inputs_in(sheet, used) {
+            let (row, col) = (at.row, at.col as u16);
+            let value = book.get(sheet, at);
+            let format = format_of(book, sheet, at);
+            if let Some(kept) = book.kept_formula(sheet, at) {
+                arrays::write_kept(kept, at, worksheet, &format)?;
+                continue;
+            }
+            // A table's headers are its column names, stored as text.
+            if let Some(text) = package::header_text(book, sheet, at) {
+                worksheet.write_string_with_format(row, col, text, &format)?;
+                continue;
+            }
+            match input.strip_prefix('=') {
+                Some(src) if book.is_formula(sheet, at) => {
+                    let mut format_of = |cell| format_of(book, sheet, cell);
+                    let written =
+                        arrays::write_formula(book, sheet, at, src, worksheet, &mut format_of)?;
+                    if let Some(text) = written {
+                        shared.add(at, &text, book.is_shared_formula(sheet, at));
+                    }
+                }
+                _ => match value {
+                    Some(CellValue::Number(n)) => {
+                        worksheet.write_number_with_format(row, col, *n, &format)?;
+                    }
+                    Some(CellValue::Bool(b)) => {
+                        worksheet.write_boolean_with_format(row, col, *b, &format)?;
+                    }
+                    Some(CellValue::Text(s)) => match book.rich_text(sheet, at) {
+                        // Runs go into the shared strings afterwards.
+                        Some(rich) => {
+                            let marker = rich::placeholder(riches.len());
+                            riches.push(rich.clone());
+                            worksheet.write_string_with_format(row, col, &marker, &format)?;
+                        }
+                        None => {
+                            worksheet.write_string_with_format(row, col, s, &format)?;
+                        }
+                    },
+                    // Error constants are rare; keep them readable as text.
+                    Some(CellValue::Error(e)) => {
+                        worksheet.write_string_with_format(row, col, e.to_string(), &format)?;
+                    }
+                    None => {}
+                },
+            }
+        }
+        let runs = shared.finish();
+        if !runs.is_empty() {
+            shared_sheets.push((format!("xl/worksheets/sheet{}.xml", index + 1), runs));
+        }
+    }
+    // The colours cell formats named by theme, once every cell is in.
+    for (_, style) in formats.keys() {
+        themed_colors(style, &mut themes);
+    }
+    for name in book.names() {
+        let full = match name.scope() {
+            Some(sheet) => format!(
+                "{}!{}",
+                formula::quote_sheet_name(book.sheet_name(sheet)),
+                name.name()
+            ),
+            None => name.name().to_owned(),
+        };
+        let definition = if name.is_opaque() {
+            name.formula().to_owned()
+        } else {
+            arrays::to_file(name.formula())
+        };
+        workbook.define_name(full, &format!("={definition}"))?;
+    }
+    let bytes = workbook.save_to_buffer()?;
+    let bytes = rich::with_rich_strings(&bytes, &riches, themed)?;
+    // What changes the rows themselves goes first; then they are set aside
+    // until the package is otherwise done (see `sheet_data`).
+    let (bytes, rows) = sheet_data::lift(&bytes, |name, xml| {
+        let xml = match shared_sheets.iter().find(|(s, _)| s == name) {
+            Some((_, runs)) => shared_formulas::with_shared_formulas(&xml, runs),
+            None => xml,
+        };
+        let xml = match data_table_sheets.iter().find(|(s, _)| s == name) {
+            Some((_, tables)) => data_tables::write(&xml, tables),
+            None => xml,
+        };
+        match collapsed_sheets.iter().find(|(s, _)| s == name) {
+            Some((_, marks)) => marks.write(&xml),
+            None => xml,
+        }
+    })?;
+    // The writer has no hidden flag or comment for names.
+    let details: Vec<package::NameDetails> = book
+        .names()
+        .iter()
+        .filter(|n| n.hidden() || n.comment().is_some())
+        .map(|n| package::NameDetails {
+            name: n.name().to_owned(),
+            sheet: n.scope().and_then(|s| book.sheet_index(s)),
+            hidden: n.hidden(),
+            comment: n.comment().map(str::to_owned),
+        })
+        .collect();
+    let bytes = package::with_name_details(&bytes, &details)?;
+    let bytes = package::with_calc_settings(&bytes, book.calc_settings())?;
+    // The writer has no hyperlinks for cells that hold a number or a
+    // formula, nor for ranges, so they are all written into the package.
+    let links: Vec<&[(axcel_core::CellRange, axcel_core::Hyperlink)]> = book
+        .sheet_ids()
+        .iter()
+        .map(|&s| book.hyperlinks(s))
+        .collect();
+    let bytes = package::with_hyperlinks(&bytes, &links)?;
+    let bytes = package::sparklines::with_sparklines(bytes, book)?;
+    let views: Vec<Option<axcel_core::SheetView>> = book
+        .sheet_ids()
+        .iter()
+        .map(|&s| book.sheet_view(s))
+        .collect();
+    let bytes = package::with_views(&bytes, &views)?;
+    let bytes = panes::with_splits(&bytes, book)?;
+    let filters: Vec<Option<&axcel_core::AutoFilter>> = book
+        .sheet_ids()
+        .iter()
+        .map(|&s| book.auto_filter(s))
+        .collect();
+    let bytes = package::with_filters(&bytes, &filters)?;
+    let advanced: Vec<package::AdvancedFilterEntry> = book
+        .sheet_ids()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &s)| {
+            Some(package::AdvancedFilterEntry {
+                index,
+                sheet: formula::quote_sheet_name(book.sheet_name(s)),
+                filter: book.advanced_filter(s)?,
+            })
+        })
+        .collect();
+    let bytes = package::with_advanced_filters(&bytes, &advanced)?;
+    let bytes = print::with_print_settings(&bytes, book)?;
+    let bytes = package::with_tables(&bytes, book)?;
+    let bytes = protection::with_protection(&bytes, book)?;
+    let bytes = ignored_errors::with_ignored_errors(bytes, book)?;
+    let bytes = package::with_theme_colors(&bytes, &themes)?;
+    let bytes = package::threads::with_threads(bytes, &threads)?;
+    let dates_1904 = book.date_system() == DateSystem::From1904;
+    let bytes = patched(&bytes, |name, xml| {
+        // axcel draws a new book in the Office 2013 - 2022 theme, so that is
+        // the theme it is written with, as Excel 365 writes it when given
+        // that theme: the writer's own is Office 2007's. Saved into a file,
+        // the file's theme stays.
+        if name == package::THEME {
+            return Some(package::OFFICE_2013_THEME.to_owned());
+        }
+        if name == "xl/workbook.xml" {
+            let xml = without_theme_version(xml);
+            return Some(if dates_1904 {
+                with_1904_dates(&xml)
+            } else {
+                xml
+            });
+        }
+        let shows = formula_sheets.iter().any(|s| s == name);
+        let no_symbols = no_symbol_sheets.iter().any(|s| s == name);
+        let col_default = col_default_sheets
+            .iter()
+            .find(|(s, _)| s == name)
+            .map(|(_, d)| *d);
+        if !shows && !no_symbols && col_default.is_none() {
+            return None;
+        }
+        let xml = xml.to_owned();
+        let xml = if shows {
+            with_view_flag(&xml, "showFormulas=\"1\"")
+        } else {
+            xml
+        };
+        let xml = if no_symbols {
+            with_view_flag(&xml, "showOutlineSymbols=\"0\"")
+        } else {
+            xml
+        };
+        Some(match col_default {
+            Some(width) => with_default_col_width(&xml, width),
+            None => xml,
+        })
+    })?;
+    let mut marks = marks.into_inner();
+    marks.take_styles(book);
+    Ok((bytes, marks, rows))
+}
+
+/// A worksheet's XML with the default width of its columns on its
+/// `sheetFormatPr`, which the writer always writes and never with them:
+/// `baseColWidth` before `defaultColWidth`, both before the row height,
+/// as Excel orders them.
+fn with_default_col_width(xml: &str, width: axcel_core::DefaultColWidth) -> String {
+    let Some(at) = xml.find("<sheetFormatPr") else {
+        return xml.to_owned();
+    };
+    let at = at + "<sheetFormatPr".len();
+    let mut attrs = String::new();
+    if let Some(base) = width.base {
+        attrs.push_str(&format!(" baseColWidth=\"{base}\""));
+    }
+    // Widths are stored to a 256th, which `f64` prints in full.
+    if let Some(width) = width.width {
+        attrs.push_str(&format!(" defaultColWidth=\"{}\"", f64::from(width)));
+    }
+    format!("{}{attrs}{}", &xml[..at], &xml[at..])
+}
+
+/// The package with the entries `patch` rewrites (given each entry's name
+/// and XML) replaced, for what the writer cannot set itself. The other
+/// entries are copied as they are.
+fn patched(bytes: &[u8], patch: impl Fn(&str, &str) -> Option<String>) -> Result<Vec<u8>, Error> {
+    let zip_error = |e: zip::result::ZipError| Error::Xlsx(e.to_string());
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(zip_error)?;
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(zip_error)?;
+        let name = entry.name().map_err(zip_error)?.into_owned();
+        if !name.ends_with(".xml") {
+            out.raw_copy_file(entry).map_err(zip_error)?;
+            continue;
+        }
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut entry, &mut xml)?;
+        match patch(&name, &xml) {
+            Some(xml) => {
+                out.start_file(name, zip::write::SimpleFileOptions::default())
+                    .map_err(zip_error)?;
+                out.write_all(xml.as_bytes())?;
+            }
+            None => {
+                drop(entry);
+                let entry = zip.by_index(i).map_err(zip_error)?;
+                out.raw_copy_file(entry).map_err(zip_error)?;
+            }
+        }
+    }
+    Ok(out.finish().map_err(zip_error)?.into_inner())
+}
+
+/// `xl/workbook.xml` without the `defaultThemeVersion` the writer gives
+/// its Office 2007 theme: Excel writes none for the Office 2013 - 2022 one.
+fn without_theme_version(xml: &str) -> String {
+    let Some(at) = xml.find(" defaultThemeVersion=\"") else {
+        return xml.to_owned();
+    };
+    let value = at + " defaultThemeVersion=\"".len();
+    match xml[value..].find('"') {
+        Some(len) => format!("{}{}", &xml[..at], &xml[value + len + 1..]),
+        None => xml.to_owned(),
+    }
+}
+
+/// `xl/workbook.xml` with `date1904="1"` on its `<workbookPr>`.
+fn with_1904_dates(xml: &str) -> String {
+    match xml.find("<workbookPr") {
+        Some(i) => {
+            let (head, tail) = xml.split_at(i + "<workbookPr".len());
+            format!("{head} date1904=\"1\"{tail}")
+        }
+        None => xml.replacen("<sheets>", "<workbookPr date1904=\"1\"/><sheets>", 1),
+    }
+}
+
+/// A worksheet part with `flag` (an attribute and its value, such as
+/// `showFormulas="1"`) on its `<sheetView>`. The writer always writes one
+/// view, with attributes.
+fn with_view_flag(xml: &str, flag: &str) -> String {
+    match xml.find("<sheetView ") {
+        Some(i) => {
+            let (head, tail) = xml.split_at(i + "<sheetView".len());
+            format!("{head} {flag}{tail}")
+        }
+        None => xml.to_owned(),
+    }
+}
+
+/// The sheet's AutoFilter and hidden rows. Rows are hidden as the book
+/// has them rather than by the writer re-running the filter (hidden
+/// columns are written with the widths).
+fn write_filter(book: &Book, sheet: SheetId, worksheet: &mut Worksheet) -> Result<(), Error> {
+    // The writer puts in the range (and the filter's defined name); the
+    // columns' criteria are written into the package afterwards, since
+    // the writer knows only some kinds.
+    if let Some(filter) = book.auto_filter(sheet) {
+        let r = filter.range;
+        // MAX_COLS is 16 384, so every column fits in a u16.
+        worksheet.autofilter(r.start.row, r.start.col as u16, r.end.row, r.end.col as u16)?;
+        worksheet.filter_automatic_off();
+    }
+    for row in book.hidden_rows(sheet) {
+        worksheet.set_row_hidden(row)?;
+    }
+    Ok(())
+}
+
+fn cell_at(row: usize, col: usize) -> Option<CellRef> {
+    let row = u32::try_from(row).ok().filter(|r| *r < MAX_ROWS)?;
+    let col = u32::try_from(col).ok().filter(|c| *c < MAX_COLS)?;
+    Some(CellRef::new(row, col))
+}
+
+/// Input that stores `text` as data: numbers, booleans and error names stay
+/// as they would be typed, while anything that would turn into a formula,
+/// lose a leading `'` or lose leading zeros (`007`, `0123`) is forced to
+/// text.
+fn data_input(text: &str) -> String {
+    let leading_zero = text.len() > 1
+        && text.starts_with('0')
+        && !text.starts_with("0.")
+        && !text.starts_with("0,")
+        && matches!(CellValue::parse_input(text), Some(CellValue::Number(_)));
+    if text.starts_with(['=', '\'']) || leading_zero {
+        format!("'{text}")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Input that reproduces an xlsx cell value, keeping text as text.
+fn data_to_input(data: &Data) -> Option<String> {
+    Some(match data {
+        Data::Empty => return None,
+        Data::Int(n) => n.to_string(),
+        Data::Float(n) => n.to_string(),
+        Data::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_owned(),
+        // A date is its serial; the cell's format, read with the layout,
+        // shows it as a date. Going through text would lose fractions of
+        // a second and the 1900 leap day.
+        Data::DateTime(d) => d.as_f64().to_string(),
+        Data::Error(e) => error_name(e).to_string(),
+        Data::String(s) | Data::DateTimeIso(s) | Data::DurationIso(s) => text_input(s),
+    })
+}
+
+/// Typed input that gives the text `s`: quoted when it would otherwise be
+/// taken for a number, date, boolean, error or formula.
+pub(crate) fn text_input(s: &str) -> String {
+    let is_text = CellValue::parse_input(s) == Some(CellValue::Text(s.to_owned()));
+    if is_text && !s.starts_with('=') {
+        s.to_owned()
+    } else {
+        format!("'{s}")
+    }
+}
+
+fn error_name(e: &calamine::CellErrorType) -> CellError {
+    use calamine::CellErrorType as E;
+    match e {
+        E::Div0 => CellError::Div0,
+        E::Name => CellError::Name,
+        E::Num => CellError::Num,
+        E::Ref => CellError::Ref,
+        E::Value => CellError::Value,
+        E::NA => CellError::NA,
+        E::Null => CellError::Null,
+        E::GettingData => CellError::GettingData,
+        E::Spill => CellError::Spill,
+        E::Calc => CellError::Calc,
+        E::Blocked => CellError::Blocked,
+        E::Unknown => CellError::Unknown,
+        E::Field => CellError::Field,
+        E::Connect => CellError::Connect,
+        // An error axcel has no kind for (#BUSY!, #PYTHON!, or one calamine
+        // does not recognise) is kept by its text where that names one of
+        // ours, and is otherwise #UNKNOWN!.
+        E::Other(text) => CellError::parse(text).unwrap_or(CellError::Unknown),
+        _ => CellError::Unknown,
+    }
+}
+
+/// Notes the colours of `style` that a file named by theme, by the rgb
+/// they resolved to.
+fn themed_colors(style: &CellStyle, into: &mut HashMap<u32, (u8, f64)>) {
+    let colors = [style.font_color, style.fill, style.fill_background]
+        .into_iter()
+        .flatten()
+        .chain(
+            [
+                style.borders.left,
+                style.borders.right,
+                style.borders.top,
+                style.borders.bottom,
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(|b| b.color),
+        )
+        .chain(style.borders.diagonal.and_then(|d| d.border.color));
+    for color in colors {
+        if let Some(theme) = color.theme() {
+            into.insert(color.to_rgb(), theme);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calamines_user_notation_is_told_from_text() {
+        assert!(names_user_function("@User(SEQUENCE,3)"));
+        assert!(names_user_function(
+            "SUM(A1,User(FILTER,A1:A3,A1:A3=\"x\"))"
+        ));
+        assert!(!names_user_function("\"User(\"&A1"));
+        assert!(!names_user_function("'User(1)'!A1+1"));
+        assert!(!names_user_function("MyUser(1)"));
+        assert!(!names_user_function("SUM(A1:A3)"));
+    }
+
+    #[test]
+    fn calamine_errors_map_to_ours() {
+        use calamine::CellErrorType as E;
+        assert_eq!(error_name(&E::Spill), CellError::Spill);
+        assert_eq!(error_name(&E::Connect), CellError::Connect);
+        assert_eq!(error_name(&E::Busy), CellError::Unknown);
+        assert_eq!(error_name(&E::Other("#CIRC!".into())), CellError::Circular);
+        assert_eq!(error_name(&E::Other("#WHAT?".into())), CellError::Unknown);
+    }
+
+    fn at(s: &str) -> CellRef {
+        s.parse().unwrap()
+    }
+
+    /// A book with sample data on its first sheet, and that sheet's id.
+    fn sample() -> (Book, SheetId) {
+        let mut book = Book::new();
+        let sheet = book.first_sheet();
+        for (cell, input) in [
+            ("A1", "Item"),
+            ("B1", "Qty"),
+            ("A2", "Apples, red"),
+            ("B2", "3"),
+            ("C2", "=b2*2"),
+            ("D2", "=CONCAT(A2, \"!\")"),
+            ("A3", "'007"),
+            ("B3", "TRUE"),
+            ("C3", "=1/0"),
+            ("E5", "0.1"),
+            ("F1", "2026-11-07"),
+            ("F2", "12.5%"),
+            ("F3", "14:30"),
+        ] {
+            book.set_input(sheet, at(cell), input).unwrap();
+        }
+        (book, sheet)
+    }
+
+    #[test]
+    fn csv_writes_displayed_values() {
+        let (book, sheet) = sample();
+        assert_eq!(
+            write_csv(&book, sheet),
+            "Item,Qty,,,,11/7/2026\r\n\
+             \"Apples, red\",3,6,\"Apples, red!\",,12.50%\r\n\
+             007,TRUE,#DIV/0!,,,14:30\r\n\
+             ,,,,,\r\n\
+             ,,,,0.1,\r\n"
+        );
+        let empty = Book::new();
+        assert_eq!(write_csv(&empty, empty.first_sheet()), "");
+    }
+
+    #[test]
+    fn csv_keeps_the_fifteen_digits_of_a_plain_number() {
+        let numbers = [
+            0.333333333333333,
+            -1234567.89012345,
+            123456789012345.,
+            1.23456789012345e20,
+            0.0000123456789012345,
+            -1.23456789012345e-10,
+            1.23456789012345e-200,
+            1.23456789012345e200,
+        ];
+        let mut book = Book::new();
+        let sheet = book.first_sheet();
+        for (row, n) in (0..).zip(numbers) {
+            book.set_number(sheet, CellRef::new(row, 0), n);
+        }
+        // A format of its own still decides what is written.
+        book.set_input(sheet, at("B1"), "12.345%").unwrap();
+        let text = write_csv(&book, sheet);
+        assert!(text.starts_with("0.333333333333333,12.35%\r\n"), "{text}");
+        let read = read_csv(&text).unwrap();
+        for (row, n) in (0..).zip(numbers) {
+            let cell = CellRef::new(row, 0);
+            let got = read.get(read.first_sheet(), cell);
+            assert_eq!(got, Some(&CellValue::Number(n)), "{text}");
+        }
+    }
+
+    #[test]
+    fn csv_reads_fields_as_data() {
+        let book = read_csv("\u{feff}a,1,=1+1\r\n'x,TRUE,\"q,\"\"\"\n").unwrap();
+        let s = book.first_sheet();
+        assert_eq!(book.get(s, at("B1")), Some(&CellValue::Number(1.0)));
+        assert_eq!(book.get(s, at("C1")), Some(&CellValue::Text("=1+1".into())));
+        assert!(!book.is_formula(s, at("C1")));
+        assert_eq!(book.get(s, at("A2")), Some(&CellValue::Text("'x".into())));
+        assert_eq!(book.get(s, at("B2")), Some(&CellValue::Bool(true)));
+        assert_eq!(book.get(s, at("C2")), Some(&CellValue::Text("q,\"".into())));
+        assert_eq!(book.len(s), 6);
+    }
+
+    #[test]
+    fn csv_rejects_too_many_columns() {
+        let wide = ",".repeat(MAX_COLS as usize) + "x";
+        assert!(matches!(read_csv(&wide), Err(Error::TooLarge)));
+    }
+
+    #[test]
+    fn xlsx_round_trips_values_and_formulas() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.xlsx");
+        let (original, sheet) = sample();
+        save(&original, sheet, &path).unwrap();
+        let book = load(&path).unwrap().book;
+        let s = book.first_sheet();
+
+        assert_eq!(book.input(s, at("A2")).as_deref(), Some("Apples, red"));
+        assert_eq!(book.get(s, at("B2")), Some(&CellValue::Number(3.0)));
+        // Formulas come back upper-cased, and are recalculated on load.
+        assert_eq!(book.input(s, at("C2")).as_deref(), Some("=B2*2"));
+        assert_eq!(book.get(s, at("C2")), Some(&CellValue::Number(6.0)));
+        assert_eq!(
+            book.input(s, at("D2")).as_deref(),
+            Some("=CONCAT(A2, \"!\")")
+        );
+        assert_eq!(book.input(s, at("A3")).as_deref(), Some("'007"));
+        assert_eq!(book.get(s, at("B3")), Some(&CellValue::Bool(true)));
+        assert_eq!(
+            book.get(s, at("C3")),
+            Some(&CellValue::Error(CellError::Div0))
+        );
+        assert_eq!(book.get(s, at("E5")), Some(&CellValue::Number(0.1)));
+        // Number formats are saved with each cell and read back.
+        assert_eq!(book.display(s, at("F1")).as_deref(), Some("11/7/2026"));
+        assert_eq!(book.display(s, at("F2")).as_deref(), Some("12.50%"));
+        assert_eq!(book.display(s, at("F3")).as_deref(), Some("14:30"));
+        assert_eq!(book.get(s, at("F2")), Some(&CellValue::Number(0.125)));
+        assert_eq!(book.len(s), original.len(sheet));
+    }
+
+    #[test]
+    fn xlsx_round_trips_patterns_diagonals_and_spread_text() {
+        use axcel_core::{
+            Border, BorderStyle, CellRange, Color, Diagonal, FillPattern, HAlign, StylePatch,
+            Underline,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.xlsx");
+        let range = |a: &str, b: &str| CellRange::new(at(a), at(b));
+        let mut book = Book::new();
+        let sheet = book.first_sheet();
+        book.set_input(sheet, at("A1"), "x").unwrap();
+        let patterned = StylePatch {
+            fill: Some(Some(Color::rgb(0xFF0000))),
+            fill_pattern: Some(FillPattern::Gray125),
+            fill_background: Some(Some(Color::rgb(0xFFFF00))),
+            underline: Some(Underline::Double),
+            h_align: Some(HAlign::Justify),
+            unlocked: Some(true),
+            formula_hidden: Some(true),
+            diagonal: Some(Some(Diagonal {
+                border: Border {
+                    style: BorderStyle::Thin,
+                    color: Some(Color::rgb(0x0070C0)),
+                },
+                up: true,
+                down: false,
+            })),
+            ..StylePatch::default()
+        };
+        book.set_style(sheet, range("A1", "A1"), patterned);
+        book.set_style(
+            sheet,
+            range("B1", "B1"),
+            StylePatch {
+                h_align: Some(HAlign::Distributed),
+                diagonal: Some(Some(Diagonal {
+                    border: Border::thin(),
+                    up: true,
+                    down: true,
+                })),
+                ..StylePatch::default()
+            },
+        );
+        save(&book, sheet, &path).unwrap();
+
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("xl/styles.xml").unwrap(), &mut xml)
+            .unwrap();
+        for needle in [
+            r#"patternType="gray125""#,
+            r#"<u val="double"/>"#,
+            r#"horizontal="justify""#,
+            r#"horizontal="distributed""#,
+            r#"diagonalUp="1""#,
+            r#"diagonalDown="1""#,
+            r#"<protection locked="0" hidden="1"/>"#,
+        ] {
+            assert!(xml.contains(needle), "{needle} in {xml}");
+        }
+
+        let loaded = load(&path).unwrap().book;
+        let again = loaded.first_sheet();
+        let a1 = loaded.style_at(again, at("A1"));
+        let mut want = axcel_core::CellStyle::default();
+        patterned.apply(&mut want);
+        assert_eq!(a1, want);
+        let b1 = loaded.style_at(again, at("B1"));
+        assert_eq!(b1.h_align, HAlign::Distributed);
+        assert_eq!(
+            b1.borders.diagonal,
+            Some(Diagonal {
+                border: Border::thin(),
+                up: true,
+                down: true,
+            })
+        );
+    }
+
+    #[test]
+    fn xlsx_round_trips_cell_styles() {
+        use axcel_core::{Border, BorderStyle, CellRange, Color, HAlign, StylePatch, VAlign};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("styled.xlsx");
+        let (mut book, sheet) = sample();
+        let range = |a: &str, b: &str| CellRange::new(at(a), at(b));
+        let header = StylePatch {
+            bold: Some(true),
+            fill: Some(Some(Color::rgb(0xDDEBF7))),
+            h_align: Some(HAlign::Center),
+            ..StylePatch::default()
+        };
+        book.set_style(sheet, range("A1", "F1"), header);
+        book.set_style(
+            sheet,
+            range("B3", "B3"),
+            StylePatch {
+                font_family: Some(Some(axcel_core::FontFamily::named("Arial"))),
+                font_size: Some(Some(axcel_core::FontSize::from_points(14.))),
+                ..StylePatch::default()
+            },
+        );
+        book.set_style(
+            sheet,
+            range("A2", "A3"),
+            StylePatch {
+                italic: Some(true),
+                underline: Some(axcel_core::Underline::Single),
+                strikethrough: Some(true),
+                font_color: Some(Some(Color::rgb(0xC00000))),
+                v_align: Some(VAlign::Top),
+                ..StylePatch::default()
+            },
+        );
+        let blue = Border {
+            style: BorderStyle::Medium,
+            color: Some(Color::rgb(0x0070C0)),
+        };
+        book.set_style(
+            sheet,
+            range("B2", "C3"),
+            StylePatch::borders(Some(Border::thin()))
+                .with_border(&[axcel_core::Side::Bottom], Some(blue)),
+        );
+        // Empty cells keep their styles, including in a styled column, as far
+        // as the rest of the sheet reaches.
+        book.set_style(
+            sheet,
+            range("H4", "H4"),
+            StylePatch::borders(Some(Border::thin())),
+        );
+        let column_g = CellRange::new(at("G1"), CellRef::new(MAX_ROWS - 1, 6));
+        book.set_style(sheet, column_g, header);
+        book.set_style(sheet, range("F2", "F2"), StylePatch::clear());
+        save(&book, sheet, &path).unwrap();
+
+        let loaded = load(&path).unwrap().book;
+        let s = loaded.first_sheet();
+        let styled = book.styled_cells(sheet);
+        assert_eq!(loaded.styled_cells(s), styled);
+        assert!(styled.contains(&at("G5")) && !styled.contains(&at("G6")));
+        for cell in styled {
+            assert_eq!(
+                loaded.style_at(s, cell),
+                book.style_at(sheet, cell),
+                "{cell}"
+            );
+        }
+        assert!(loaded.style_at(s, at("F2")).is_default());
+        // Number formats still come back alongside styles.
+        assert_eq!(loaded.display(s, at("F1")).as_deref(), Some("11/7/2026"));
+        assert!(loaded.style_at(s, at("F1")).bold);
+        assert_eq!(loaded.len(s), book.len(sheet), "blank cells stay empty");
+    }
+
+    #[test]
+    fn newer_functions_get_the_prefix_excel_expects() {
+        use calamine::Reader;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("newer.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        for (cell, input) in [
+            ("A1", "x"),
+            ("B1", "7"),
+            ("C1", "=xlookup(\"x\", A1:A2, B1:B2)"),
+            ("C2", "=IFS(B1>5, \"big\", TRUE, \"small\")"),
+            ("C3", "=SUMIF(A1:A2, \"x\", B1:B2)"),
+        ] {
+            book.set_input(s, at(cell), input).unwrap();
+        }
+        save(&book, s, &path).unwrap();
+
+        // Excel shows #NAME? for newer functions saved without `_xlfn.`.
+        let mut raw: calamine::Xlsx<_> = calamine::open_workbook(&path).unwrap();
+        let formulas = raw.worksheet_formula("Sheet1").unwrap();
+        let formula = |row: u32| formulas.get_value((row, 2)).cloned().unwrap_or_default();
+        assert!(formula(0).contains("_xlfn.XLOOKUP("), "{}", formula(0));
+        assert!(formula(1).starts_with("_xlfn.IFS("), "{}", formula(1));
+        assert!(!formula(2).contains("_xlfn"), "{}", formula(2));
+
+        // Loading takes the prefixes off again.
+        let loaded = load(&path).unwrap().book;
+        let s = loaded.first_sheet();
+        assert_eq!(
+            loaded.input(s, at("C1")).as_deref(),
+            Some("=XLOOKUP(\"x\", A1:A2, B1:B2)")
+        );
+        assert_eq!(loaded.display(s, at("C1")).as_deref(), Some("7"));
+        assert_eq!(loaded.display(s, at("C2")).as_deref(), Some("big"));
+        assert_eq!(loaded.display(s, at("C3")).as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn filled_columns_are_written_and_read_as_shared_formulas() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        let mut edits = Vec::new();
+        for r in 1..=50 {
+            let b = match r {
+                // Typed differently, it ends one run and the next starts
+                // below it.
+                20 => "=A20*3".to_owned(),
+                r => format!("=A{r}*2+SUM($A$1:A{r})"),
+            };
+            edits.push((s, at(&format!("A{r}")), r.to_string()));
+            edits.push((s, at(&format!("B{r}")), b));
+            edits.push((
+                s,
+                at(&format!("C{r}")),
+                format!("=IF(B{r}>50,\"big\",\"small\")"),
+            ));
+            // Excel refuses shared formulas that name a sheet.
+            edits.push((s, at(&format!("D{r}")), format!("=Sheet1!A{r}+1")));
+        }
+        book.apply(&edits);
+        assert_eq!(book.shared_formula_cells(s), 149);
+        save(&book, s, &path).unwrap();
+
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut xml = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(xml.contains(r#"<f t="shared" ref="B1:B19" si="0">A1*2+SUM($A$1:A1)</f>"#));
+        assert!(xml.contains(r#"<f t="shared" ref="C1:C50" si="1">"#));
+        assert!(xml.contains(r#"<f t="shared" ref="B21:B50" si="2">A21*2+SUM($A$1:A21)</f>"#));
+        assert!(xml.contains("<f>A20*3</f>"));
+        assert!(xml.contains("<f>Sheet1!A2+1</f>"));
+        assert_eq!(xml.matches(r#"<f t="shared" si="#).count(), 18 + 49 + 29);
+
+        let loaded = load(&path).unwrap().book;
+        let s = loaded.first_sheet();
+        for r in 1..=50 {
+            for c in ["A", "B", "C", "D"] {
+                let cell = at(&format!("{c}{r}"));
+                assert_eq!(loaded.input(s, cell), book.input(s, cell), "{cell}");
+                assert_eq!(loaded.display(s, cell), book.display(s, cell), "{cell}");
+            }
+        }
+        assert_eq!(loaded.shared_formula_cells(s), 149, "read back as copies");
+    }
+
+    #[test]
+    fn rows_blocks_names_and_let_are_written_and_read_as_shared_formulas() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared-more.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        let other = book.add_sheet(Some("Other"), None).unwrap();
+        book.define_name("Rate", None, "=Sheet1!$A$1").unwrap();
+        let mut edits = Vec::new();
+        for r in 1..=20 {
+            edits.push((s, at(&format!("A{r}")), r.to_string()));
+            edits.push((other, at(&format!("A{r}")), (r * 10).to_string()));
+            // A name, LET and a run of sheets down columns.
+            edits.push((s, at(&format!("B{r}")), format!("=A{r}*Rate")));
+            edits.push((s, at(&format!("C{r}")), format!("=LET(x,A{r},x*x+$A$1)")));
+            edits.push((s, at(&format!("D{r}")), format!("=SUM(Sheet1:Other!A{r})")));
+        }
+        // A row filled right, and a block filled right and down.
+        for (i, c) in ["F", "G", "H", "I"].into_iter().enumerate() {
+            let left = ["A", "B", "C", "D"][i];
+            edits.push((s, at(&format!("{c}22")), format!("={left}22+{left}$1")));
+            for r in 24..=27 {
+                edits.push((s, at(&format!("{c}{r}")), format!("=$A{r}*{left}$1")));
+            }
+        }
+        book.apply(&edits);
+        save(&book, s, &path).unwrap();
+
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut xml = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(xml.contains(r#"<f t="shared" ref="B1:B20" si="0">A1*Rate</f>"#));
+        // LET is marked as a dynamic array formula, which is not shared.
+        assert!(xml.contains(r#"<f t="array" ref="C2">_xlfn.LET("#));
+        // Excel refuses a shared formula naming sheets.
+        assert!(xml.contains("<f>SUM(Sheet1:Other!A2)</f>"));
+        assert!(xml.contains(r#"<f t="shared" ref="F22:I22" si="1">A22+A$1</f>"#));
+        assert!(xml.contains(r#"<f t="shared" ref="F24:I27" si="2">$A24*A$1</f>"#));
+        assert_eq!(xml.matches(r#"<f t="shared" si="#).count(), 19 + 3 + 15);
+
+        let loaded = load(&path).unwrap().book;
+        let s = loaded.first_sheet();
+        for r in 1..=27 {
+            for c in ["A", "B", "C", "D", "F", "G", "H", "I"] {
+                let cell = at(&format!("{c}{r}"));
+                assert_eq!(loaded.input(s, cell), book.input(s, cell), "{cell}");
+                assert_eq!(loaded.display(s, cell), book.display(s, cell), "{cell}");
+            }
+        }
+        assert_eq!(
+            loaded.shared_formula_cells(s),
+            book.shared_formula_cells(s),
+            "read back as copies"
+        );
+    }
+
+    #[test]
+    fn dynamic_arrays_spill_again_after_xlsx() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("arrays.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        for (cell, input) in [
+            ("A1", "2"),
+            ("A2", "3"),
+            ("A3", "1"),
+            ("B1", "=SORT(A1:A3, 1, -1)"),
+            ("C1", "=SUM(B1#)"),
+            ("D1", "={1,2;3,4}"),
+            ("F1", "=SUM(A1:A3*2)"),
+            ("G1", "=UNIQUE(A1:A3)"),
+            ("H1", "=SEQUENCE(2)"),
+            ("H2", "in the way"),
+            ("I1", "=A1:A2+10"),
+        ] {
+            book.set_input(s, at(cell), input).unwrap();
+        }
+        save(&book, s, &path).unwrap();
+
+        // Excel's markup for dynamic arrays: array formulas over the cells
+        // they spill into, marked through the cell metadata.
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut xml = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(zip.by_name("xl/metadata.xml").is_ok());
+        for markup in [
+            r#"<c r="B1" cm="1"><f t="array" ref="B1:B3">_xlfn._xlws.SORT(A1:A3, 1, -1)</f>"#,
+            r#"<c r="B2"><v>2</v></c>"#,
+            ">SUM(_xlfn.ANCHORARRAY(B1))</f>",
+            r#"<f t="array" ref="D1:E2">({1,2;3,4})</f>"#,
+            r#"<c r="F1" cm="1"><f t="array" ref="F1">SUM(A1:A3*2)</f>"#,
+            r#"<f t="array" ref="I1:I2">A1:A2+10</f>"#,
+        ] {
+            assert!(xml.contains(markup), "{markup} in {xml}");
+        }
+        assert!(
+            !xml.contains(r#"ref="H1:H2""#),
+            "a blocked spill takes one cell"
+        );
+
+        let loaded = load(&path).unwrap().book;
+        let ls = loaded.first_sheet();
+        let show = |cell: &str| loaded.display(ls, at(cell)).unwrap_or_default();
+        assert_eq!(
+            loaded.input(ls, at("B1")).as_deref(),
+            Some("=SORT(A1:A3, 1, -1)")
+        );
+        assert_eq!(loaded.input(ls, at("C1")).as_deref(), Some("=SUM(B1#)"));
+        assert_eq!(loaded.input(ls, at("D1")).as_deref(), Some("={1,2;3,4}"));
+        assert_eq!(loaded.input(ls, at("B2")), None, "spilled, not stored");
+        assert_eq!(
+            loaded.spill_range(ls, at("B2")),
+            Some(axcel_core::CellRange::new(at("B1"), at("B3")))
+        );
+        for (cell, want) in [
+            ("B1", "3"),
+            ("B2", "2"),
+            ("B3", "1"),
+            ("C1", "6"),
+            ("E2", "4"),
+            ("F1", "12"),
+            ("G3", "1"),
+            ("H1", "#SPILL!"),
+            ("H2", "in the way"),
+            ("I2", "13"),
+        ] {
+            assert_eq!(show(cell), want, "{cell}");
+        }
+    }
+
+    #[test]
+    fn groupby_and_pivotby_survive_xlsx() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("groupby.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        for (row, (region, year, sales)) in (1..).zip([
+            ("East", "2024", "10"),
+            ("West", "2024", "20"),
+            ("East", "2025", "30"),
+        ]) {
+            book.set_input(s, at(&format!("A{row}")), region).unwrap();
+            book.set_input(s, at(&format!("B{row}")), year).unwrap();
+            book.set_input(s, at(&format!("C{row}")), sales).unwrap();
+        }
+        let formulas = [
+            ("E1", "=GROUPBY(A1:A3, C1:C3, SUM)"),
+            (
+                "H1",
+                "=GROUPBY(A1:A3, C1:C3, HSTACK(PERCENTOF, STDEV.S), , 0)",
+            ),
+            (
+                "L1",
+                "=PIVOTBY(A1:A3, B1:B3, C1:C3, LAMBDA(x, MAX(x)), , 0, , 0)",
+            ),
+            ("P1", "=PERCENTOF(C1, C1:C3)"),
+        ];
+        for (cell, input) in formulas {
+            book.set_input(s, at(cell), input).unwrap();
+        }
+        save(&book, s, &path).unwrap();
+
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut xml = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        for markup in [
+            r#"<f t="array" ref="E1:F3">_xlfn.GROUPBY(A1:A3, C1:C3, _xleta.SUM)</f>"#,
+            "_xlfn.GROUPBY(A1:A3, C1:C3, _xlfn.HSTACK(_xleta.PERCENTOF, _xleta.STDEV.S), , 0)",
+            "_xlfn.PIVOTBY(A1:A3, B1:B3, C1:C3, _xlfn.LAMBDA(_xlpm.x, MAX(_xlpm.x)), , 0, , 0)",
+            "<f>_xlfn.PERCENTOF(C1, C1:C3)</f>",
+        ] {
+            assert!(xml.contains(markup), "{markup} in {xml}");
+        }
+
+        let loaded = load(&path).unwrap().book;
+        let ls = loaded.first_sheet();
+        for (cell, input) in formulas {
+            assert_eq!(loaded.input(ls, at(cell)).as_deref(), Some(input), "{cell}");
+        }
+        let show = |cell: &str| loaded.display(ls, at(cell)).unwrap_or_default();
+        for (cell, want) in [
+            ("E1", "East"),
+            ("F1", "40"),
+            ("E3", "Total"),
+            ("F3", "60"),
+            ("H1", ""),
+            ("I1", "PERCENTOF"),
+            ("J1", "STDEV.S"),
+            ("H3", "West"),
+            ("J3", "#DIV/0!"),
+            ("M1", "2024"),
+            ("N3", ""),
+            ("M3", "20"),
+            ("N2", "30"),
+        ] {
+            assert_eq!(show(cell), want, "{cell}");
+        }
+    }
+
+    #[test]
+    fn financial_statistical_and_reference_functions_survive_xlsx() {
+        use calamine::Reader;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("functions.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        for (row, n) in (1..).zip(["-100", "30", "40", "50", "45"]) {
+            book.set_input(s, at(&format!("A{row}")), n).unwrap();
+        }
+        let formulas = [
+            "=PMT(0.05/12, 36, 10000)",
+            "=IRR(A1:A5)",
+            "=DDB(2400, 300, 10, 2)",
+            "=STDEV.S(A2:A5)",
+            "=VAR.P(A2:A5)",
+            "=RANK.EQ(40, A2:A5)",
+            "=PERCENTILE.INC(A2:A5, 0.4)",
+            "=QUARTILE.INC(A2:A5, 1)",
+            "=MODE.SNGL(A2:A5, 30)",
+            "=MAXIFS(A2:A5, A2:A5, \"<50\")",
+            "=CEILING.MATH(-2.5, 2, 1)",
+            "=FLOOR.MATH(7.5)",
+            "=XOR(A1 > 0, A2 > 0)",
+            "=UNICHAR(9731) & UNICODE(\"A\")",
+            "=NUMBERVALUE(\"1.234,5\", \",\", \".\")",
+            "=ISOWEEKNUM(DATE(2026, 11, 7))",
+            "=ISFORMULA(B1)",
+            "=SUM(OFFSET(A1, 1, 0, 4))",
+            "=INDIRECT(\"A\" & 3)",
+            "=ADDRESS(ROW(), COLUMN())",
+            "=CHOOSE(2, \"a\", \"b\")",
+            "=LOOKUP(45, A2:A5)",
+            "=NETWORKDAYS(DATE(2026, 11, 1), DATE(2026, 11, 30))",
+            "=YEARFRAC(DATE(2026, 1, 1), DATE(2026, 7, 1), 1)",
+            "=DOLLAR(1234.5) & FIXED(2.345, 1) & CHAR(65)",
+            "=ERROR.TYPE(1/0) + TYPE(\"x\")",
+        ];
+        for (row, src) in (1..).zip(formulas) {
+            book.set_input(s, at(&format!("B{row}")), src).unwrap();
+        }
+        save(&book, s, &path).unwrap();
+
+        let mut raw: calamine::Xlsx<_> = calamine::open_workbook(&path).unwrap();
+        let written = raw.worksheet_formula("Sheet1").unwrap();
+        let formula = |row: u32| written.get_value((row, 1)).cloned().unwrap_or_default();
+        for (row, prefixed) in [
+            (3, "_xlfn.STDEV.S("),
+            (5, "_xlfn.RANK.EQ("),
+            (9, "_xlfn.MAXIFS("),
+            (10, "_xlfn.CEILING.MATH("),
+            (12, "_xlfn.XOR("),
+            (13, "_xlfn.UNICHAR("),
+            (15, "_xlfn.ISOWEEKNUM("),
+            (16, "_xlfn.ISFORMULA("),
+        ] {
+            assert!(formula(row).contains(prefixed), "{}", formula(row));
+        }
+        for row in [0, 1, 2, 17, 18, 21, 22] {
+            assert!(!formula(row).contains("_xlfn"), "{}", formula(row));
+        }
+
+        let loaded = load(&path).unwrap().book;
+        let ls = loaded.first_sheet();
+        for (row, src) in (1..).zip(formulas) {
+            let cell = at(&format!("B{row}"));
+            assert_eq!(loaded.input(ls, cell).as_deref(), Some(src));
+            assert_eq!(loaded.display(ls, cell), book.display(s, cell), "{src}");
+        }
+    }
+
+    #[test]
+    fn xlsx_keeps_every_sheet_and_cross_sheet_formulas() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("multi.xlsx");
+        let mut book = Book::new();
+        let summary = book.first_sheet();
+        book.rename_sheet(summary, "Summary").unwrap();
+        let data = book.add_sheet(Some("Raw data"), None).unwrap();
+        book.set_input(data, at("A1"), "5").unwrap();
+        book.set_input(data, at("A2"), "7").unwrap();
+        book.set_input(summary, at("A1"), "=SUM('Raw data'!A1:A2)")
+            .unwrap();
+        book.set_col_width(data, 2, Some(150. / 7.));
+        save(&book, summary, &path).unwrap();
+
+        let loaded = load(&path).unwrap().book;
+        let names: Vec<&str> = loaded
+            .sheet_ids()
+            .iter()
+            .map(|s| loaded.sheet_name(*s))
+            .collect();
+        assert_eq!(names, ["Summary", "Raw data"]);
+        let summary = loaded.first_sheet();
+        assert_eq!(
+            loaded.input(summary, at("A1")).as_deref(),
+            Some("=SUM('Raw data'!A1:A2)")
+        );
+        assert_eq!(loaded.display(summary, at("A1")).as_deref(), Some("12"));
+        let data = loaded.sheet_by_name("Raw data").unwrap();
+        // Files store widths in 256ths of a character, rounded down.
+        let widths: Vec<(u32, f32)> = loaded.col_widths(data).collect();
+        assert_eq!(widths.len(), 1);
+        assert_eq!(widths[0].0, 2);
+        assert!((widths[0].1 - 150. / 7.).abs() < 1. / 256., "{widths:?}");
+        assert_eq!(loaded.col_widths(summary).count(), 0);
+    }
+
+    #[test]
+    fn xlsx_round_trips_defined_names() {
+        use calamine::Reader;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("names.xlsx");
+        let mut book = Book::new();
+        let summary = book.first_sheet();
+        let data = book.add_sheet(Some("Q1 Data"), None).unwrap();
+        for (cell, input) in [("A1", "5"), ("A2", "7"), ("B1", "0.5")] {
+            book.set_input(data, at(cell), input).unwrap();
+        }
+        book.define_name("Sales", None, "'Q1 Data'!$A$1:$A$2")
+            .unwrap();
+        book.define_name("Rate", Some(data), "'Q1 Data'!$B$1")
+            .unwrap();
+        book.define_name("Rate", None, "2").unwrap();
+        book.add_auto_filter(data, axcel_core::CellRange::new(at("A1"), at("A2")));
+        book.set_input(summary, at("A1"), "=sum(Sales)*Rate")
+            .unwrap();
+        book.set_input(data, at("C1"), "=SUM(Sales)*Rate").unwrap();
+        assert_eq!(book.display(summary, at("A1")).as_deref(), Some("24"));
+        assert_eq!(book.display(data, at("C1")).as_deref(), Some("6"));
+        save(&book, summary, &path).unwrap();
+
+        // Other spreadsheets see the names, with the sheet each belongs to.
+        let raw: calamine::Xlsx<_> = calamine::open_workbook(&path).unwrap();
+        let mut defined: Vec<(String, String)> = raw.defined_names().to_vec();
+        defined.sort();
+        assert!(
+            defined.contains(&("Sales".into(), "'Q1 Data'!$A$1:$A$2".into())),
+            "{defined:?}"
+        );
+
+        let loaded = load(&path).unwrap().book;
+        let summary = loaded.first_sheet();
+        let data = loaded.sheet_by_name("Q1 Data").unwrap();
+        // Names keep their case in formulas; functions are upper-cased.
+        assert_eq!(
+            loaded.input(summary, at("A1")).as_deref(),
+            Some("=SUM(Sales)*Rate")
+        );
+        assert_eq!(loaded.display(summary, at("A1")).as_deref(), Some("24"));
+        assert_eq!(loaded.display(data, at("C1")).as_deref(), Some("6"));
+        assert_eq!(
+            loaded.name_formula("Sales", None),
+            Some("'Q1 Data'!$A$1:$A$2")
+        );
+        assert_eq!(
+            loaded.name_formula("Rate", Some(data)),
+            Some("'Q1 Data'!$B$1")
+        );
+        assert_eq!(loaded.name_formula("Rate", None), Some("2"));
+        // The filter's built-in name is the writer's, not one of ours.
+        assert_eq!(loaded.names().len(), 3);
+        assert!(loaded.auto_filter(data).is_some());
+    }
+
+    #[test]
+    fn xlsx_round_trips_filters_and_hidden_rows() {
+        use axcel_core::{CellRange, ColumnFilter};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("filtered.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        for (cell, input) in [
+            ("B2", "Region"),
+            ("C2", "Sales"),
+            ("B3", "East"),
+            ("C3", "10"),
+            ("B4", "West"),
+            ("C4", "20"),
+            ("B5", "North"),
+            ("C5", "30"),
+            ("C6", "40"),
+        ] {
+            book.set_input(s, at(cell), input).unwrap();
+        }
+        book.add_auto_filter(s, CellRange::new(at("B2"), at("C6")));
+        let only = |values: &[&str], blanks| ColumnFilter {
+            values: values.iter().map(|v| (*v).to_owned()).collect(),
+            blanks,
+            criteria: None,
+            bounds: None,
+        };
+        book.set_column_filter(s, 1, Some(only(&["East", "North"], true)));
+        book.set_column_filter(s, 2, Some(only(&["10", "40"], false)));
+        book.set_row_hidden(s, 9, true); // outside the filter
+        let hidden: Vec<u32> = book.hidden_rows(s).collect();
+        assert_eq!(hidden, [3, 4, 9]);
+        // A hidden column keeps its width for when it is shown again.
+        book.set_col_width(s, 3, Some(20.));
+        book.set_col_hidden(s, 3, true);
+        book.set_col_hidden(s, 5, true);
+        save(&book, s, &path).unwrap();
+
+        let loaded = load(&path).unwrap().book;
+        let s = loaded.first_sheet();
+        assert_eq!(loaded.hidden_rows(s).collect::<Vec<_>>(), hidden);
+        assert_eq!(loaded.hidden_cols(s).collect::<Vec<_>>(), [3, 5]);
+        assert_eq!(loaded.col_width(s, 3), Some(20.));
+        assert_eq!(loaded.col_width(s, 5), None);
+        assert_eq!(loaded.auto_filter(s), book.auto_filter(s));
+        // A column that shows nothing has no list to save.
+        let mut book = loaded;
+        book.set_column_filter(s, 2, Some(only(&[], false)));
+        save(&book, s, &path).unwrap();
+        let loaded = load(&path).unwrap().book;
+        let filter = loaded.auto_filter(s).unwrap();
+        assert_eq!(filter.columns.keys().copied().collect::<Vec<_>>(), [1]);
+        assert_eq!(loaded.hidden_rows(s).count(), 5);
+    }
+
+    #[test]
+    fn xlsx_round_trips_gridlines_and_show_formulas() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("views.xlsx");
+        let mut book = Book::new();
+        let plain = book.first_sheet();
+        let no_lines = book.add_sheet(None, None).unwrap();
+        let formulas = book.add_sheet(None, None).unwrap();
+        book.set_input(formulas, at("A1"), "=1+1").unwrap();
+        book.set_show_gridlines(no_lines, false);
+        book.set_show_formulas(formulas, true);
+        save(&book, plain, &path).unwrap();
+
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let part = |zip: &mut zip::ZipArchive<std::fs::File>, name: &str| {
+            let mut xml = String::new();
+            std::io::Read::read_to_string(&mut zip.by_name(name).unwrap(), &mut xml).unwrap();
+            xml
+        };
+        let plain_xml = part(&mut zip, "xl/worksheets/sheet1.xml");
+        assert!(!plain_xml.contains("showGridLines") && !plain_xml.contains("showFormulas"));
+        assert!(part(&mut zip, "xl/worksheets/sheet2.xml").contains(r#"showGridLines="0""#));
+        let formulas_xml = part(&mut zip, "xl/worksheets/sheet3.xml");
+        assert!(
+            formulas_xml.contains(r#"<sheetView showFormulas="1" "#),
+            "{formulas_xml}"
+        );
+
+        let loaded = load(&path).unwrap().book;
+        let ids = loaded.sheet_ids();
+        let views: Vec<_> = ids
+            .iter()
+            .map(|&s| (loaded.show_gridlines(s), loaded.show_formulas(s)))
+            .collect();
+        assert_eq!(views, [(true, false), (false, false), (true, true)]);
+        assert_eq!(loaded.input(ids[2], at("A1")).as_deref(), Some("=1+1"));
+    }
+
+    #[test]
+    fn xlsx_round_trips_frozen_panes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("frozen.xlsx");
+        let mut book = Book::new();
+        let both = book.first_sheet();
+        let top = book.add_sheet(None, None).unwrap();
+        let left = book.add_sheet(None, None).unwrap();
+        book.add_sheet(None, None).unwrap(); // nothing frozen
+        book.set_input(both, at("A1"), "x").unwrap();
+        book.set_frozen(both, axcel_core::Frozen::new(2, 3));
+        book.set_frozen(top, axcel_core::Frozen::new(1, 0));
+        book.set_frozen(left, axcel_core::Frozen::new(0, 1));
+        save(&book, both, &path).unwrap();
+
+        // Written the way Excel writes a frozen split.
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name("xl/worksheets/sheet1.xml").unwrap(),
+            &mut xml,
+        )
+        .unwrap();
+        assert!(
+            xml.contains(r#"<pane xSplit="3" ySplit="2" topLeftCell="D3" activePane="bottomRight" state="frozen"/>"#),
+            "{xml}"
+        );
+
+        let loaded = load(&path).unwrap().book;
+        let frozen: Vec<_> = loaded
+            .sheet_ids()
+            .iter()
+            .map(|s| loaded.frozen(*s))
+            .collect();
+        assert_eq!(
+            frozen,
+            [(2, 3), (1, 0), (0, 1), (0, 0)].map(|(r, c)| axcel_core::Frozen::new(r, c))
+        );
+    }
+
+    #[test]
+    fn csv_saves_one_sheet_and_loads_named_after_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.CSV");
+        let (book, sheet) = sample();
+        save(&book, sheet, &path).unwrap();
+        let loaded = load(&path).unwrap().book;
+        let s = loaded.first_sheet();
+        assert_eq!(loaded.sheet_name(s), "data");
+        assert_eq!(loaded.get(s, at("C2")), Some(&CellValue::Number(6.0)));
+        assert!(
+            !loaded.is_formula(s, at("C2")),
+            "CSV keeps values, not formulas"
+        );
+    }
+
+    #[test]
+    fn xlsx_round_trips_hyperlinks_on_any_cell() {
+        use axcel_core::{CellRange, Hyperlink, LinkTarget};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("links.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        let other = book.add_sheet(Some("Q1 Data"), None).unwrap();
+        book.set_input(s, at("A1"), "Site").unwrap();
+        book.set_input(s, at("A2"), "42").unwrap();
+        book.set_input(s, at("A3"), "=A2*2").unwrap();
+        book.set_input(s, at("A5"), "=HYPERLINK(\"https://example.org\", \"Docs\")")
+            .unwrap();
+        let range = |a: &str, b: &str| CellRange::new(at(a), at(b));
+        book.set_hyperlink(
+            s,
+            range("A1", "A1"),
+            Hyperlink::to("https://example.com/?a=1&b=2"),
+        );
+        book.set_hyperlink(s, range("A2", "A2"), Hyperlink::to("nobody@example.com"));
+        let mut tipped = Hyperlink::to("'Q1 Data'!B2:C3");
+        tipped.tooltip = Some("Go & see".to_owned());
+        book.set_hyperlink(s, range("A3", "B4"), tipped.clone());
+        book.set_hyperlink(other, range("A1", "A1"), Hyperlink::to("#Sheet1!A1"));
+        save(&book, s, &path).unwrap();
+
+        let loaded = load(&path).unwrap();
+        assert!(loaded.report.is_empty(), "{:?}", loaded.report);
+        let book = loaded.book;
+        let s = book.first_sheet();
+        let link = |cell: &str| book.hyperlink_at(s, at(cell)).cloned();
+        assert_eq!(
+            link("A1").map(|l| l.target),
+            Some(LinkTarget::Url("https://example.com/?a=1&b=2".into()))
+        );
+        assert_eq!(
+            link("A2").map(|l| l.target),
+            Some(LinkTarget::Url("mailto:nobody@example.com".into()))
+        );
+        assert_eq!(book.get(s, at("A2")), Some(&CellValue::Number(42.)));
+        assert_eq!(link("B4"), Some(tipped), "a range keeps all its cells");
+        assert_eq!(book.input(s, at("A3")).as_deref(), Some("=A2*2"));
+        assert_eq!(
+            link("A5"),
+            None,
+            "HYPERLINK is a formula, not a stored link"
+        );
+        assert_eq!(
+            book.link_target(s, at("A5")),
+            Some(LinkTarget::Url("https://example.org".into()))
+        );
+        let other = book.sheet_by_name("Q1 Data").unwrap();
+        assert_eq!(
+            book.hyperlink_at(other, at("A1")).map(|l| l.target.clone()),
+            Some(LinkTarget::Location("Sheet1!A1".into()))
+        );
+    }
+
+    #[test]
+    fn xlsx_round_trips_tab_colours_selections_and_the_active_sheet() {
+        use axcel_core::{CellRange, Color, Frozen, SheetView};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("views.xlsx");
+        let mut book = Book::new();
+        let first = book.first_sheet();
+        let second = book.add_sheet(Some("Data"), None).unwrap();
+        let third = book.add_sheet(None, None).unwrap();
+        book.set_input(second, at("A1"), "x").unwrap();
+        book.set_tab_color(second, Some(Color::rgb(0xFF9900)));
+        // A selection made upwards: the active cell is not its first cell.
+        let upwards = SheetView {
+            active: at("C7"),
+            selection: CellRange::new(at("B3"), at("C7")),
+            top_left: at("A3"),
+        };
+        book.set_sheet_view(second, Some(upwards));
+        // Scrolled inside frozen panes.
+        book.set_frozen(third, Frozen::new(2, 1));
+        let frozen_view = SheetView {
+            active: at("D10"),
+            selection: CellRange::single(at("D10")),
+            top_left: at("B8"),
+        };
+        book.set_sheet_view(third, Some(frozen_view));
+        book.set_active_sheet(Some(second));
+        save(&book, first, &path).unwrap();
+
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name("xl/worksheets/sheet2.xml").unwrap(),
+            &mut xml,
+        )
+        .unwrap();
+        assert!(xml.contains(r#"<tabColor rgb="FFFF9900"/>"#), "{xml}");
+        assert!(
+            xml.contains(r#"<selection activeCell="C7" sqref="B3:C7"/>"#),
+            "{xml}"
+        );
+        assert!(xml.contains(r#"topLeftCell="A3""#), "{xml}");
+
+        let loaded = load(&path).unwrap().book;
+        let second = loaded.sheet_by_name("Data").unwrap();
+        let third = loaded.sheet_ids()[2];
+        assert_eq!(loaded.active_sheet(), Some(second));
+        assert_eq!(loaded.tab_color(second), Some(Color::rgb(0xFF9900)));
+        assert_eq!(loaded.tab_color(loaded.first_sheet()), None);
+        assert_eq!(loaded.sheet_view(second), Some(upwards));
+        assert_eq!(loaded.sheet_view(third), Some(frozen_view));
+        // A sheet with no view of its own starts at A1.
+        assert_eq!(
+            loaded.sheet_view(loaded.first_sheet()),
+            Some(SheetView::default())
+        );
+    }
+
+    #[test]
+    fn xlsx_round_trips_hidden_names_comments_and_external_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("names-extra.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        book.set_input(s, at("A1"), "5").unwrap();
+        book.define_name("Rate", None, "Sheet1!$A$1").unwrap();
+        book.set_name_details("Rate", None, true, Some("per year & more"));
+        book.define_name("Local", Some(s), "Sheet1!$A$1").unwrap();
+        book.set_name_details("Local", Some(s), false, Some("on one sheet"));
+        book.define_opaque_name("Elsewhere", None, "[1]Sheet1!$A$1")
+            .unwrap();
+        save(&book, s, &path).unwrap();
+
+        let loaded = load(&path).unwrap();
+        assert!(loaded.report.is_empty(), "{:?}", loaded.report);
+        let book = loaded.book;
+        let find = |name: &str| book.names().iter().find(|n| n.name() == name).unwrap();
+        assert!(find("Rate").hidden());
+        assert_eq!(find("Rate").comment(), Some("per year & more"));
+        assert!(!find("Local").hidden());
+        assert_eq!(find("Local").comment(), Some("on one sheet"));
+        assert_eq!(find("Local").scope(), Some(book.first_sheet()));
+        // External references are read, not kept as opaque text, and the
+        // book number stays when the file names no book for it.
+        assert!(!find("Elsewhere").is_opaque());
+        assert_eq!(find("Elsewhere").formula(), "[1]Sheet1!$A$1");
+    }
+
+    #[test]
+    fn xlsx_round_trips_notes() {
+        use axcel_core::Note;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        book.set_input(s, at("B2"), "42").unwrap();
+        book.set_note(s, at("B2"), Some(Note::new("The answer.", Some("axcel"))));
+        book.set_note(
+            s,
+            at("C4"),
+            Some(Note::new("A longer note\nover two lines & more.", None)),
+        );
+        save(&book, s, &path).unwrap();
+
+        let loaded = load(&path).unwrap();
+        assert!(loaded.report.is_empty(), "{:?}", loaded.report);
+        let book = loaded.book;
+        let s = book.first_sheet();
+        let b2 = book.note_at(s, at("B2")).unwrap();
+        assert_eq!(
+            (b2.author.as_deref(), b2.text.as_str()),
+            (Some("axcel"), "The answer.")
+        );
+        let c4 = book.note_at(s, at("C4")).unwrap();
+        assert_eq!(c4.author, None);
+        assert_eq!(c4.text, "A longer note\nover two lines & more.");
+        assert!(!c4.threaded && c4.replies.is_empty());
+        assert_eq!(book.notes(s).map(|n| n.len()), Some(2));
+    }
+
+    #[test]
+    fn xlsx_round_trips_every_kind_of_filter_and_the_sort_state() {
+        use axcel_core::{
+            CellRange, Color, ColumnFilter, Condition, Criteria, DynamicKind, FilterOp, IconStyle,
+            SortState,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("criteria.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        for col in 0..6u32 {
+            book.set_input(s, CellRef::new(0, col), &format!("H{col}"))
+                .unwrap();
+            for row in 1..4u32 {
+                book.set_input(s, CellRef::new(row, col), &(row * 10).to_string())
+                    .unwrap();
+            }
+        }
+        let range = CellRange::new(at("A1"), at("F4"));
+        book.add_auto_filter(s, range);
+        let custom = Criteria::Custom {
+            first: Condition {
+                op: FilterOp::GreaterThan,
+                value: "10".into(),
+            },
+            second: Some(Condition {
+                op: FilterOp::NotEqual,
+                value: "a*&b".into(),
+            }),
+            and: false,
+        };
+        let kinds = [
+            custom,
+            Criteria::Top {
+                top: false,
+                percent: true,
+                count: 25,
+            },
+            Criteria::Dynamic(DynamicKind::LastQuarter),
+            Criteria::Color {
+                color: Some(Color::rgb(0x00FF00)),
+                font: false,
+            },
+            Criteria::Color {
+                color: Some(Color::rgb(0xC00000)),
+                font: true,
+            },
+            Criteria::Icon {
+                style: IconStyle::Flags3,
+                index: None,
+            },
+        ];
+        for (col, criteria) in kinds.iter().enumerate() {
+            book.set_column_filter(s, col as u32, Some(ColumnFilter::by(criteria.clone())));
+        }
+        let mut filter = book.auto_filter(s).unwrap().clone();
+        filter.sort_state = Some(SortState {
+            range: CellRange::new(at("A2"), at("F4")),
+            keys: vec![(CellRange::new(at("B2"), at("B4")), true)],
+        });
+        book.set_auto_filter(s, Some(filter.clone()));
+        save(&book, s, &path).unwrap();
+
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name("xl/worksheets/sheet1.xml").unwrap(),
+            &mut xml,
+        )
+        .unwrap();
+        for part in [
+            r#"<sheetPr filterMode="1"/>"#,
+            r#"<customFilters><customFilter operator="greaterThan" val="10"/><customFilter operator="notEqual" val="a*&amp;b"/></customFilters>"#,
+            // With what the conditions came to, as Excel writes them: the
+            // cut-off, and the quarter's first day and the next's.
+            r#"<top10 top="0" percent="1" val="25" filterVal="10"/>"#,
+            r#"<dynamicFilter type="lastQuarter" val=""#,
+            r#"<colorFilter dxfId="0"/>"#,
+            r#"<colorFilter dxfId="1" cellColor="0"/>"#,
+            r#"<iconFilter iconSet="3Flags"/>"#,
+            r#"<sortState ref="A2:F4"><sortCondition descending="1" ref="B2:B4"/></sortState>"#,
+        ] {
+            assert!(xml.contains(part), "{part}\nin\n{xml}");
+        }
+
+        let loaded = load(&path).unwrap();
+        assert!(loaded.report.is_empty(), "{:?}", loaded.report);
+        let book = loaded.book;
+        let s = book.first_sheet();
+        let mut read = book.auto_filter(s).unwrap().clone();
+        assert_eq!(
+            read.columns[&1].bounds,
+            Some(axcel_core::FilterBounds {
+                val: 10.,
+                max: None
+            })
+        );
+        assert!(read.columns[&2].bounds.unwrap().max.is_some());
+        for column in read.columns.values_mut().chain(filter.columns.values_mut()) {
+            column.bounds = None;
+        }
+        assert_eq!(read, filter);
+    }
+
+    #[test]
+    fn xlsx_round_trips_theme_colours_and_line_styles() {
+        use axcel_core::{CellRange, Color, StylePatch};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("themed.xlsx");
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        book.set_input(s, at("A1"), "x").unwrap();
+        // Accent 1 of the Office theme, lightened 60%, as a file would name it.
+        let themed = Color::themed(4, 0.5999, 0xB4C7E7);
+        book.set_style(
+            s,
+            CellRange::new(at("A1"), at("A1")),
+            StylePatch {
+                fill: Some(Some(themed)),
+                font_color: Some(Some(Color::rgb(0xB4C7E7))),
+                ..StylePatch::default()
+            },
+        );
+        let column = CellStyle {
+            fill: Some(Color::rgb(0xFFFF00)),
+            ..CellStyle::default()
+        };
+        let row = CellStyle {
+            bold: true,
+            ..CellStyle::default()
+        };
+        book.set_col_style(s, 2, Some(column));
+        book.set_row_style(s, 4, Some(row));
+        save(&book, s, &path).unwrap();
+
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut styles = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("xl/styles.xml").unwrap(), &mut styles)
+            .unwrap();
+        // The fill (and, sharing the colour, the font) are named by theme.
+        assert!(styles.contains(r#"theme="4" tint="0.5999""#), "{styles}");
+        assert!(!styles.contains(r#"rgb="FFB4C7E7""#), "{styles}");
+        let mut sheet = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name("xl/worksheets/sheet1.xml").unwrap(),
+            &mut sheet,
+        )
+        .unwrap();
+        assert!(
+            sheet.contains(r#"<col min="3" max="3" "#) && sheet.contains(r#"style=""#),
+            "{sheet}"
+        );
+        assert!(
+            sheet.contains(r#"<row r="5" "#) && sheet.contains(r#"customFormat="1""#),
+            "{sheet}"
+        );
+
+        let loaded = load(&path).unwrap().book;
+        let s = loaded.first_sheet();
+        let fill = loaded.style_at(s, at("A1")).fill.unwrap();
+        // Read in the theme it was written with, which axcel draws it in.
+        assert_eq!(fill.to_rgb(), 0xB4C7E7);
+        let (index, tint) = fill.theme().unwrap();
+        assert!(index == 4 && (tint - 0.5999).abs() < 1e-6);
+        assert_eq!(loaded.col_style(s, 2), Some(column));
+        assert_eq!(loaded.row_style(s, 4), Some(row));
+        assert_eq!(
+            loaded.style_at(s, at("C9")),
+            column,
+            "an empty cell in the column"
+        );
+        assert_eq!(loaded.style_at(s, at("A5")), row);
+    }
+
+    #[test]
+    fn delimited_text_detects_its_delimiter_and_encoding() {
+        assert_eq!(detect_delimiter("a,b\n1,2\n"), ',');
+        assert_eq!(detect_delimiter("a;b;c\n1;2;3\n"), ';');
+        assert_eq!(detect_delimiter("a\tb\n1\t2\n"), '\t');
+        assert_eq!(
+            detect_delimiter("\"a,b;c\";d\n"),
+            ';',
+            "quotes hide delimiters"
+        );
+        assert_eq!(detect_delimiter("just text\n"), ',');
+        let book = read_csv("x;y\n007;0.5\n").unwrap();
+        let s = book.first_sheet();
+        assert_eq!(book.get(s, at("A2")), Some(&CellValue::Text("007".into())));
+        assert_eq!(
+            book.input(s, at("A2")).as_deref(),
+            Some("'007"),
+            "leading zeros stay"
+        );
+        assert_eq!(book.get(s, at("B2")), Some(&CellValue::Number(0.5)));
+
+        assert_eq!(decode_text(b"\xEF\xBB\xBFa,b"), "a,b");
+        assert_eq!(decode_text(b"\xFF\xFEa\0,\0\xE9\0"), "a,\u{e9}");
+        assert_eq!(decode_text(b"\xFE\xFF\0a\0,\0\xE9"), "a,\u{e9}");
+        assert_eq!(
+            decode_text(b"caf\xE9,\x80"),
+            "caf\u{e9},\u{20AC}",
+            "Windows-1252"
+        );
+        assert_eq!(decode_text("caf\u{e9}".as_bytes()), "caf\u{e9}");
+    }
+
+    #[test]
+    fn delimited_text_saves_and_loads_by_extension_without_carrying_formulas() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        book.set_input(s, at("A1"), "'=cmd|' /C calc'!A0").unwrap();
+        book.set_input(s, at("B1"), "'+1").unwrap();
+        book.set_input(s, at("C1"), "-5").unwrap();
+        book.set_input(s, at("D1"), "'@tag").unwrap();
+        book.set_input(s, at("A2"), "a\tb").unwrap();
+        let tsv = dir.path().join("out.tsv");
+        save(&book, s, &tsv).unwrap();
+        let text = std::fs::read_to_string(&tsv).unwrap();
+        assert_eq!(
+            text, "'=cmd|' /C calc'!A0\t'+1\t-5\t'@tag\r\n\"a\tb\"\t\t\t\r\n",
+            "text that could be a formula is quoted; the number is not"
+        );
+        let loaded = load(&tsv).unwrap().book;
+        let t = loaded.first_sheet();
+        assert_eq!(loaded.get(t, at("C1")), Some(&CellValue::Number(-5.)));
+        assert_eq!(
+            loaded.get(t, at("A2")),
+            Some(&CellValue::Text("a\tb".into()))
+        );
+        assert!(!loaded.is_formula(t, at("A1")));
+        assert!(matches!(
+            Format::from_path(Path::new("x.txt")),
+            Ok(Format::Csv)
+        ));
+    }
+
+    #[test]
+    fn unknown_extensions_are_rejected() {
+        assert!(matches!(
+            load(Path::new("notes.doc")),
+            Err(Error::UnsupportedFormat(ext)) if ext == "doc"
+        ));
+    }
+
+    /// A package of one worksheet, `sheet`, with the parts every package
+    /// has and `extra` ones.
+    fn package_of(sheet: &str, extra: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let parts: [(&str, &[u8]); 4] = [
+            (
+                "_rels/.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/workbook.xml",
+                br#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ];
+        for (name, bytes) in parts.iter().chain(extra) {
+            out.start_file(*name, options).unwrap();
+            out.write_all(bytes).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn xlsx_cells_load_straight_from_the_sheet_xml() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handmade.xlsx");
+        let sheet = r#"<worksheet><sheetData>
+            <row r="1"><c t="inlineStr"><is><t>Qty</t></is></c><c t="s"><v>0</v></c></row>
+            <row r="2"><c><v>2</v></c><c><v>5</v></c><c r="C2"><f t="shared" ref="C2:C4" si="0">A2*B2</f><v>10</v></c></row>
+            <row r="3"><c><v>3</v></c><c><v>5</v></c><c r="C3"><f t="shared" si="0"/><v>15</v></c></row>
+            <row r="4"><c><v>4</v></c><c><v>5</v></c><c r="C4"><f t="shared" si="0"/><v>20</v></c></row>
+            <row r="6"><c r="A6" s="1"><v>45000.5</v></c><c r="B6" t="b"><v>1</v></c><c r="C6" t="e"><v>#DIV/0!</v></c></row>
+            </sheetData></worksheet>"#;
+        let strings = br#"<sst><si><r><t xml:space="preserve">Unit </t></r><r><rPr><b/></rPr><t>price</t></r></si></sst>"#;
+        let styles =
+            br#"<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>"#;
+        let bytes = package_of(
+            sheet,
+            &[("xl/sharedStrings.xml", strings), ("xl/styles.xml", styles)],
+        );
+        std::fs::write(&path, bytes).unwrap();
+        let loaded = load(&path).unwrap();
+        let (book, s) = (&loaded.book, loaded.book.first_sheet());
+        assert_eq!(book.sheet_name(s), "Data");
+        assert_eq!(book.input(s, at("A1")).as_deref(), Some("Qty"));
+        assert_eq!(book.input(s, at("B1")).as_deref(), Some("Unit price"));
+        for (cell, formula, value) in [
+            ("C2", "=A2*B2", 10.),
+            ("C3", "=A3*B3", 15.),
+            ("C4", "=A4*B4", 20.),
+        ] {
+            assert_eq!(book.input(s, at(cell)).as_deref(), Some(formula), "{cell}");
+            assert_eq!(book.get(s, at(cell)), Some(&CellValue::Number(value)));
+        }
+        // A date is its serial, shown through its cell's format.
+        assert_eq!(book.input(s, at("A6")).as_deref(), Some("45000.5"));
+        assert_eq!(book.get(s, at("A6")), Some(&CellValue::Number(45000.5)));
+        assert_eq!(
+            book.format_at(s, at("A6")).map(|f| f.code()),
+            Some("m/d/yyyy")
+        );
+        assert_eq!(book.display(s, at("A6")).as_deref(), Some("3/15/2023"));
+        assert_eq!(book.get(s, at("B6")), Some(&CellValue::Bool(true)));
+        assert_eq!(
+            book.get(s, at("C6")),
+            Some(&CellValue::Error(CellError::Div0))
+        );
+        assert_eq!(book.len(s), 14);
+        // The rich string keeps its runs, and nothing needs a warning.
+        let rich = book.rich_text(s, at("B1")).unwrap();
+        assert_eq!(rich.runs.len(), 2);
+        assert!(rich.runs[1].font.as_ref().unwrap().bold);
+        assert!(
+            loaded.report.warnings().is_empty(),
+            "{:?}",
+            loaded.report.warnings()
+        );
+    }
+
+    #[test]
+    fn a_sparse_sheet_loads_without_the_grid_between_its_cells() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sparse.xlsx");
+        let mut workbook = Workbook::new();
+        let sheet = workbook.add_worksheet();
+        sheet.write_number(0, 0, 1.).unwrap();
+        sheet
+            .write_number(MAX_ROWS - 1, (MAX_COLS - 1) as u16, 2.)
+            .unwrap();
+        workbook.save(&path).unwrap();
+        let book = load(&path).unwrap().book;
+        let s = book.first_sheet();
+        assert_eq!(book.len(s), 2);
+        let far = CellRef::new(MAX_ROWS - 1, MAX_COLS - 1);
+        assert_eq!(book.get(s, far), Some(&CellValue::Number(2.)));
+    }
+
+    #[test]
+    fn a_zip_bomb_is_refused_with_what_it_exceeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bomb.xlsx");
+        // Far more whitespace than any sheet has, which deflates about a
+        // thousand times over.
+        let padding = " ".repeat((archive::RATIO_FLOOR + (1 << 20)) as usize);
+        let sheet = format!("<worksheet>{padding}<sheetData/></worksheet>");
+        std::fs::write(&path, package_of(&sheet, &[])).unwrap();
+        let err = load(&path).unwrap_err();
+        assert!(
+            matches!(&err, Error::PackageTooLarge(PackageLimit::Ratio(part)) if part == "xl/worksheets/sheet1.xml"),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("zip bomb"), "{err}");
+    }
+}

@@ -1,9 +1,9 @@
 # Has Excel for Windows store numbers with "Set precision as displayed"
 # (Workbook.PrecisionAsDisplayed, `fullPrecision="0"` in a file) and
 # records what it stored in
-# crates/zcel_core/tests/excel-oracle/precision.txt, which the test
+# crates/axcel_core/tests/excel-oracle/precision.txt, which the test
 # `precision_as_displayed_matches_excel`
-# (crates/zcel_core/tests/excel_calc.rs) reads.
+# (crates/axcel_core/tests/excel_calc.rs) reads.
 #
 #     pwsh tools/oracle/windows/make-precision.ps1
 #
@@ -17,7 +17,7 @@
 # cells, as `cell <tab> format <tab> input <tab> value` lines, the format
 # being the one the cell ended with.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_core\tests\excel-oracle\precision.txt"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_core\tests\excel-oracle\precision.txt"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

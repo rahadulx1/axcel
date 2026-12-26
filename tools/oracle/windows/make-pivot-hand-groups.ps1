@@ -26,13 +26,13 @@
 #                              in the dialog (Starting at, Ending at)
 #   pivot-hand-numbers.xlsx    numbers from 0 by 5, the end the data's own
 #
-# The default output is crates/zcel_io/tests/fixtures/excel-oracle, where
-# `pivot_layouts_match_excel` in crates/zcel_io/tests/excel_oracle.rs
-# refreshes each table again in zcel and compares every cell, and
+# The default output is crates/axcel_io/tests/fixtures/excel-oracle, where
+# `pivot_layouts_match_excel` in crates/axcel_io/tests/excel_oracle.rs
+# refreshes each table again in axcel and compares every cell, and
 # `groups_made_by_hand_are_saved_as_excel_saves_them` makes the same
-# groups in zcel and compares what is saved. What else Excel does was
+# groups in axcel and compares what is saved. What else Excel does was
 # found the same way and is recorded in the tests of
-# crates/zcel_core/src/book/pivot_hand.rs: one label is "Cannot group
+# crates/axcel_core/src/book/pivot_hand.rs: one label is "Cannot group
 # that selection."; a group label and an item beside it make a group in
 # a field above; under three fields the group goes into the field above
 # the labels', the fields higher up left as they were, and labels of
@@ -43,7 +43,7 @@
 # The files carry the name of the account that ran Excel: scrub them with
 # scrub.py before committing. PowerShell 7 and a desktop Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

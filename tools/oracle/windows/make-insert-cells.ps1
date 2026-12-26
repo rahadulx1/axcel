@@ -1,5 +1,5 @@
 # Has Excel for Windows make the Insert and Delete Cells fixtures in
-# crates/zcel_io/tests/fixtures/excel-oracle (or $Out):
+# crates/axcel_io/tests/fixtures/excel-oracle (or $Out):
 #   insert-cells-src.xlsx    a sheet of numbers with formulas, names,
 #                            conditional formats, validation, editable
 #                            ranges, merged cells and two tables reading or
@@ -21,7 +21,7 @@
 # Excel; Range.Insert and Range.Delete are what the Insert and Delete
 # dialogs run.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

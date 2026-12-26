@@ -1,14 +1,14 @@
-# Makes crates/zcel_io/tests/fixtures/excel-oracle/cell-styles.xlsx with
+# Makes crates/axcel_io/tests/fixtures/excel-oracle/cell-styles.xlsx with
 # desktop Excel over COM: every built-in cell style in a cell of its own,
 # named in the cell, and beside them what applying, changing and deleting
 # a style does to cells formatted by hand. What Excel answers is printed.
 #
 # tools/cell_styles/generate.py reads the built-in styles' definitions
-# from the book, and crates/zcel_io/tests/cell_styles.rs checks zcel's
+# from the book, and crates/axcel_io/tests/cell_styles.rs checks axcel's
 # against it. The file carries the name of the account that ran Excel:
 # scrub it with scrub.py before committing. PowerShell 7 and Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

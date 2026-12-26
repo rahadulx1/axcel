@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs Excel for Mac as zcel's compatibility oracle. See oracle.js for the
+# Runs Excel for Mac as axcel's compatibility oracle. See oracle.js for the
 # commands; this wrapper makes paths absolute and bounds the run, since a
 # dialog nobody dismisses would otherwise hang it.
 #

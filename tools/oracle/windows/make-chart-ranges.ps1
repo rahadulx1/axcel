@@ -16,12 +16,12 @@
 #   chart-ranges-deleted.xlsx       Delete Cells Data!B2:B5, shifting up
 #   chart-ranges-sheet-deleted.xlsx Other deleted
 #
-# The default output is crates/zcel_io/tests/fixtures/excel-oracle.
+# The default output is crates/axcel_io/tests/fixtures/excel-oracle.
 # `charts_follow_moved_and_lost_cells_as_in_excel` in
-# crates/zcel_io/tests/excel_oracle.rs makes the same edits in zcel and
+# crates/axcel_io/tests/excel_oracle.rs makes the same edits in axcel and
 # compares the chart parts.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

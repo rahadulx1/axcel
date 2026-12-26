@@ -1,4 +1,4 @@
-"""Writes crates/zcel_core/src/formula/locale_names.rs: the localised names of
+"""Writes crates/axcel_core/src/formula/locale_names.rs: the localised names of
 worksheet functions, for entering formulas in another language.
 
 The names come from LibreOffice's translations of its function list
@@ -24,13 +24,13 @@ Chinese and Korean are not listed: Excel keeps the English names there,
 as LibreOffice and Microsoft's reference in those languages do.
 
     python3 tools/formula_names/generate.py <dir> \
-        > crates/zcel_core/src/formula/locale_names.rs
+        > crates/axcel_core/src/formula/locale_names.rs
 
 where <dir> holds one folder per language (`de`, `fr`, `es`, `it`, `nl`,
 `pt`, `pt-BR`, `sv`, `da`, `nb`, `fi`, `pl`, `ru`, `cs`, `hu`, `tr`), each
 with that language's `formula/messages.po` saved as `messages.po` and
-`scaddins/messages.po` saved as `scaddins.po`. Only functions zcel knows
-(the list in crates/zcel_core/src/formula/catalog.rs) are written, and
+`scaddins/messages.po` saved as `scaddins.po`. Only functions axcel knows
+(the list in crates/axcel_core/src/formula/catalog.rs) are written, and
 only names that differ from the English one. Names that would make
 translation ambiguous (two functions with one localised name, or a
 localised name that is another function's English name, compared as
@@ -112,10 +112,10 @@ OVERRIDES = {
 }
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CATALOG = os.path.join(HERE, "..", "..", "crates", "zcel_core", "src", "formula", "catalog.rs")
+CATALOG = os.path.join(HERE, "..", "..", "crates", "axcel_core", "src", "formula", "catalog.rs")
 
 
-def zcel_functions():
+def axcel_functions():
     text = open(CATALOG, encoding="utf-8").read()
     body = text.split("const FUNCTIONS: &[FunctionInfo] = &[", 1)[1].split("\n];", 1)[0]
     return re.findall(r'f\(\s*"([^"]+)"', body)
@@ -207,7 +207,7 @@ ERRORS = [
     "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A",
     "#GETTING_DATA", "#SPILL!", "#CALC!",
 ]
-LOCALE_RS = os.path.join(HERE, "..", "..", "crates", "zcel_core", "src", "formula", "locale.rs")
+LOCALE_RS = os.path.join(HERE, "..", "..", "crates", "axcel_core", "src", "formula", "locale.rs")
 
 
 def read_microsoft_errors(lang):
@@ -255,7 +255,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
     root = sys.argv[1]
-    functions = zcel_functions()
+    functions = axcel_functions()
     known = set(functions)
     print("//! Localised worksheet function names, written by")
     print("//! `tools/formula_names/generate.py`; do not edit by hand.")

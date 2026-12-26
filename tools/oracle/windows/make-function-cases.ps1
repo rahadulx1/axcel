@@ -1,5 +1,5 @@
 # Has Excel compute the cases of one family of worksheet functions and
-# writes them with its results where zcel_core's tests read them:
+# writes them with its results where axcel_core's tests read them:
 #
 #   pwsh tools/oracle/windows/make-function-cases.ps1 -Family bessel
 #   pwsh tools/oracle/windows/make-function-cases.ps1            # every family
@@ -12,9 +12,9 @@
 # source range, row fields, column fields, `Sum:Field` value fields and
 # options: `tabular`, `outline`, `nosub`, `nogrand`, `datarows`,
 # `page:Field=Item`; `-` for none); an `F` line is a formula without its `=`. The results go to
-# crates/zcel_core/src/formula/eval/tests/oracle/<family>.txt: the same
+# crates/axcel_core/src/formula/eval/tests/oracle/<family>.txt: the same
 # lines, each `F` line followed by what Excel gave, which the test
-# `functions_agree_with_excel` compares with zcel.
+# `functions_agree_with_excel` compares with axcel.
 #
 # Each formula is entered alone in Z1 through Formula2 and read through
 # Value2, so nothing is rounded to what a cell shows. A result is
@@ -28,7 +28,7 @@
 param(
     [string[]] $Family,
     [string] $Cases = (Join-Path $PSScriptRoot 'function-cases'),
-    [string] $Out = (Join-Path $PSScriptRoot '..\..\..\crates\zcel_core\src\formula\eval\tests\oracle')
+    [string] $Out = (Join-Path $PSScriptRoot '..\..\..\crates\axcel_core\src\formula\eval\tests\oracle')
 )
 $ErrorActionPreference = 'Stop'
 $Out = [IO.Path]::GetFullPath($Out)

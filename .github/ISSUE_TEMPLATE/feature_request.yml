@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a feature or improvement for zcel
+description: Suggest a feature or improvement for axcel
 labels: ["enhancement", "triage"]
 body:
   - type: textarea

@@ -1,7 +1,7 @@
 # Has Excel for Windows say which error-checking rule flags each cell of
 # a workbook (Range.Errors) and records the workbook and the answers in
-# crates/zcel_core/tests/excel-oracle/error-checks.txt, which the test
-# `error_checks_match_excel` (crates/zcel_core/tests/excel_calc.rs)
+# crates/axcel_core/tests/excel-oracle/error-checks.txt, which the test
+# `error_checks_match_excel` (crates/axcel_core/tests/excel_calc.rs)
 # replays.
 #
 #     pwsh tools/oracle/windows/make-error-checks.ps1
@@ -29,7 +29,7 @@
 # format. Rule 7 is off in Excel's options as installed; it is turned on
 # for the run and put back.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_core\tests\excel-oracle\error-checks.txt"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_core\tests\excel-oracle\error-checks.txt"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'
