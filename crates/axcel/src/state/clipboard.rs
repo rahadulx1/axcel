@@ -687,7 +687,18 @@ impl GridState {
             }));
         }
         if special.what.inputs() {
-            edits.extend(self.pasted_inputs(&clip, &origins, dest, special));
+            let mut inputs = self.pasted_inputs(&clip, &origins, dest, special);
+            // Text from another program stays as it is in Text cells.
+            if clip.sheet.is_none() && clip.verbatim {
+                for (_, at, input) in &mut inputs {
+                    if let CellInput::Typed(text) = input
+                        && self.takes_text(*at)
+                    {
+                        *text = axcel_core::text_input(text);
+                    }
+                }
+            }
+            edits.extend(inputs);
         }
         // Rich text keeps its runs, unless only values are pasted or the
         // paste computes with them.
@@ -2347,5 +2358,44 @@ mod tests {
                 assert_eq!(s.input(at("G8")).as_deref(), Some("=D4"));
             }
         }
+    }
+
+    #[test]
+    fn text_cells_keep_what_is_typed_and_pasted_as_text() {
+        let mut s = state();
+        let sheet = s.sheet();
+        s.book.set_format(
+            sheet,
+            CellRange::new(at("A1"), at("A9")),
+            axcel_core::NumberFormat::new("@"),
+        );
+        let is_text = |s: &GridState, cell: &str, text: &str| {
+            assert_eq!(
+                s.value(at(cell)),
+                Some(&CellValue::Text(text.into())),
+                "{cell}"
+            );
+        };
+        for (cell, typed) in [("A1", "007"), ("A2", "=1+1"), ("A3", "3/4"), ("A4", "word")] {
+            s.select(at(cell), false);
+            s.type_text(typed);
+            assert!(s.commit());
+            is_text(&s, cell, typed);
+        }
+        s.select(at("A5"), false);
+        s.paste(Some("0012\t0012\nTRUE\t5"));
+        is_text(&s, "A5", "0012");
+        is_text(&s, "A6", "TRUE");
+        assert_eq!(s.value(at("B5")), Some(&CellValue::Number(12.)), "General");
+        // Editing one again changes nothing.
+        s.select(at("A1"), false);
+        s.begin_edit();
+        assert!(s.commit());
+        is_text(&s, "A1", "007");
+        // General reads what is typed.
+        s.select(at("C1"), false);
+        s.type_text("007");
+        assert!(s.commit());
+        assert_eq!(s.value(at("C1")), Some(&CellValue::Number(7.)));
     }
 }

@@ -494,7 +494,7 @@ impl Workbook {
         let text =
             self.restoring.is_none() && Format::from_path(&path).is_ok_and(|f| f == Format::Csv);
         if !text {
-            return self.load_with(path, None, window, cx);
+            return self.load_with(path, None, None, window, cx);
         }
         if let Some(options) = self.text_files.options_for(&path) {
             return self.load_text_file(path, options, None, window, cx);
@@ -532,13 +532,32 @@ impl Workbook {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.load_with(path, Some((options, bytes)), window, cx);
+        self.load_with(path, Some((options, bytes)), None, window, cx);
+    }
+
+    /// Reads the encrypted workbook at `path` with the password typed.
+    pub(super) fn load_encrypted(
+        &mut self,
+        path: PathBuf,
+        password: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_with(path, None, Some(password), window, cx);
+    }
+
+    /// The password for an encrypted file was not given: the window stays
+    /// as it was, and a recovery copy stays for the next launch.
+    pub(super) fn give_up_opening(&mut self, path: &Path) {
+        self.restoring = None;
+        self.notice = Some(open_error(path, &axcel_io::Error::Encrypted));
     }
 
     fn load_with(
         &mut self,
         path: PathBuf,
         text: Option<(ImportOptions, Option<Arc<Vec<u8>>>)>,
+        password: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -549,11 +568,22 @@ impl Workbook {
         )));
         cx.notify();
         let options = text.as_ref().map(|(o, _)| *o);
+        // A file read again opens with the password it opened with.
+        let same = self.path.as_deref() == Some(path.as_path());
+        let password = password.or_else(|| {
+            same.then(|| self.state.book.open_password().map(str::to_owned))
+                .flatten()
+        });
+        let asked = password.is_some();
         let load = cx.background_executor().spawn({
             let path = path.clone();
             async move {
                 match text {
-                    None => axcel_io::load(&path).map(|l| (l, false)),
+                    None => match &password {
+                        Some(password) => axcel_io::load_with_password(&path, password),
+                        None => axcel_io::load(&path),
+                    }
+                    .map(|l| (l, false)),
                     Some((options, bytes)) => {
                         let bytes = match bytes {
                             Some(bytes) => bytes,
@@ -600,6 +630,12 @@ impl Workbook {
                             recent::remember(&path, cx);
                         }
                         wb.watch_file(window, cx);
+                    }
+                    // A recovery copy waits for its password with the file
+                    // its changes belong to (see `restoring`).
+                    Err(axcel_io::Error::Encrypted | axcel_io::Error::WrongPassword) => {
+                        wb.notice = None;
+                        wb.ask_open_password(path, asked, window, cx);
                     }
                     Err(e) => {
                         wb.restoring = None;

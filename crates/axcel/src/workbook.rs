@@ -1951,6 +1951,12 @@ impl Workbook {
             CellValue::Number(n) if self.state.format_at(cell).is_some_and(|f| f.is_text()) => {
                 Some(Cow::Owned(CellValue::Text(format_general(*n))))
             }
+            CellValue::Text(t) => Some(
+                match self.state.format_at(cell).and_then(|f| f.shown_text(t)) {
+                    Some(shown) => Cow::Owned(CellValue::Text(shown)),
+                    None => Cow::Borrowed(value),
+                },
+            ),
             _ => Some(Cow::Borrowed(value)),
         }
     }

@@ -1198,14 +1198,22 @@ impl GridState {
     }
 
     /// The entry being typed as a cell's input: a formula in the
-    /// invariant form, whatever language it was typed in.
+    /// invariant form, whatever language it was typed in. In a cell with
+    /// the Text format it is text whatever it looks like: `007` keeps its
+    /// zeros and `=A1` is no formula.
     pub(super) fn entry_input(&self) -> Option<String> {
         let e = self.editor.as_ref()?;
-        Some(
-            self.formula_locale
-                .delocalize_input(e.buffer.text())
-                .into_owned(),
-        )
+        let typed = e.buffer.text();
+        if self.takes_text(self.active) && !typed.starts_with('\'') {
+            return Some(axcel_core::text_input(typed));
+        }
+        Some(self.formula_locale.delocalize_input(typed).into_owned())
+    }
+
+    /// Whether what is typed or pasted as text in `at` stays text: the
+    /// cell has the Text format.
+    fn takes_text(&self, at: CellRef) -> bool {
+        self.format_at(at).is_some_and(|f| f.code() == "@")
     }
 
     /// Whether `at` is in a block a Ctrl+Shift+Enter formula fills whose
