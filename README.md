@@ -78,7 +78,7 @@ made or tested by hand.
 | [`crates/axcel_io`](crates/axcel_io) | File formats |
 
 More for contributors: [architecture](docs/architecture.md),
-[keyboard shortcuts](docs/shortcuts.md),
+[keyboard shortcuts](docs/shortcuts.md), [how fast it is](docs/performance.md),
 [testing on Windows](docs/testing-on-windows.md),
 [optimising on Windows with Claude Code](docs/optimize-on-windows.md), [testing against
 Excel](tools/oracle/README.md), [changelog](CHANGELOG.md). Report security

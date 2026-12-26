@@ -138,4 +138,23 @@ mod tests {
         assert!(csv.merges(csv.first_sheet()).is_empty());
         assert_eq!(csv.len(csv.first_sheet()), 2);
     }
+
+    #[test]
+    fn very_many_and_very_large_merges_round_trip() {
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        // More than the million cells merging once stopped at, by one
+        // block and by many.
+        let mut merges = vec![range("D1:G1048576")];
+        merges.extend(
+            (0..30_000).map(|row| CellRange::new(CellRef::new(row, 0), CellRef::new(row, 2))),
+        );
+        assert_eq!(book.load_merges(s, merges), 0);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("many.xlsx");
+        crate::save(&book, s, &path).unwrap();
+        let again = crate::load(&path).unwrap().book;
+        assert_eq!(sorted(&again, again.first_sheet()), sorted(&book, s));
+        assert!(std::fs::metadata(&path).unwrap().len() < 2_000_000);
+    }
 }

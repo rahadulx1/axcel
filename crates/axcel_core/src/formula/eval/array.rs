@@ -261,3 +261,22 @@ pub(super) fn cell_values(a: &Array) -> Vec<CellValue> {
         .map(super::to_cell_value)
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrays_are_as_large_as_there_is_memory_for() {
+        let gib = |n: u64| move || Some(n << 30);
+        // Below what is always made the memory is not asked for.
+        assert!(fits_in(1 << 11, 1 << 11, || unreachable!()));
+        // More than the four million cells arrays once stopped at.
+        assert!(fits_in(1_048_576, 16, gib(4)));
+        assert!(!fits_in(1_048_576, 16, gib(1)));
+        // A whole sheet fits no memory a computer has, and more is no array.
+        assert!(!fits_in(1_048_576, 16_384, gib(64)));
+        assert!(!fits_in(u64::MAX, 2, || Some(u64::MAX)));
+        assert!(!fits_in(1 << 20, 16, || None));
+    }
+}

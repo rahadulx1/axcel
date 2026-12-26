@@ -194,4 +194,16 @@ mod tests {
             "This selection isn't valid."
         );
     }
+
+    #[test]
+    fn a_data_table_there_is_no_memory_for_is_refused() {
+        let mut s = state();
+        s.select(at("A1"), false);
+        s.select(CellRef::new(1_000_000, 9), true);
+        super::super::room::MEMORY.set(Some(0));
+        let made = s.make_data_table("", "Z1");
+        super::super::room::MEMORY.set(None);
+        assert_eq!(made, Err(super::super::room::NO_ROOM.to_owned()));
+        assert_eq!(s.undo_len(), 0);
+    }
 }

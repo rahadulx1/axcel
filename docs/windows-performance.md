@@ -125,20 +125,32 @@ keep their values, and formulas leave the run they share in one go
 With 7 million cells that Mac runs out of memory and swaps, so its times there
 vary several times over and are not given.
 
+## Changed in 0.3.5
+
+Opening, saving, copying, pasting, filling, calculating and above all undoing
+are faster, and an open workbook takes less than half the memory:
+[performance.md](performance.md) has the times, taken on a Mac. This PC has yet
+to time them.
+
+- Sheets are read (`axcel_io/src/blocks.rs`) and written
+  (`axcel_io/src/rows.rs`) in blocks of rows on several threads.
+- Undoing a large command puts the book back as it was
+  (`state/versions.rs`) instead of writing every cell again. Kept books are
+  freed on a thread of their own.
+- Copying hands cells over as they are (`book/held.rs`), and copied formulas
+  share their trees.
+- Entries that very many formulas read, and Find, run in the background.
+
 ## Left to do, in this order
 
-1. **Enter on a cell that very many formulas read** still computes them on the
-   drawing thread, as do Find All and the count of matches.
-2. **Copying and pasting** take as long as before, though in the background.
-   A copy writes the text other programs paste, for every cell.
-3. **Read a sheet on two threads**: one inflating, one reading the XML
-   (`Archive::stream`). Profile first: this pays only if inflating is a good
-   part of the time.
-4. **Peak memory when opening**, about 300 bytes a cell. Every formula waits
-   as text in `formulas` (`read_archive`) until all sheets are read.
-5. **Idle work.** `main.rs` wakes four times a second to look for files other
+1. **Sorting and inserting columns** take 0.7 and 0.35 seconds for 1.4 million
+   cells, in the background: formulas that read other rows are still written
+   anew.
+2. **Peak memory when opening**, about 230 bytes a cell: a sheet's blocks wait
+   to be put in order while the next are read.
+3. **Idle work.** `main.rs` wakes four times a second to look for files other
    launches hand over. A channel that wakes the task would need none of it.
-6. **The first start**, 1.8 seconds against 0.13 later. Probably the antivirus
+4. **The first start**, 1.8 seconds against 0.13 later. Probably the antivirus
    reading a new, unsigned program; signing the release would tell.
 
 `tools/release/try-windows.ps1` types into whatever window is in front. It

@@ -119,6 +119,8 @@ powershell -ExecutionPolicy Bypass -File tools\perf\windows.ps1 -Label before-ow
 cargo bench --locked -p axcel_io
 # Bytes per cell of each kind
 cargo run --release --locked -p axcel_io --example heap_probe
+# Copying, pasting, filling and undoing, without the window
+cargo run --release --locked -p axcel_io --example commands -- target\perf\made-100000.xlsx
 # What threads bring: one, then the default
 $env:AXCEL_CALC_THREADS = '1'; target\release\examples\stress.exe run target\perf\made-100000.xlsx; Remove-Item Env:AXCEL_CALC_THREADS
 ```

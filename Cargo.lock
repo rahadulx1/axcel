@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "axcel"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "axcel_core",
  "axcel_io",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "axcel_core"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "base64",
  "chrono",
@@ -559,7 +559,7 @@ dependencies = [
 
 [[package]]
 name = "axcel_io"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "aes",
  "axcel_core",

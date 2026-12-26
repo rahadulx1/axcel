@@ -527,9 +527,11 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   status bar and Copy (of blocks that line up) take them all. The other
   commands work on one block and say so, some of them where Excel would
   take several.
-- **Grouped sheets.** Entries, Delete, fills and formats go to every sheet
-  of the group. Inserting and deleting rows, columns or cells, sorting and
-  what else changes a sheet's shape work on the sheet shown alone.
+- **Grouped sheets.** Entries, Delete, fills, pastes, formats, merging,
+  sizes, hiding, and inserting and deleting rows, columns or cells go to
+  every sheet of the group. Sorting, filtering, and what is made with a
+  dialog of its own (tables, charts, validation) work on the sheet shown
+  alone.
 - **Spelling.** F7 uses the system's dictionary, in the system's language.
   Windows before 8 has none. There is no thesaurus.
 - **Formula bar.** The bar grows with an entry of several lines even when it
