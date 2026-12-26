@@ -137,6 +137,7 @@ impl GridState {
     /// Reverses `change` by its version, when that is good still. The
     /// change that comes back is the same one, to be reversed the other
     /// way.
+    #[allow(clippy::result_large_err)] // The change is handed back, not an error.
     pub(super) fn swap_version(&mut self, mut change: Change) -> Result<Change, Change> {
         let Some(version) = change.version.take_if(|v| {
             self.known
