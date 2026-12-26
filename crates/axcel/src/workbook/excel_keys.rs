@@ -327,10 +327,10 @@ impl Workbook {
         .on_action(cx.listener(|_, _: &PreviousWindow, window, cx| go_to_window(-1, window, cx)))
         .on_action(cx.listener(|this, _: &RepeatLast, window, cx| this.repeat_last(window, cx)))
         .on_action(cx.listener(|this, _: &CopyFormulaAbove, window, cx| {
-            this.edit_active(|s| s.copy_from_above(false), window, cx);
+            this.copy_above(false, window, cx);
         }))
         .on_action(cx.listener(|this, _: &CopyValueAbove, window, cx| {
-            this.edit_active(|s| s.copy_from_above(true), window, cx);
+            this.copy_above(true, window, cx);
         }))
         .on_action(cx.listener(|this, _: &InsertArgumentNames, _, cx| {
             this.update(cx, |s| {
@@ -434,9 +434,26 @@ impl Workbook {
         }
     }
 
+    /// Whether what is typed goes in a box beside the grid (Search, the
+    /// Name Box, Find or a dialog): keys that write in cells are not for
+    /// the grid then.
+    fn typing_in_a_box(&self, window: &Window) -> bool {
+        matches!(
+            self.keyboard_owner(window),
+            Part::Question | Part::Dialog | Part::Backstage | Part::Search | Part::NameBox
+        ) || self.ribbon_text_focus().is_focused(window)
+    }
+
+    /// Ctrl+' and Ctrl+Shift+': the formula or the value above.
+    fn copy_above(&mut self, value: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_modal() && !self.typing_in_a_box(window) {
+            self.edit_active(move |s| s.copy_from_above(value), window, cx);
+        }
+    }
+
     /// F4 and Ctrl+Y.
     pub(super) fn repeat_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_modal() {
+        if self.is_modal() || self.typing_in_a_box(window) {
             return;
         }
         if !self.state.can_redo() && !self.state.can_repeat() {
@@ -953,6 +970,35 @@ mod tests {
             let short = name.and_then(|n| n.rsplit("::").next());
             assert_eq!(short, Some(action), "{keys}");
         }
+    }
+
+    #[gpui::test]
+    fn keys_pressed_in_a_box_write_nothing_in_the_grid(cx: &mut TestAppContext) {
+        let (wb, vcx) = open(TABLE, cx);
+        go(&wb, vcx, "D2");
+        vcx.simulate_input("5");
+        press(vcx, "enter");
+        let steps = wb.read_with(vcx, |wb, _| wb.state.undo_len());
+        for box_ in ["search", "name", "find"] {
+            wb.update_in(vcx, |wb, window, cx| match box_ {
+                "search" => wb.open_search(window, cx),
+                "name" => window.focus(&wb.name_box_focus, cx),
+                _ => window.dispatch_action(Box::new(super::super::Find), cx),
+            });
+            vcx.run_until_parked();
+            for key in ["ctrl-y", "f4", "ctrl-'", "ctrl-shift-'"] {
+                press(vcx, key);
+                wb.read_with(vcx, |wb, _| {
+                    assert_eq!(wb.state.undo_len(), steps, "{key} in {box_}");
+                    assert!(wb.state.editor().is_none(), "{key} in {box_}");
+                });
+            }
+            press(vcx, "escape");
+            wb.update_in(vcx, |wb, window, cx| window.focus(&wb.focus, cx));
+        }
+        // In the grid they are the grid's.
+        press(vcx, "ctrl-y");
+        assert_eq!(input(&wb, vcx, "D3"), "5");
     }
 
     #[gpui::test]
