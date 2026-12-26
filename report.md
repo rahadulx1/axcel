@@ -2,15 +2,17 @@
 
 Found by testing the released 0.3.5 on Windows 11 (i3-1315U, 16 GB) on
 2026-12-27, with real key presses. Line numbers are those of `e2e813a`.
-The fixes below come from reading the code; none has been built or tried.
+The fixes below came from reading the code. **All are in 0.3.6**, each but
+the memory with a test. The memory is less on a Mac; neither it nor the times
+have been measured on Windows again.
 
 ## To do
 
-- [ ] 1. Pasting a copy of the whole sheet takes 12 seconds
-- [ ] 2. Esc does not close a message that has only an OK button
-- [ ] 3. Alt, H, V, V does not paste values
-- [ ] 4. Lower priority: memory held once a large file is open
-- [ ] 5. Check by hand: F3 and Ctrl+Backspace
+- [x] 1. Pasting a copy of the whole sheet takes 12 seconds
+- [x] 2. Esc does not close a message that has only an OK button
+- [x] 3. Alt, H, V, V does not paste values
+- [x] 4. Lower priority: memory held once a large file is open
+- [x] 5. Check by hand: F3 and Ctrl+Backspace (F3 worked; Ctrl+Backspace did not)
 
 ## 1. Pasting a copy of the whole sheet takes 12 seconds
 

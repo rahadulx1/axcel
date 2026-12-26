@@ -323,7 +323,10 @@ mod tests {
             s.undo();
             s.select(at("B3"), false);
             s.shift_cells(true, Axis::Rows).unwrap();
-            assert_eq!((look(&s, "B3"), look(&s, "B4")), (money.clone(), plain.clone()));
+            assert_eq!(
+                (look(&s, "B3"), look(&s, "B4")),
+                (money.clone(), plain.clone())
+            );
             s.undo();
             assert_eq!(look(&s, "B3"), plain);
             s.redo();

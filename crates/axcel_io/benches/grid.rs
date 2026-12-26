@@ -11,9 +11,10 @@ mod workload;
 #[allow(dead_code, unused_imports, clippy::all)]
 #[path = "../../axcel/src"]
 mod app {
+    pub mod allocator;
     pub mod state;
 }
-use app::state;
+use app::{allocator, state};
 
 use axcel_core::{Book, CellRange, CellRef, CellValue};
 use divan::{Bencher, black_box};

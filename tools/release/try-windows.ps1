@@ -1,13 +1,17 @@
 # Opens a made-up workbook in an installed Axcel, works in it with the
 # keyboard and keeps a picture of each step. Fails when Axcel closes or does
-# not open a window. For a runner or a spare desktop: it types into
-# whatever window is in front.
+# not open a window. For a runner or a spare desktop: it takes the keyboard
+# while it runs, and stops when another program's window comes in front.
 param(
     [Parameter(Mandatory)] [string] $Exe,
     [Parameter(Mandatory)] [string] $Out
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace Axcel -Name Window -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+'@
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 
@@ -27,8 +31,24 @@ $file = Join-Path $config 'orders.csv'
 
 $app = Start-Process $Exe -ArgumentList "`"$file`"" -PassThru
 
+# Whether the window that would get the keys is Axcel's.
+function Test-InFront {
+    [uint32] $process = 0
+    [Axcel.Window]::GetWindowThreadProcessId([Axcel.Window]::GetForegroundWindow(), [ref] $process) | Out-Null
+    $process -eq $app.Id
+}
+
+function Send-Keys([string] $name, [string] $keys) {
+    if (-not (Test-InFront)) {
+        (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
+        Start-Sleep -Milliseconds 500
+        if (-not (Test-InFront)) { throw "Another window is in front of Axcel at '$name'" }
+    }
+    [Windows.Forms.SendKeys]::SendWait($keys)
+}
+
 function Step([string] $name, [string] $keys, [int] $wait = 1500) {
-    if ($keys) { [Windows.Forms.SendKeys]::SendWait($keys) }
+    if ($keys) { Send-Keys $name $keys }
     Start-Sleep -Milliseconds $wait
     $app.Refresh()
     if ($app.HasExited) { throw "Axcel closed at '$name' with code $($app.ExitCode)" }

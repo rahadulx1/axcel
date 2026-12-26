@@ -141,20 +141,29 @@ to time them.
   share their trees.
 - Entries that very many formulas read, and Find, run in the background.
 
+## Changed in 0.3.6
+
+This PC has yet to time these.
+
+- A copy of the whole sheet, which took 12 seconds to paste here, is pasted
+  only as far as there are cells to paste or to clear.
+- Freed memory goes back to Windows after opening, saving and dropping old
+  undo steps (`allocator.rs`); 0.3.5 held 1,168 MB with 7 million cells open.
+- Sorting and shifting formulas run on several threads.
+- Nothing wakes the app while it is idle: a second launch's files arrive
+  through a channel.
+- `tools/release/try-windows.ps1` checks that Axcel is in front before it
+  types.
+
 ## Left to do, in this order
 
-1. **Sorting and inserting columns** take 0.7 and 0.35 seconds for 1.4 million
+1. **Sorting and inserting columns** take 0.4 and 0.3 seconds for 1.4 million
    cells, in the background: formulas that read other rows are still written
    anew.
 2. **Peak memory when opening**, about 230 bytes a cell: a sheet's blocks wait
    to be put in order while the next are read.
-3. **Idle work.** `main.rs` wakes four times a second to look for files other
-   launches hand over. A channel that wakes the task would need none of it.
-4. **The first start**, 1.8 seconds against 0.13 later. Probably the antivirus
+3. **The first start**, 1.8 seconds against 0.13 later. Probably the antivirus
    reading a new, unsigned program; signing the release would tell.
-
-`tools/release/try-windows.ps1` types into whatever window is in front. It
-should check that this is Axcel before each key.
 
 ## Check on the building PC
 

@@ -65,6 +65,32 @@ and their files can rely on.
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-27
+
+The times are for a workbook of 1.4 million cells on an Apple M2; more of them
+in [docs/performance.md](docs/performance.md).
+
+### Changed
+
+- Inserted rows, columns and cells take the formats, and the height or width
+  someone set, of those above or to the left, as in Excel.
+- Sorting takes 0.4 seconds where it took 0.66, and inserting or deleting rows
+  and columns about a tenth less.
+- Replacing the subtotals of 200,000 rows in 20,000 groups takes 1.6 seconds
+  where it took 58, and removing them 0.2 where it took 23.
+- Memory freed after opening or saving a file, or by dropping old undo steps,
+  goes back to the system at once.
+- Axcel no longer wakes four times a second to look for files to open.
+
+### Fixed
+
+- Pasting a copy of the whole sheet, or of whole columns or rows, goes through
+  the cells there are and not through every cell of the sheet.
+- Esc closes a message that has only an OK button.
+- Alt, H, V, V pastes values; S, R and T in that menu are Paste Special, Paste
+  Formats and Paste Transposed.
+- Ctrl+Backspace scrolls back to the active cell.
+
 ## [0.3.5] - 2026-12-27
 
 The times are for a workbook of 1.4 million cells on an Apple M2; more of them
@@ -1672,7 +1698,8 @@ The first release candidate: everything to date.
 - A resaved workbook with a table header reference opens in Excel without
   repair.
 
-[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.6...HEAD
+[0.3.6]: https://github.com/rahadulx1/axcel/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/rahadulx1/axcel/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/rahadulx1/axcel/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/rahadulx1/axcel/compare/v0.3.2...v0.3.3
