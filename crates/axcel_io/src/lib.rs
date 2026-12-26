@@ -29,6 +29,7 @@ mod progress;
 mod protection;
 mod report;
 mod rich;
+mod rows;
 mod shared_formulas;
 mod sheet_data;
 mod styles;
@@ -1473,9 +1474,6 @@ fn natural_row_points(size: axcel_core::FontSize) -> f32 {
 /// to matter more than the few bytes its smaller parts grow by.
 const LARGE_BOOK: usize = 100_000;
 
-/// Rows whose inputs are read together while writing a sheet.
-const ROWS_AT_A_TIME: u32 = 1024;
-
 /// A package holding what the book models, written from scratch. Saving
 /// into the file a book came from merges this into that file.
 /// `keep_notes[i]` says the i-th sheet keeps the comment parts of the file
@@ -1499,7 +1497,7 @@ fn write_xlsx(
         // The rows' height in it, in the whole pixels the writer keeps.
         // Widths stay in pixels of a 7-pixel digit, as below: the file's
         // widths are in characters of the default font, kept as read.
-        let row_px = (font.row_points / 0.75).round().max(1.) as u32;
+        let row_px = natural_row_pixels(&font);
         workbook.set_default_format(&base, row_px, 64)?;
     }
     // The sheet in front: the one the book was left on, if it can be shown.
@@ -1552,9 +1550,9 @@ fn write_xlsx(
     // Package entries of the sheets whose columns have a default width of
     // their own, which the writer has no setting for; see `patched`.
     let mut col_default_sheets: Vec<(String, axcel_core::DefaultColWidth)> = Vec::new();
-    // Package entries of the sheets with shared formulas, and those
-    // formulas; see `shared_formulas`.
-    let mut shared_sheets: Vec<(String, Vec<shared_formulas::Run>)> = Vec::new();
+    // The cells written here rather than by the writer; see `rows`.
+    let mut tables = rows::Tables::default();
+    let mut surveys: Vec<Option<rows::Survey>> = Vec::new();
     // Package entries of the sheets with groups, and what of them the
     // writer does not write; see `outline`.
     let mut collapsed_sheets: Vec<(String, outline::Collapsed)> = Vec::new();
@@ -1709,24 +1707,15 @@ fn write_xlsx(
                 worksheet.write_blank(at.row, at.col as u16, &format)?;
             }
         }
-        let Some(used) = book.used_range(sheet) else {
+        let had_text = tables.has_text();
+        surveys.push(rows::survey(book, sheet, index, &mut tables));
+        let Some(survey) = surveys.last().and_then(Option::as_ref) else {
             continue;
         };
-        let mut shared = shared_formulas::Runs::default();
         let mut same_in_file = arrays::SameInFile::new();
-        // A slice of rows at a time: what every cell of a large sheet was
-        // typed as takes more memory than the sheet.
-        let slices = (used.start.row..=used.end.row).step_by(ROWS_AT_A_TIME as usize);
-        let inputs = slices.flat_map(|first| {
-            let last = used.end.row.min(first + ROWS_AT_A_TIME - 1);
-            let rows = axcel_core::CellRange::new(
-                CellRef::new(first, used.start.col),
-                CellRef::new(last, used.end.col),
-            );
-            book.inputs_in(sheet, rows)
-        });
-        for (at, input) in inputs {
+        for at in survey.by_writer() {
             let (row, col) = (at.row, at.col as u16);
+            let input = book.input(sheet, at).unwrap_or_default();
             let value = book.get(sheet, at);
             let format = format_of(book, sheet, at);
             if let Some(kept) = book.kept_formula(sheet, at) {
@@ -1741,7 +1730,7 @@ fn write_xlsx(
             match input.strip_prefix('=') {
                 Some(src) if book.is_formula(sheet, at) => {
                     let mut format_of = |cell| format_of(book, sheet, cell);
-                    let written = arrays::write_formula(
+                    arrays::write_formula(
                         book,
                         sheet,
                         at,
@@ -1750,9 +1739,6 @@ fn write_xlsx(
                         &mut format_of,
                         &mut same_in_file,
                     )?;
-                    if let Some(text) = written {
-                        shared.add(at, &text, book.is_shared_formula(sheet, at));
-                    }
                 }
                 _ => match value {
                     Some(CellValue::Number(n)) => {
@@ -1780,9 +1766,21 @@ fn write_xlsx(
                 },
             }
         }
-        let runs = shared.finish();
-        if !runs.is_empty() {
-            shared_sheets.push((format!("xl/worksheets/sheet{}.xml", index + 1), runs));
+        // A blank in place of a cell of each look, to learn its number. One
+        // without a format would be given its column's.
+        for at in tables.samples_on(index) {
+            let format = format_of(book, sheet, at);
+            if format == base {
+                tables.set_unformatted(index, at);
+            } else {
+                worksheet.write_blank(at.row, at.col as u16, &format)?;
+            }
+        }
+        // For there to be a part with the text cells share.
+        if !had_text && let Some((at, text)) = survey.first_text(&tables) {
+            let format = format_of(book, sheet, at);
+            worksheet.write_string_with_format(at.row, at.col as u16, text, &format)?;
+            tables.set_given_text(index, at);
         }
     }
     // The colours cell formats named by theme, once every cell is in.
@@ -1809,31 +1807,63 @@ fn write_xlsx(
     let bytes = rich::with_rich_strings(&bytes, &riches, themed)?;
     // What changes the rows themselves goes first; then they are set aside
     // until the package is otherwise done (see `sheet_data`).
-    let sheet_named = |name: &str| {
-        let number = name
-            .strip_prefix("xl/worksheets/sheet")?
-            .strip_suffix(".xml")?;
-        let index = number.parse::<usize>().ok()?.checked_sub(1)?;
-        book.sheet_ids().get(index).copied()
-    };
-    let (bytes, rows) = sheet_data::lift(&bytes, |name, xml| {
-        let xml = match sheet_named(name) {
-            Some(sheet) => merges::with_merges(xml, book, sheet),
-            None => xml,
-        };
-        let xml = match shared_sheets.iter().find(|(s, _)| s == name) {
-            Some((_, runs)) => shared_formulas::with_shared_formulas(&xml, runs),
-            None => xml,
-        };
-        let xml = match data_table_sheets.iter().find(|(s, _)| s == name) {
-            Some((_, tables)) => data_tables::write(&xml, tables),
-            None => xml,
-        };
-        match collapsed_sheets.iter().find(|(s, _)| s == name) {
-            Some((_, marks)) => marks.write(&xml),
-            None => xml,
+    let written = sheet_data::sheets(&bytes)?;
+    let mut in_order: Vec<&str> = vec![""; surveys.len()];
+    for (name, xml) in &written {
+        if let Some(index) = sheet_index(name) {
+            in_order[index] = xml;
         }
-    })?;
+    }
+    let numbers = rows::Numbers::read(&tables, &in_order, sheet_data::texts_in(&bytes)?);
+    let lifted = written
+        .iter()
+        .map(|(name, xml)| {
+            let index = sheet_index(name);
+            let sheet = index.and_then(|i| book.sheet_ids().get(i).copied());
+            let xml = match sheet {
+                Some(sheet) => merges::with_merges(xml.clone(), book, sheet),
+                None => xml.clone(),
+            };
+            let data_tables = data_table_sheets.iter().find(|(s, _)| s == name);
+            let collapsed = collapsed_sheets.iter().find(|(s, _)| s == name);
+            let changed = data_tables.is_some() || collapsed.is_some();
+            let survey = index.and_then(|i| surveys[i].as_ref());
+            let lifted = match (survey, sheet) {
+                (Some(survey), Some(sheet)) => {
+                    let row = default_row_attributes(book, sheet);
+                    survey.rows(&xml, &numbers, &row, !changed)
+                }
+                _ => sheet_data::Lifted::whole(xml),
+            };
+            if !changed {
+                return (name.clone(), lifted);
+            }
+            let xml = lifted.joined();
+            let xml = match data_tables {
+                Some((_, tables)) => data_tables::write(&xml, tables),
+                None => xml,
+            };
+            let xml = match collapsed {
+                Some((_, marks)) => marks.write(&xml),
+                None => xml,
+            };
+            (name.clone(), sheet_data::Lifted::whole(xml))
+        })
+        .collect();
+    drop(written);
+    let (bytes, mut rows) = sheet_data::lift(&bytes, lifted)?;
+    // One was the writer's; see `Tables::set_given_text`.
+    let text_cells = surveys
+        .iter()
+        .flatten()
+        .map(rows::Survey::text_cells)
+        .sum::<usize>();
+    rows.add_texts(
+        tables.text_items(),
+        tables.texts_added(),
+        text_cells.saturating_sub(1),
+    );
+    drop(surveys);
     // The writer has no hidden flag or comment for names.
     let details: Vec<package::NameDetails> = book
         .names()
@@ -1935,6 +1965,37 @@ fn write_xlsx(
     let mut marks = marks.into_inner();
     marks.take_styles(book);
     Ok((bytes, marks, rows))
+}
+
+/// The place in the book of the sheet in the package entry `name`.
+fn sheet_index(name: &str) -> Option<usize> {
+    let number = name
+        .strip_prefix("xl/worksheets/sheet")?
+        .strip_suffix(".xml")?;
+    number.parse::<usize>().ok()?.checked_sub(1)
+}
+
+/// What the writer puts on a row with no settings of its own: the default
+/// height, when that is not the font's.
+fn default_row_attributes(book: &Book, sheet: SheetId) -> String {
+    let natural = natural_row_pixels(&book.default_font());
+    let pixels = book
+        .custom_default_row_height(sheet)
+        .map(|points| (f64::from(points) * 4. / 3.).round() as u32)
+        .filter(|pixels| *pixels > 0 && *pixels != natural);
+    pixels.map_or_else(String::new, |pixels| {
+        let points = f64::from(pixels) * 0.75;
+        format!(" ht=\"{points}\" customHeight=\"1\"")
+    })
+}
+
+/// The height of a row of the default font, in the whole pixels the writer
+/// keeps.
+fn natural_row_pixels(font: &axcel_core::DefaultFont) -> u32 {
+    if *font == axcel_core::DefaultFont::calibri() {
+        return 20;
+    }
+    (font.row_points / 0.75).round().max(1.) as u32
 }
 
 /// A worksheet's XML with the default width of its columns on its

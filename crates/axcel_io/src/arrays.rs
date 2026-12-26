@@ -340,12 +340,114 @@ pub(crate) type SameInFile = std::collections::HashMap<(SheetId, usize), bool>;
 
 /// A number as files hold a result: every digit it has, where showing one
 /// stops at the fifteenth.
-fn result_text(value: &CellValue) -> String {
+pub(crate) fn result_text(value: &CellValue) -> String {
     match value {
         CellValue::Number(n) if *n != 0. && !(1e-5..1e21).contains(&n.abs()) => format!("{n:E}"),
         CellValue::Number(n) => n.to_string(),
         other => other.to_string(),
     }
+}
+
+/// The errors a file marks as such in a result.
+pub(crate) fn is_file_error(error: &axcel_core::CellError) -> bool {
+    matches!(
+        error.to_string().as_str(),
+        "#DIV/0!" | "#N/A" | "#NAME?" | "#NULL!" | "#NUM!" | "#REF!" | "#VALUE!" | "#GETTING_DATA"
+    )
+}
+
+/// Functions the writer takes to make arrays, sorted: it writes a formula
+/// calling one as a dynamic array formula.
+const DYNAMIC: &[&str] = &[
+    "ANCHORARRAY",
+    "BYCOL",
+    "BYROW",
+    "CHOOSECOLS",
+    "CHOOSEROWS",
+    "DROP",
+    "EXPAND",
+    "FILTER",
+    "HSTACK",
+    "LAMBDA",
+    "MAKEARRAY",
+    "MAP",
+    "PY",
+    "RANDARRAY",
+    "REDUCE",
+    "SCAN",
+    "SEQUENCE",
+    "SINGLE",
+    "SORT",
+    "SORTBY",
+    "SWITCH",
+    "TAKE",
+    "TEXTSPLIT",
+    "TOCOL",
+    "TOROW",
+    "UNIQUE",
+    "VSTACK",
+    "WRAPCOLS",
+    "WRAPROWS",
+    "XLOOKUP",
+];
+
+/// Whether file text calls one of [`DYNAMIC`].
+fn calls_dynamic(text: &str) -> bool {
+    text.split("_xlfn.").skip(1).any(|rest| {
+        let rest = rest.strip_prefix("_xlws.").unwrap_or(rest);
+        let end = rest
+            .find(|c: char| !c.is_ascii_uppercase())
+            .unwrap_or(rest.len());
+        rest[end..].starts_with('(') && DYNAMIC.binary_search(&&rest[..end]).is_ok()
+    })
+}
+
+/// The text of the formula in `at` as the file has it, without `=`.
+pub(crate) fn file_text(
+    book: &Book,
+    sheet: SheetId,
+    at: CellRef,
+    cell: axcel_core::StoredCell<'_>,
+) -> String {
+    let input = cell.input();
+    formula_to_file(book, sheet, at, input.strip_prefix('=').unwrap_or(&input)).1
+}
+
+/// Whether the formula in `at` is written plainly (see [`write_formula`]):
+/// `None` when it is not, and otherwise its text, if that was worked out.
+#[allow(clippy::option_option)]
+pub(crate) fn plain_formula(
+    book: &Book,
+    sheet: SheetId,
+    at: CellRef,
+    cell: axcel_core::StoredCell<'_>,
+    same: &mut SameInFile,
+) -> Option<Option<String>> {
+    let makes_array = book.is_array_formula(sheet, at)
+        || book.fixed_array(sheet, at).is_some_and(|r| r.start == at)
+        || book.spill_range(sheet, at).is_some_and(|r| r.start == at);
+    if makes_array {
+        return None;
+    }
+    let copies = cell.copies();
+    let known = copies.and_then(|(id, _)| same.get(&(sheet, id)).copied());
+    if let (Some(true), Some((_, true))) = (known, copies) {
+        return Some(None);
+    }
+    let input = cell.input();
+    let typed = input.strip_prefix('=')?;
+    let (src, text) = match known {
+        Some(true) => (typed.to_owned(), typed.to_owned()),
+        _ => formula_to_file(book, sheet, at, typed),
+    };
+    let differs = book.legacy_formula(sheet, &src).is_some()
+        || calls_dynamic(&text)
+        || !text.bytes().all(|b| b >= 0x20 || b == b'\n' || b == b'\t');
+    if let (None, Some((id, single))) = (known, copies) {
+        let as_is = src == typed && text == typed;
+        same.insert((sheet, id), as_is && !(single && differs));
+    }
+    (!differs).then_some(Some(text))
 }
 
 /// Formula text in the form files have it.

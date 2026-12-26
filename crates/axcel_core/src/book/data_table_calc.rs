@@ -531,8 +531,8 @@ fn value_as_input(value: &CellValue) -> String {
 #[cfg(test)]
 mod tests {
     use crate::{
-        Axis, Book, CalcSettings, CellError, CellInput, CellRange, CellRef, CellValue,
-        DataTableInput, LineEdit, LinesError, MakeDataTableError, NumberFormat,
+        Axis, Book, CalcSettings, CellError, CellRange, CellRef, CellValue, DataTableInput,
+        LineEdit, LinesError, MakeDataTableError, NumberFormat,
     };
 
     fn at(s: &str) -> CellRef {

@@ -655,8 +655,10 @@ mod tests {
         for i in 0..60 {
             let a = CellRef::new(next(40), next(8));
             let b = CellRef::new(a.row + next(6), a.col + next(3));
-            let mut p = StylePatch::default();
-            p.bold = Some(next(2) == 0);
+            let p = StylePatch {
+                bold: Some(next(2) == 0),
+                ..StylePatch::default()
+            };
             match i % 3 {
                 0 => drop(book.set_style(s, CellRange::new(a, b), p)),
                 1 => book.set_format(s, CellRange::new(a, b), NumberFormat::new("0.0")),
