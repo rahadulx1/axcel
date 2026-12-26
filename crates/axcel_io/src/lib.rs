@@ -8,6 +8,7 @@
 
 mod archive;
 mod arrays;
+mod blocks;
 mod cells;
 mod charts;
 mod compare;
@@ -771,49 +772,157 @@ fn formula_source(text: &str, book_name: &dyn Fn(&str) -> Option<String>) -> Str
     }
 }
 
-/// What a file's formula `src` at `at` becomes, and whether it is kept as
-/// the file had it: a formula axcel cannot evaluate is, showing `value`
-/// (the value the file stored for it). `array` is the array formula
-/// starting at the cell, if any.
-fn formula_input(
+/// Formulas to be entered once every constant is.
+type Formulas = Vec<(SheetId, CellRef, CellInput)>;
+
+/// Adds what a file's formula `src` at `at` becomes to `formulas`, and
+/// tells whether it is kept as the file had it: a formula axcel cannot
+/// evaluate is, showing `value` (the value the file stored for it).
+/// `array` is the array formula starting at the cell, if any.
+fn add_formula(
     book: &Book,
     (sheet, at): (SheetId, CellRef),
     src: String,
     array: Option<arrays::ArrayFormula>,
     copies: &mut axcel_core::PlainCopies,
+    formulas: &mut Formulas,
     value: impl FnOnce() -> CellValue,
-) -> (CellInput, bool) {
-    if array.is_none() && copies.is_copy(at, &src) {
-        return (CellInput::Typed(format!("={src}")), false);
+) -> bool {
+    if array.is_none()
+        && let Some(copy) = copies.copy(at, &src)
+    {
+        formulas.push((sheet, at, copy));
+        return false;
     }
-    if book.check_formula(&src).is_ok() {
-        let input = match array {
-            // Entered with Ctrl+Shift+Enter: it fills its block.
-            Some(a) if !a.dynamic => CellInput::Array {
-                formula: format!("={src}"),
-                rows: a.range.rows(),
-                cols: a.range.cols(),
-            },
-            Some(_) => CellInput::Typed(format!("={src}")),
-            // Written before dynamic arrays: it keeps the one value it
-            // showed, marked with `@`.
-            None => {
-                let src = book.legacy_formula(sheet, &src).unwrap_or_else(|| {
-                    copies.note(book, at, &src);
-                    src
-                });
-                CellInput::Typed(format!("={src}"))
-            }
+    if book.check_formula(&src).is_err() {
+        let kept = KeptFormula {
+            formula: src,
+            value: value(),
+            array: array.map(|a| a.range),
+            dynamic: array.is_some_and(|a| a.dynamic),
         };
-        return (input, false);
+        formulas.push((sheet, at, CellInput::Kept(Box::new(kept))));
+        return true;
     }
-    let kept = KeptFormula {
-        formula: src,
-        value: value(),
-        array: array.map(|a| a.range),
-        dynamic: array.is_some_and(|a| a.dynamic),
+    let mut shared = Vec::new();
+    let input = match array {
+        // Entered with Ctrl+Shift+Enter: it fills its block.
+        Some(a) if !a.dynamic => CellInput::Array {
+            formula: format!("={src}"),
+            rows: a.range.rows(),
+            cols: a.range.cols(),
+        },
+        Some(_) => CellInput::Typed(format!("={src}")),
+        // Written before dynamic arrays: it keeps the one value it
+        // showed, marked with `@`.
+        None => {
+            let src = book.legacy_formula(sheet, &src).unwrap_or_else(|| {
+                shared = copies.note(book, at, &src, formulas.len());
+                src
+            });
+            CellInput::Typed(format!("={src}"))
+        }
     };
-    (CellInput::Kept(Box::new(kept)), true)
+    formulas.push((sheet, at, input));
+    for (index, input) in shared {
+        formulas[index].2 = input;
+    }
+    false
+}
+
+/// A shared formula of a file, for the cells that hold it after the first.
+struct SharedFormula {
+    /// The text as the file has it, and where in its range it is.
+    text: String,
+    start: (u32, u32),
+    /// The number of the first cell's among the formulas.
+    index: usize,
+    /// What its copies share, once one was met, if they can.
+    original: Option<Option<axcel_core::Original>>,
+}
+
+impl SharedFormula {
+    /// The text in `at` as the file would have it.
+    fn text_at(&self, at: (u32, u32)) -> Option<String> {
+        calamine::expand_shared_formula(&self.text, self.start, at).ok()
+    }
+
+    /// The copy in `at`, when it need not be put in text. `source` gives
+    /// what a file's text says here.
+    fn copy(
+        &mut self,
+        book: &Book,
+        (sheet, at): (SheetId, CellRef),
+        formulas: &mut Formulas,
+        source: &dyn Fn(&str) -> String,
+    ) -> Option<CellInput> {
+        if self.original.is_none() {
+            self.original = Some(self.shareable(book, sheet, source));
+            // The first cell shares it too.
+            if let Some(Some(original)) = &self.original
+                && let Some((s, first, input)) = formulas.get_mut(self.index)
+                && *s == sheet
+                && (first.row, first.col) == self.start
+                && input.is_typed()
+                && let Some(copy) = original.copy(0, 0)
+            {
+                *input = copy;
+            }
+        }
+        let (row, col) = self.start;
+        let rows = i64::from(at.row) - i64::from(row);
+        let cols = i64::from(at.col) - i64::from(col);
+        self.original.as_ref()?.as_ref()?.copy(rows, cols)
+    }
+
+    /// What the copies share, when what is shared moves as the file's text
+    /// does.
+    fn shareable(
+        &self,
+        book: &Book,
+        sheet: SheetId,
+        source: &dyn Fn(&str) -> String,
+    ) -> Option<axcel_core::Original> {
+        let original = book.original(sheet, &source(&self.text))?;
+        let (row, col) = self.start;
+        let same = [(1, 0), (0, 1)].into_iter().all(|(rows, cols)| {
+            let text = self.text_at((row + rows, col + cols)).map(|t| source(&t));
+            text.is_some()
+                && text.as_deref() == original.text_at(rows.into(), cols.into()).as_deref()
+        });
+        same.then_some(original)
+    }
+}
+
+/// A cell read from a file, ready to go into the book.
+struct Ready {
+    /// `None` off the sheet.
+    at: Option<CellRef>,
+    array: Option<arrays::ArrayFormula>,
+    /// A formula's text as it says it here.
+    formula: Option<String>,
+    shared: Option<cells::Shared>,
+    /// The text of a shared formula's first cell, as the file has it.
+    shared_text: Option<String>,
+    constant: Option<Constant>,
+}
+
+enum Constant {
+    /// A value; for a formula, the one the file stored.
+    Value(CellInput),
+    /// A number too large to be one here, which is typed.
+    Typed(String),
+    Rich(axcel_core::RichText),
+}
+
+impl Constant {
+    fn value(&self) -> Option<CellValue> {
+        match self {
+            Self::Value(input) => CellValue::parse_input(&input.text()),
+            Self::Typed(input) => CellValue::parse_input(input),
+            Self::Rich(rich) => Some(CellValue::Text(rich.text())),
+        }
+    }
 }
 
 /// Blocks taller than this are checked for every cell rather than indexed
@@ -961,67 +1070,103 @@ fn read_archive(archive: Archive) -> Result<Loaded, Error> {
     // The newer errors are saved as `#VALUE!` with metadata saying which.
     let errors = metadata::errors_by_vm(&archive);
     let mut later: Vec<(SheetId, CellRef, CellInput)> = Vec::new();
-    let mut formulas: Vec<(SheetId, CellRef, CellInput)> = Vec::new();
+    let mut formulas = Formulas::new();
+    let dates = book.date_system();
     let mut kept_count = 0;
     let mut found: HashMap<String, cells::SheetRead> = HashMap::new();
     for (file, &sheet) in file_sheets.iter().zip(&sheets) {
         let mut arrays = Arrays::default();
         let mut copies = axcel_core::PlainCopies::default();
-        let mut visit = |cell: &cells::CellRecord<'_>| -> Result<(), Error> {
-            let at = cell.at().ok_or(Error::TooLarge)?;
-            if let Some(range) = cell.array {
-                arrays.add(arrays::ArrayFormula {
-                    range,
-                    dynamic: cell.dynamic,
-                });
-            }
-            let patched;
-            let value = match (
-                &cell.value,
-                cell.error_metadata.and_then(|vm| errors.get(&vm)),
-            ) {
-                (Some(cells::Value::Error(CellError::Value)), Some(e)) => {
-                    patched = cells::Value::Error(*e);
-                    Some(&patched)
+        let mut shared: HashMap<usize, SharedFormula> = HashMap::new();
+        let source = |text: &str| formula_source(text, &book_name);
+        let prepare = |cell: &cells::CellRecord<'_>| -> Ready {
+            let newer = match &cell.value {
+                Some(cells::Value::Error(CellError::Value)) => {
+                    cell.error_metadata.and_then(|vm| errors.get(&vm))
                 }
-                (value, _) => value.as_ref(),
+                _ => None,
             };
-            let stored = value.map(|v| cells::stored(v, &strings));
-            if let Some(text) = &cell.formula {
-                let src = formula_source(text, &book_name);
-                if !src.is_empty() {
-                    let cached = || {
-                        stored
-                            .as_ref()
-                            .and_then(|s| CellValue::parse_input(s.input()))
-                            .unwrap_or_else(|| CellValue::Text(String::new()))
-                    };
-                    let array = arrays.starting_at(at);
-                    let (input, kept) =
-                        formula_input(&book, (sheet, at), src, array, &mut copies, cached);
-                    if kept {
-                        arrays.kept.insert(at);
-                        kept_count += 1;
-                    }
-                    formulas.push((sheet, at, input));
-                    return Ok(());
-                }
-            }
+            let newer = newer.map(|e| cells::Value::Error(*e));
+            let value = newer.as_ref().or(cell.value.as_ref());
             // Text in runs keeps them.
             let rich = match &cell.value {
+                _ if cell.formula.as_ref().is_some_and(|f| !f.is_empty()) => None,
                 Some(cells::Value::Shared(i)) => strings.rich(*i),
                 Some(cells::Value::Text(_)) => cell.rich.as_ref(),
                 _ => None,
             };
-            match stored {
+            Ready {
+                at: cell.at(),
+                array: cell.array.map(|range| arrays::ArrayFormula {
+                    range,
+                    dynamic: cell.dynamic,
+                }),
+                formula: cell.formula.as_deref().map(source),
+                shared: cell.shared.clone(),
+                shared_text: match cell.shared {
+                    Some(cells::Shared::First(..)) => cell.formula.clone(),
+                    _ => None,
+                },
+                constant: match (rich, value.map(|v| cells::stored(v, &strings))) {
+                    (_, None) => None,
+                    (Some(rich), _) => Some(Constant::Rich(rich.clone())),
+                    (_, Some(cells::Stored::Value(input, value))) => {
+                        Some(Constant::Value(CellInput::loaded(&input, value, dates)))
+                    }
+                    (_, Some(cells::Stored::Typed(input))) => Some(Constant::Typed(input)),
+                },
+            }
+        };
+        let mut fill = |cell: Ready| -> Result<(), Error> {
+            let at = cell.at.ok_or(Error::TooLarge)?;
+            if let Some(array) = cell.array {
+                arrays.add(array);
+            }
+            let array = arrays.starting_at(at);
+            let src = match cell.shared {
+                Some(cells::Shared::Copy(index)) => {
+                    let formula = shared.get_mut(&index);
+                    if array.is_none()
+                        && let Some(formula) = formula
+                        && let Some(copy) = formula.copy(&book, (sheet, at), &mut formulas, &source)
+                    {
+                        formulas.push((sheet, at, copy));
+                        return Ok(());
+                    }
+                    let formula = shared.get(&index);
+                    formula
+                        .and_then(|f| f.text_at((at.row, at.col)))
+                        .map(|text| source(&text))
+                }
+                Some(cells::Shared::First(index, start)) => {
+                    let formula = SharedFormula {
+                        text: cell.shared_text.unwrap_or_default(),
+                        start,
+                        index: formulas.len(),
+                        original: None,
+                    };
+                    shared.insert(index, formula);
+                    cell.formula
+                }
+                None => cell.formula,
+            };
+            if let Some(src) = src.filter(|src| !src.is_empty()) {
+                let cached = || {
+                    let value = cell.constant.as_ref().and_then(Constant::value);
+                    value.unwrap_or_else(|| CellValue::Text(String::new()))
+                };
+                let place = (sheet, at);
+                if add_formula(&book, place, src, array, &mut copies, &mut formulas, cached) {
+                    arrays.kept.insert(at);
+                    kept_count += 1;
+                }
+                return Ok(());
+            }
+            match cell.constant {
                 _ if arrays.spilled_into(at) => {}
-                Some(_) if rich.is_some() => {
-                    book.load_rich(sheet, at, rich.expect("checked"));
-                }
-                Some(cells::Stored::Value(input, value)) => {
-                    book.load_value(sheet, at, &input, value);
-                }
-                Some(cells::Stored::Typed(input)) => {
+                Some(Constant::Rich(rich)) => book.load_rich(sheet, at, &rich),
+                Some(Constant::Value(input)) => book.load_value(sheet, at, input),
+                Some(Constant::Typed(input)) => {
                     later.push((sheet, at, CellInput::Typed(input)));
                 }
                 None => {}
@@ -1029,7 +1174,7 @@ fn read_archive(archive: Archive) -> Result<Loaded, Error> {
             Ok(())
         };
         let read = archive.stream(&file.entry, |source| {
-            cells::read_sheet(source, &strings, &mut visit)
+            blocks::read_in_blocks(source, &strings, &prepare, &mut fill)
         });
         if let Some(read) = read {
             let mut read = read?;
@@ -1446,9 +1591,9 @@ fn read_other(path: &Path) -> Result<Loaded, Error> {
                     .and_then(|&i| CellValue::parse_input(&inputs[i].1))
                     .unwrap_or_else(|| CellValue::Text(String::new()))
             };
-            let (input, kept) = formula_input(&book, (sheet, at), src, None, &mut copies, cached);
+            let place = (sheet, at);
+            let kept = add_formula(&book, place, src, None, &mut copies, &mut formulas, cached);
             kept_count += usize::from(kept);
-            formulas.push((sheet, at, input));
         }
         values.extend(
             inputs
@@ -3577,6 +3722,87 @@ mod tests {
             out.write_all(bytes).unwrap();
         }
         out.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn shared_formulas_load_as_their_copies_written_out_do() {
+        // What each column's first formula is, in row 2: plain ones, one
+        // whose range starts out a single cell, functions named like
+        // cells, text that looks like one, a range where a value belongs,
+        // a reference to the sheet's far edge, names, and one axcel does
+        // not know.
+        let firsts = [
+            "A2*2+$A$1",
+            "SUM(A$1:A2)",
+            "LOG10(A2)&amp;\"A2\"",
+            "A$1:A2*2",
+            "COUNT(A2:A1048576)",
+            "Rate*A2",
+            "NOSUCH(A2)",
+            "SUM(A:A)-Data!A2",
+        ];
+        const ROWS: u32 = 6000;
+        let sheet = |shared: bool| {
+            let mut xml =
+                String::from("<worksheet><sheetData><row r=\"1\"><c r=\"A1\"><v>7</v></c></row>");
+            for row in 1..=ROWS {
+                let r = row + 1;
+                xml += &format!("<row r=\"{r}\"><c r=\"A{r}\"><v>{row}</v></c>");
+                for (i, first) in firsts.iter().enumerate() {
+                    let cell = CellRef::new(row, i as u32 + 1);
+                    let start = (1, i as u32 + 1);
+                    let f = match (shared, row) {
+                        (true, 1) => format!(
+                            "<f t=\"shared\" si=\"{i}\" ref=\"{cell}:{}\">{first}</f>",
+                            CellRef::new(ROWS, cell.col)
+                        ),
+                        (true, _) => format!("<f t=\"shared\" si=\"{i}\"/>"),
+                        (false, _) => {
+                            let to = (row, cell.col);
+                            let text = calamine::expand_shared_formula(first, start, to);
+                            format!("<f>{}</f>", text.unwrap())
+                        }
+                    };
+                    xml += &format!("<c r=\"{cell}\">{f}<v>{row}</v></c>");
+                }
+                // One whose first cell is missing keeps its value.
+                xml += &format!("<c r=\"J{r}\"><f t=\"shared\" si=\"99\"/><v>{r}</v></c></row>");
+            }
+            xml + "</sheetData></worksheet>"
+        };
+        assert!(sheet(true).len() > 1 << 21, "read in several blocks");
+        let dir = tempfile::tempdir().unwrap();
+        let open = |name: &str, shared: bool| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, package_of(&sheet(shared), &[])).unwrap();
+            load(&path).unwrap()
+        };
+        let (shared, whole) = (open("shared.xlsx", true), open("whole.xlsx", false));
+        assert_eq!(shared.report, whole.report);
+        let s = shared.book.first_sheet();
+        for row in 0..=ROWS {
+            for col in 0..10 {
+                let at = CellRef::new(row, col);
+                let of = |book: &Book| {
+                    (
+                        book.input(s, at).map(String::from),
+                        book.get(s, at).cloned(),
+                    )
+                };
+                assert_eq!(of(&shared.book), of(&whole.book), "{at}");
+            }
+        }
+        assert_eq!(
+            shared.book.input(s, at("C9")).as_deref(),
+            Some("=SUM(A$1:A9)")
+        );
+        assert_eq!(shared.book.input(s, at("J9")).as_deref(), Some("9"));
+        // The first cell shares with the others.
+        assert_eq!(
+            shared.book.shared_formula_cells(s),
+            whole.book.shared_formula_cells(s)
+        );
+        assert!(shared.book.is_shared_formula(s, at("B2")));
     }
 
     #[test]

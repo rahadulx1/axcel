@@ -120,6 +120,7 @@ pub use flash_fill::FlashFillError;
 pub use goal_seek::{GoalSeekError, GoalSought, goal_seek};
 pub use insert_cells::{Inserted, ShiftCells, ShiftError};
 pub use links::{Hyperlink, LinkSnapshot, LinkTarget};
+pub use load::Original;
 pub use merges::MergeError;
 pub use names::{DefinedName, NameError};
 pub use notes::{

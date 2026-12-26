@@ -12,10 +12,10 @@
 //! without its cells, which is all the rest of loading reads.
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use axcel_core::{CellError, CellRange, CellRef, CellValue, RichText, RunFont, TextRun, VertAlign};
 use quick_xml::events::{BytesRef, BytesStart, Event};
@@ -30,7 +30,7 @@ pub(crate) struct SharedStrings {
     texts: Vec<String>,
     /// The typed input of each, made when first needed: most strings are
     /// shared by many cells.
-    inputs: Vec<OnceCell<String>>,
+    inputs: Vec<OnceLock<String>>,
     /// The runs of those written in runs, or with phonetic guides.
     rich: HashMap<usize, RichText>,
     /// Resolves the colours of runs, inline strings' included.
@@ -39,7 +39,7 @@ pub(crate) struct SharedStrings {
 
 impl SharedStrings {
     fn new(texts: Vec<String>, rich: HashMap<usize, RichText>) -> Self {
-        let inputs = texts.iter().map(|_| OnceCell::new()).collect();
+        let inputs = texts.iter().map(|_| OnceLock::new()).collect();
         Self {
             texts,
             inputs,
@@ -426,9 +426,10 @@ pub(crate) struct CellRecord<'a> {
     pub row: u32,
     pub col: u32,
     pub value: Option<Value<'a>>,
-    /// The formula text as the file has it, a shared formula's follower
-    /// shifted from its master.
+    /// The formula text as the file has it.
     pub formula: Option<String>,
+    /// The cell's part in a shared formula.
+    pub shared: Option<Shared>,
     /// The range of the array formula the cell holds (`<f t="array">`).
     pub array: Option<CellRange>,
     /// The cell carries cell metadata (`cm`), which marks its array
@@ -441,6 +442,16 @@ pub(crate) struct CellRecord<'a> {
     pub style: Option<usize>,
     /// The runs of an inline string written in runs.
     pub rich: Option<RichText>,
+}
+
+/// A cell's part in the shared formula of a number.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Shared {
+    /// It holds the formula, whose range starts where told. The others are
+    /// shifted from there, as calamine shifts them.
+    First(usize, (u32, u32)),
+    /// It holds the formula of the last such cell before it, if any.
+    Copy(usize),
 }
 
 impl CellRecord<'_> {
@@ -508,13 +519,20 @@ pub(crate) struct SheetRead {
     pub styles: Vec<(CellRef, usize)>,
     /// The data tables declared on cells (`<f t="dataTable">`).
     pub data_tables: Vec<axcel_core::DataTable>,
+    /// The XML is damaged: it was read up to there.
+    pub broken: bool,
 }
 
-/// A shared formula's master: its text and the top left of its range,
-/// which calamine shifts followers from.
-struct Master {
-    formula: String,
-    start: (u32, u32),
+impl SheetRead {
+    /// Adds what reading the rows after these left, and the skeleton if it
+    /// has it.
+    pub(crate) fn append(&mut self, mut after: Self) {
+        self.rows.append(&mut after.rows);
+        self.styles.append(&mut after.styles);
+        self.data_tables.append(&mut after.data_tables);
+        self.broken |= after.broken;
+        self.skeleton.push_str(&after.skeleton);
+    }
 }
 
 /// Reads a worksheet, calling `visit` with each cell that has a value or
@@ -548,6 +566,27 @@ pub(crate) fn read_sheet<E>(
     Ok(out)
 }
 
+/// Reads whole rows cut out of a worksheet, calling `visit` with each cell
+/// that has a value or a formula.
+pub(crate) fn read_rows(
+    xml: &[u8],
+    strings: &SharedStrings,
+    visit: &mut dyn FnMut(&CellRecord<'_>),
+) -> SheetRead {
+    let mut out = SheetRead::default();
+    let mut visit = |cell: &CellRecord<'_>| {
+        visit(cell);
+        Ok::<(), std::convert::Infallible>(())
+    };
+    let mut reader = xml_reader(xml);
+    // One too many in a whole sheet closes an element around the rows.
+    reader.config_mut().allow_unmatched_ends = true;
+    let Ok(_) = read_data(&mut reader, strings, &mut out, &mut visit);
+    // An error inside a cell ends the reading too.
+    out.broken |= reader.buffer_position() < xml.len() as u64;
+    out
+}
+
 /// The rows of `<sheetData>`, up to its end tag, whose name it returns.
 fn read_data<R: BufRead, E>(
     reader: &mut Reader<R>,
@@ -575,7 +614,11 @@ fn read_data<R: BufRead, E>(
                 "sheetData" => return Ok(Some(e.name().as_ref().to_owned())),
                 _ => continue,
             },
-            Ok(Event::Eof) | Err(_) => return Ok(None),
+            Ok(Event::Eof) => return Ok(None),
+            Err(_) => {
+                out.broken = true;
+                return Ok(None);
+            }
             _ => continue,
         };
         match start.local_name().as_ref() {
@@ -597,7 +640,11 @@ fn read_data<R: BufRead, E>(
                 if let (Some(style), Some(at)) = (record.style, record.at()) {
                     out.styles.push((at, style));
                 }
-                if record.value.is_some() || record.formula.is_some() || record.array.is_some() {
+                if record.value.is_some()
+                    || record.formula.is_some()
+                    || record.shared.is_some()
+                    || record.array.is_some()
+                {
                     visit(&record)?;
                 }
                 out.data_tables.append(&mut cell.data_tables);
@@ -649,11 +696,9 @@ enum Read {
     Inline(String),
 }
 
-/// Reads `<c>` elements, keeping what one cell leaves for the next:
-/// shared formula masters and reusable buffers.
+/// Reads `<c>` elements, keeping what one cell leaves for the next.
 #[derive(Default)]
 struct CellReader {
-    masters: HashMap<usize, Master>,
     /// The data tables met so far.
     data_tables: Vec<axcel_core::DataTable>,
     value: String,
@@ -675,6 +720,7 @@ impl CellReader {
             col: implied.1,
             value: None,
             formula: None,
+            shared: None,
             array: None,
             dynamic: false,
             error_metadata: None,
@@ -705,7 +751,6 @@ impl CellReader {
         if empty {
             return record;
         }
-        let at = (record.row, record.col);
         let mut read = Read::None;
         let mut buf = std::mem::take(&mut self.buf);
         let mut inner = std::mem::take(&mut self.inner);
@@ -760,7 +805,7 @@ impl CellReader {
                     } else {
                         element_text(reader, "f", &mut inner)
                     };
-                    if let Some(formula) = self.formula(&child, text, at, &mut record.array) {
+                    if let Some(formula) = self.formula(&child, text, &mut record) {
                         record.formula = Some(formula);
                     }
                     read = Read::None;
@@ -784,15 +829,13 @@ impl CellReader {
         record
     }
 
-    /// The text of a `<f>`, a shared formula's follower shifted from its
-    /// master, noting an array formula's range in `array`. `None` when the
-    /// cell has no formula after all.
+    /// The text of a `<f>`, noting a shared formula and an array formula's
+    /// range in `record`. `None` when the cell has no formula of its own.
     fn formula(
         &mut self,
         f: &BytesStart<'_>,
         text: String,
-        at: (u32, u32),
-        array: &mut Option<CellRange>,
+        record: &mut CellRecord<'_>,
     ) -> Option<String> {
         let (mut t, mut si, mut range) = (None, None, None);
         for a in f.attributes().with_checks(false).flatten() {
@@ -808,24 +851,17 @@ impl CellReader {
                 let index: usize = si?.parse().ok()?;
                 match range {
                     Some(range) => {
-                        let start = dimension_start(&range)?;
-                        self.masters.insert(
-                            index,
-                            Master {
-                                formula: text.clone(),
-                                start,
-                            },
-                        );
+                        record.shared = Some(Shared::First(index, dimension_start(&range)?));
                         Some(text)
                     }
                     None => {
-                        let master = self.masters.get(&index)?;
-                        calamine::expand_shared_formula(&master.formula, master.start, at).ok()
+                        record.shared = Some(Shared::Copy(index));
+                        None
                     }
                 }
             }
             Some("array") => {
-                *array = range.as_deref().and_then(array_range);
+                record.array = range.as_deref().and_then(array_range);
                 Some(text)
             }
             // A data table's results are values; the table is the sheet's.
@@ -1227,23 +1263,32 @@ mod tests {
     }
 
     #[test]
-    fn shared_formulas_follow_their_master() {
+    fn shared_formulas_are_noted() {
         let sheet = r#"<worksheet><sheetData>
             <row r="2"><c r="B2"><f t="shared" ref="B2:B4" si="0">A2*$C$1+SUM(A$1:A2)</f><v>1</v></c></row>
             <row r="3"><c r="B3"><f t="shared" si="0"/><v>2</v></c></row>
             <row r="4"><c r="B4"><f t="shared" si="0"></f><v>3</v></c><c r="C4"><f t="shared" si="7"/><v>9</v></c></row>
             </sheetData></worksheet>"#;
         let (cells, _) = cells_of(sheet, &SharedStrings::default());
-        let formulas: Vec<(CellRef, Option<&str>)> =
-            cells.iter().map(|(a, _, f)| (*a, f.as_deref())).collect();
+        assert_eq!(cells[0].2.as_deref(), Some("A2*$C$1+SUM(A$1:A2)"));
+        assert!(cells[1..].iter().all(|(_, _, formula)| formula.is_none()));
+        let mut shared = Vec::new();
+        read_sheet::<()>(
+            &mut sheet.as_bytes(),
+            &SharedStrings::default(),
+            &mut |cell| {
+                shared.extend(cell.shared.clone());
+                Ok(())
+            },
+        )
+        .unwrap();
         assert_eq!(
-            formulas,
+            shared,
             [
-                (at("B2"), Some("A2*$C$1+SUM(A$1:A2)")),
-                (at("B3"), Some("A3*$C$1+SUM(A$1:A3)")),
-                (at("B4"), Some("A4*$C$1+SUM(A$1:A4)")),
-                // A follower whose master is missing keeps its value only.
-                (at("C4"), None),
+                Shared::First(0, (1, 1)),
+                Shared::Copy(0),
+                Shared::Copy(0),
+                Shared::Copy(7)
             ]
         );
     }
