@@ -85,7 +85,7 @@ problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 Axcel is a fork of [**ZCEL**](https://github.com/RAGTUX-COM/ZCEL) by the zcel
 authors, who wrote nearly all of it: the engine, the file formats and the
-interface. Its history is kept here in full. The changes made since are in the
+interface. Its history is in its own repository. The changes made since are in the
 [changelog](CHANGELOG.md).
 
 ## Licence
