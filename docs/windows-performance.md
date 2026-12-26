@@ -62,11 +62,21 @@ and AutoFit were not tried.
 3. **Inserting, sorting and copying freeze the window**, since they run on the
    thread that draws. Saving shows how it should be: 3 seconds, 4 ms frozen.
 
-## Changed, and still to be measured
+## Changed in 0.3.2
 
-Written without a build, so none of these has been compiled, tested or timed
-yet. Each is a commit of its own, after `5a30839`: revert one that does not
-show in the numbers.
+Each is a commit of its own, after `5a30839`. All tests pass with them on
+Windows and macOS. They were timed together, not one by one, by
+`tools/perf/windows.ps1` in CI (280,000 cells, two machines of the same kind,
+so roughly); the PC above has yet to time them.
+
+| Step | 0.3.1 | 0.3.2 |
+| --- | ---: | ---: |
+| Open | 788 ms | 573 ms |
+| Recalculate everything | 181 ms | 134 ms |
+| Sort by number | 503 ms | 348 ms |
+| Insert a row | 239 ms | 160 ms |
+| Save | 964 ms | 791 ms |
+| Peak memory, opening | 97 MB | 84 MB |
 
 | Change | Should help |
 | --- | --- |
