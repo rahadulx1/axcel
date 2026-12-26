@@ -20,6 +20,11 @@ use axcel_core::{
     Axis, Book, CellRange, CellRef, CellValue, ColumnFilter, LineEdit, SheetId, SortKey,
 };
 
+/// As the app has it (`crates/axcel/src/main.rs`).
+#[cfg(windows)]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const HEADINGS: [&str; 14] = [
     "ID", "Region", "Product", "Email", "Quantity", "Price", "Discount", "Cost", "Net", "Margin",
     "Size", "Running", "Share", "Label",

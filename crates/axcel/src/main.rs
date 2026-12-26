@@ -15,6 +15,11 @@ use gpui::App;
 
 use workbook::Quit;
 
+/// Windows' own is slow with many small allocations.
+#[cfg(windows)]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     // A panic writes each window's unsaved changes to its recovery copy.
     workbook::guard_against_crashes();
