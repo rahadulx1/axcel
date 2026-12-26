@@ -800,9 +800,9 @@ fn format_menu(f: &Facts) -> Vec<MenuItem> {
 fn format_items(f: &Facts) -> Vec<MenuItem> {
     vec![
         MenuItem::action("Row Height\u{2026}", ra::RowHeightDialog),
-        ra::missing_item("AutoFit Row Height"),
+        MenuItem::action("AutoFit Row Height", ra::AutoFitRowHeight),
         MenuItem::action("Column Width\u{2026}", ra::ColumnWidthDialog),
-        ra::missing_item("AutoFit Column Width"),
+        MenuItem::action("AutoFit Column Width", ra::AutoFitColumnWidth),
         ra::missing_item("Default Width\u{2026}"),
         MenuItem::separator(),
         MenuItem::submenu(gpui::Menu {

@@ -287,11 +287,6 @@ fn entry_width(
     Some(width(&text)).filter(|needed| *needed > room)
 }
 
-/// Width of `text` in the grid's font.
-pub(super) fn text_width(window: &Window, text: &str) -> f32 {
-    styling::styled_text_width(window, text, &CellStyle::default())
-}
-
 mod a11y;
 mod a11y_shell;
 mod advanced_filter;
@@ -421,8 +416,8 @@ pub const GRID_CONTEXT: &str = "Workbook && grid";
 pub const TEXT_CONTEXT: &str = "Workbook && !grid";
 
 /// The key most commands are bound with: Cmd on macOS, Ctrl elsewhere.
-/// Ctrl is not bound on macOS, where Ctrl+arrows belong to Mission
-/// Control and Ctrl+click is a right click.
+/// On macOS [`all_key_bindings`] adds the same keys with Ctrl, but for
+/// those Mission Control and the input sources have.
 pub const PRIMARY: &str = if cfg!(target_os = "macos") {
     "cmd"
 } else {
@@ -768,6 +763,8 @@ pub struct Workbook {
     hover: Option<CellRef>,
     /// The value menu of a filter column, while open.
     filter_menu: Option<filter::FilterMenu>,
+    /// The walk of the dashes round what was copied.
+    ants: Ants,
     filter_focus: FocusHandle,
     /// The Data Validation dialog and list dropdown.
     validation: validation::ValidationUi,
@@ -913,6 +910,7 @@ impl Workbook {
             notes: notes::NoteBar::new(cx),
             hover: None,
             filter_menu: None,
+            ants: Ants::default(),
             filter_focus: cx.focus_handle(),
             validation: validation::ValidationUi::new(cx),
             conditional: conditional::ConditionalUi::new(cx),
@@ -1362,7 +1360,17 @@ impl Workbook {
     ) {
         cx.stop_propagation();
         if event.click_count >= 2 {
+            // On the edge of one of several whole columns or rows selected
+            // (all of them, after Select All), every one is fitted.
+            let whole = self.state.whole_lines();
+            let selection = self.state.selection();
             match line {
+                Line::Column(col) if whole.0 && selection.contains_col(col) => {
+                    self.auto_fit_columns(window, cx);
+                }
+                Line::Row(row) if whole.1 && selection.contains_row(row) => {
+                    self.auto_fit_rows(window, cx);
+                }
                 Line::Column(col) => {
                     let width = self.fitted_width(col, window);
                     self.update(cx, |s| s.fit_col_width(col, width));
@@ -1510,13 +1518,9 @@ impl Workbook {
     /// Width that fits the widest displayed value in `col` (auto-fit).
     fn fitted_width(&self, col: u32, window: &Window) -> f32 {
         let column = CellRange::new(CellRef::new(0, col), CellRef::new(MAX_ROWS - 1, col));
-        self.state
-            .values_in(column)
-            .filter_map(|(at, _)| self.state.display(at))
-            .map(|text| text_width(window, &text).ceil() + crate::state::CELL_CHROME + 1.)
-            .fold(None, |max: Option<f32>, w| {
-                Some(max.map_or(w, |m| m.max(w)))
-            })
+        self.fitted_widths(column, window)
+            .get(&col)
+            .copied()
             .unwrap_or_else(|| self.state.default_col_width())
     }
 
@@ -1890,7 +1894,7 @@ impl Workbook {
             .when_some(shrunk, |d, size| d.text_size(px(size)))
             .when_some(
                 format_color.filter(|_| style.font_color.is_none()),
-                |d, c| d.text_color(styling::color(c)),
+                |d, c| d.text_color(styling::text_color(c, &style)),
             );
         if let Some((at, fill_char)) = fill
             && !wraps
@@ -2309,11 +2313,17 @@ impl Workbook {
             ),
             (
                 self.state.clip_range(),
-                (colors::grid_selection(), panes::Outline::Dashed),
+                (
+                    colors::grid_selection(),
+                    panes::Outline::Marching(self.ants.step),
+                ),
             ),
             (
                 self.state.painter_range(),
-                (colors::grid_selection(), panes::Outline::Dashed),
+                (
+                    colors::grid_selection(),
+                    panes::Outline::Marching(self.ants.step),
+                ),
             ),
             (
                 self.state.point_range(),
@@ -2950,6 +2960,7 @@ impl Workbook {
                 MenuItem::action("Delete Rows", DeleteRows),
                 MenuItem::separator(),
                 MenuItem::action("Row Height…", sizes::RowHeightDialog),
+                MenuItem::action("AutoFit Row Height", sizes::AutoFitRowHeight),
                 MenuItem::action("Hide", HideRows),
                 MenuItem::action("Unhide", UnhideRows),
                 MenuItem::separator(),
@@ -2964,6 +2975,7 @@ impl Workbook {
                 MenuItem::action("Delete Columns", DeleteColumns),
                 MenuItem::separator(),
                 MenuItem::action("Column Width…", sizes::ColumnWidthDialog),
+                MenuItem::action("AutoFit Column Width", sizes::AutoFitColumnWidth),
                 MenuItem::action("Hide", HideColumns),
                 MenuItem::action("Unhide", UnhideColumns),
                 MenuItem::separator(),
@@ -2995,6 +3007,7 @@ impl Render for Workbook {
         // Edits made here outside a command reach the other windows.
         self.sync_siblings(cx);
         theme::set_current(theme::Theme::for_appearance(window.appearance()));
+        self.march(window, cx);
         styling::set_frame(
             self.state.zoom(),
             self.state.book.default_font(),
@@ -3366,6 +3379,9 @@ impl Workbook {
                     settings::set_formula_language(action.tag, cx);
                 }),
             )
+            .on_action(cx.listener(|_, _: &settings::ToggleDarkCells, _, cx| {
+                settings::toggle_dark_cells(cx);
+            }))
             .on_action(cx.listener(|_, action: &settings::SetOfficeTheme, _, cx| {
                 settings::set_office_theme(action.theme, cx);
             }))
@@ -3809,6 +3825,111 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
     bindings
 }
 
+/// Every shortcut of the app: [`key_bindings`], and on macOS the same
+/// ones with Ctrl.
+pub fn all_key_bindings(cx: &App) -> Vec<gpui::KeyBinding> {
+    let mut bindings = key_bindings();
+    if !cfg!(target_os = "macos") {
+        return bindings;
+    }
+    // First, so that a menu shows the Cmd key and any binding of the same
+    // keys wins.
+    let mut all = with_ctrl(&bindings, cx);
+    all.append(&mut bindings);
+    all
+}
+
+/// The shortcuts of `bindings` made with Cmd, made with Ctrl: Excel for
+/// Mac takes most of Windows' keys as they are. Not those the system
+/// keeps (Ctrl+arrows and Ctrl+Space), nor Ctrl+Q.
+fn with_ctrl(bindings: &[gpui::KeyBinding], cx: &App) -> Vec<gpui::KeyBinding> {
+    let taken: Vec<String> = bindings.iter().map(shortcut_text).collect();
+    let kept = ["up", "down", "left", "right", "space", "q"];
+    bindings
+        .iter()
+        .filter_map(|binding| {
+            let text = shortcut_text(binding);
+            let rest = text.strip_prefix("cmd-")?;
+            let ctrl = format!("ctrl-{rest}");
+            let key = binding.keystrokes().first()?.inner().key.clone();
+            if kept.contains(&key.as_str()) || taken.contains(&ctrl) {
+                return None;
+            }
+            gpui::KeyBinding::load(
+                &ctrl,
+                binding.action().boxed_clone(),
+                binding.predicate(),
+                false,
+                None,
+                cx,
+            )
+            .ok()
+        })
+        .collect()
+}
+
+/// A binding's keys as they are written in a binding, Cmd first.
+fn shortcut_text(binding: &gpui::KeyBinding) -> String {
+    let one = |k: &gpui::KeybindingKeystroke| {
+        let k = k.inner();
+        let m = k.modifiers;
+        let mut out = String::new();
+        for (on, name) in [
+            (m.platform, "cmd-"),
+            (m.control, "ctrl-"),
+            (m.alt, "alt-"),
+            (m.shift, "shift-"),
+        ] {
+            if on {
+                out.push_str(name);
+            }
+        }
+        out + &k.key
+    };
+    let keys: Vec<String> = binding.keystrokes().iter().map(one).collect();
+    keys.join(" ")
+}
+
+/// The dashes walking round what was copied: how far on they are, and
+/// what moves them while they show.
+#[derive(Default)]
+struct Ants {
+    step: u8,
+    walk: Option<gpui::Task<()>>,
+}
+
+/// How long the dashes stand between steps.
+const ANT_EVERY: std::time::Duration = std::time::Duration::from_millis(90);
+
+impl Workbook {
+    /// Keeps the dashes walking while something copied is outlined in the
+    /// window in use, and still when nothing is, the window is not the
+    /// active one, or the system asks for less motion.
+    fn march(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.state.clip_range().is_some() || self.state.painter_range().is_some();
+        if !shown || !window.is_window_active() || cx.reduce_motion() {
+            self.ants.walk = None;
+            return;
+        }
+        if self.ants.walk.is_some() {
+            return;
+        }
+        let timer = cx.background_executor().clone();
+        self.ants.walk = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                timer.timer(ANT_EVERY).await;
+                let step = this.update(cx, |wb, cx| {
+                    wb.ants.step = (wb.ants.step + 1) % panes::ANT_STEPS;
+                    cx.notify();
+                });
+                if step.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+}
+
 /// Rebuilds the menus (the system's and every window's bar) after the
 /// recent files changed.
 pub fn refresh_menus(cx: &mut App) {
@@ -3955,6 +4076,7 @@ pub fn menus() -> Vec<gpui::Menu> {
                     name: "Row".into(),
                     items: vec![
                         MenuItem::action("Height…", sizes::RowHeightDialog),
+                        MenuItem::action("AutoFit", sizes::AutoFitRowHeight),
                         MenuItem::action("Hide", HideRows),
                         MenuItem::action("Unhide", UnhideRows),
                     ],
@@ -3964,6 +4086,7 @@ pub fn menus() -> Vec<gpui::Menu> {
                     name: "Column".into(),
                     items: vec![
                         MenuItem::action("Width…", sizes::ColumnWidthDialog),
+                        MenuItem::action("AutoFit", sizes::AutoFitColumnWidth),
                         MenuItem::action("Hide", HideColumns),
                         MenuItem::action("Unhide", UnhideColumns),
                     ],
@@ -4505,5 +4628,53 @@ mod header_edge_tests {
         assert_eq!(first(-1234567890.12), "-1234567890");
         assert_eq!(first(123456789012.), "1.23457E+11");
         assert_eq!(first(0.00001234567), "1.23457E-05");
+    }
+}
+
+#[cfg(test)]
+mod walk_tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    #[gpui::test]
+    fn the_copied_cells_outline_walks_until_it_goes(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.bind_keys(key_bindings()));
+        let mut book = axcel_core::Book::new();
+        let sheet = book.first_sheet();
+        book.set_input(sheet, CellRef::new(0, 0), "1").unwrap();
+        let (wb, vcx) = cx.add_window_view(|_, cx| Workbook::new(book, None, None, cx));
+        vcx.update(|window, _| window.activate_window());
+        wb.update_in(vcx, |wb, window, cx| window.focus(&wb.focus.clone(), cx));
+        vcx.run_until_parked();
+        let step = |vcx: &mut gpui::VisualTestContext| {
+            vcx.executor().advance_clock(ANT_EVERY);
+            vcx.run_until_parked();
+            wb.read_with(vcx, |wb, _| (wb.ants.step, wb.ants.walk.is_some()))
+        };
+        assert_eq!(step(vcx), (0, false));
+        vcx.dispatch_action(Copy);
+        vcx.run_until_parked();
+        assert_eq!(step(vcx), (1, true));
+        assert_eq!(step(vcx), (2, true));
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        assert_eq!(step(vcx), (2, false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_mac_takes_windows_ctrl_keys_too(cx: &mut TestAppContext) {
+        let keys: Vec<String> =
+            cx.update(|cx| all_key_bindings(cx).iter().map(shortcut_text).collect());
+        for key in ["c", "v", "x", "z", "b", "s", "f", "1", "shift-l"] {
+            for held in ["cmd", "ctrl"] {
+                assert!(keys.contains(&format!("{held}-{key}")), "{held}-{key}");
+            }
+        }
+        // The system's own stay the system's.
+        for key in ["ctrl-up", "ctrl-left", "ctrl-space", "ctrl-q"] {
+            assert!(!keys.contains(&key.to_owned()), "{key}");
+        }
     }
 }

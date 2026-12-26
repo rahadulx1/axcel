@@ -127,6 +127,8 @@ impl Choice {
 /// One set of colour tokens, as `0xRRGGBBAA`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
+    /// Whether the sheet is dark too ([`Theme::with_dark_cells`]).
+    pub dark_cells: bool,
     /// Whether this is the dark set, in which shadows are twice as
     /// strong.
     pub dark: bool,
@@ -244,6 +246,7 @@ pub struct Theme {
 impl Theme {
     pub const LIGHT: Self = Self {
         dark: false,
+        dark_cells: false,
         contrast: false,
         bg1: GREY_100,
         bg1_hover: GREY_96,
@@ -314,6 +317,7 @@ impl Theme {
 
     pub const DARK: Self = Self {
         dark: true,
+        dark_cells: false,
         contrast: false,
         bg1: GREY_16,
         bg1_hover: GREY_24,
@@ -403,6 +407,7 @@ impl Theme {
         let lit = readable_mix(window, c.highlight, text);
         Self {
             dark: luminance(window) < luminance(text),
+            dark_cells: false,
             contrast: true,
             bg1: window,
             bg1_hover: lit,
@@ -473,6 +478,32 @@ impl Theme {
         }
     }
 
+    /// The dark set with a dark sheet: cells with no fill, automatic text
+    /// and borders, gridlines and what is drawn over the cells. The
+    /// document keeps its colours; `styling` lightens those that would
+    /// not read. The light and contrast sets stay as they are. The
+    /// colours are picked by axcel, not measured.
+    pub fn with_dark_cells(self) -> Self {
+        if !self.dark || self.contrast {
+            return self;
+        }
+        Self {
+            dark_cells: true,
+            cell_bg: opaque(0x1E1F22),
+            cell_text: opaque(0xE6E6E6),
+            cell_text_selection: BRAND_60,
+            sheet_tab_active_text: GREY_100,
+            auto_border: opaque(0xE6E6E6),
+            grid_line: opaque(0x3C3D41),
+            grid_header_line: opaque(0x55565A),
+            grid_selection: self.brand_stroke,
+            grid_selection_fill: 0xFFFFFF26,
+            point_bg: opaque(0x1D3A26),
+            note_bg: opaque(0x3A3823),
+            ..self
+        }
+    }
+
     /// The set for `choice`, with the system's contrast colours when
     /// Windows has a contrast theme on, and the window's `appearance`
     /// for "Use system setting". A contrast theme of the system beats
@@ -498,12 +529,38 @@ impl Theme {
     /// setting or `AXCEL_APPEARANCE` (see `settings::office_theme`), and
     /// what the system says about contrast.
     pub fn for_appearance(appearance: WindowAppearance) -> Self {
-        Self::resolve(
+        let theme = Self::resolve(
             super::settings::office_theme(),
             super::system::look().contrast,
             appearance,
-        )
+        );
+        if super::settings::dark_cells() {
+            theme.with_dark_cells()
+        } else {
+            theme
+        }
     }
+}
+
+/// A document's `colour` as drawn straight on the sheet, at least
+/// `ratio` to 1 against it: on a dark sheet greys turn over (black is the
+/// sheet's own text colour) and other colours are lightened as far as
+/// they need. The document is not changed, and nothing is on a white
+/// sheet.
+pub fn on_dark_sheet(colour: u32, ratio: f64) -> u32 {
+    let theme = current();
+    if !theme.dark_cells || contrast_ratio(colour, theme.cell_bg) >= ratio {
+        return colour;
+    }
+    let [r, g, b, _] = colour.to_be_bytes();
+    let (low, high) = (r.min(g).min(b), r.max(g).max(b));
+    if high - low < 24 {
+        return mix(theme.cell_text, theme.cell_bg, f64::from(high) / 510.);
+    }
+    (1..=20)
+        .map(|step| mix(colour, GREY_100, f64::from(step) / 20.))
+        .find(|&c| contrast_ratio(c, theme.cell_bg) >= ratio)
+        .unwrap_or(theme.cell_text)
 }
 
 /// The relative luminance of an opaque colour (WCAG 2).
@@ -1029,5 +1086,30 @@ mod tests {
         }
         assert_eq!(Choice::from_word(" Dark "), Some(Choice::Dark));
         assert_eq!(Choice::from_word("blue"), None);
+    }
+
+    #[test]
+    fn a_dark_sheet_reads_and_leaves_the_other_sets_alone() {
+        let dark = Theme::DARK.with_dark_cells();
+        assert!(dark.dark_cells);
+        assert_eq!(Theme::LIGHT.with_dark_cells(), Theme::LIGHT);
+        let night = Theme::contrast(SystemColors::NIGHT_SKY);
+        assert_eq!(night.with_dark_cells(), night);
+        assert!(contrast_ratio(dark.cell_text, dark.cell_bg) >= 7.);
+        assert!(contrast_ratio(dark.cell_text, dark.note_bg) >= 4.5);
+        assert!(contrast_ratio(dark.cell_text, dark.point_bg) >= 4.5);
+        assert!(contrast_ratio(dark.grid_selection, dark.cell_bg) >= 3.);
+        assert!(contrast_ratio(dark.sheet_tab_active_text, dark.cell_bg) >= 4.5);
+        // Any colour a file gives its text reads, black as the sheet's own.
+        set_current(dark);
+        assert_eq!(on_dark_sheet(opaque(0x000000), 4.5), dark.cell_text);
+        for c in [
+            0x000000, 0x333333, 0x7F7F7F, 0x0000FF, 0xC00000, 0x107C41, 0xFFFFFF,
+        ] {
+            let shown = on_dark_sheet(opaque(c), 4.5);
+            assert!(contrast_ratio(shown, dark.cell_bg) >= 4.5, "{c:06X}");
+        }
+        set_current(Theme::LIGHT);
+        assert_eq!(on_dark_sheet(opaque(0x000000), 4.5), opaque(0x000000));
     }
 }

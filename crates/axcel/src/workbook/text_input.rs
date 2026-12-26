@@ -350,7 +350,11 @@ impl Workbook {
             }
             TextTarget::Filter(field) => {
                 if let Some(m) = self.filter_menu.as_mut().filter(|m| m.field_is(field)) {
+                    let before = m.buffer().text().to_owned();
                     f(m.buffer());
+                    if field == filter::FilterField::Search && m.search_changed(&before) {
+                        m.searched();
+                    }
                 }
             }
             TextTarget::Conditional(field) => f(self.conditional.buffer(field)),

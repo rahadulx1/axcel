@@ -246,10 +246,10 @@ impl Workbook {
                     return None;
                 }
                 let color = match (style.font_color, styling::ground_color(&style)) {
-                    (Some(c), _) => Some(styling::color(c).into()),
+                    (Some(c), _) => Some(styling::text_color(c, &style).into()),
                     (None, fill) => rendered
                         .and_then(|r| r.color)
-                        .map(|c| styling::color(c).into())
+                        .map(|c| styling::text_color(c, &style).into())
                         .or_else(|| fill.map(|f| styling::contrast_text(f).into())),
                 };
                 let align = match (style.h_align, value) {

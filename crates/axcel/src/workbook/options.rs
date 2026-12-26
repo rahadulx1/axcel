@@ -248,6 +248,7 @@ impl OptionsUi {
 pub(super) fn command_items() -> Vec<MenuItem> {
     vec![
         settings::office_theme_menu(),
+        settings::dark_cells_item(),
         settings::formula_language_menu(),
         super::breaks::menu_item(),
     ]

@@ -275,6 +275,73 @@ impl GridState {
         (!changed.is_empty()).then_some(SizeStep::Hidden(axis, changed))
     }
 
+    /// Fits several columns to `widths`, in pixels, as one undoable step.
+    pub fn fit_col_widths(&mut self, widths: &[(u32, f32)]) {
+        let view = self.view();
+        let mut before = Vec::new();
+        for &(col, width) in widths {
+            let was = self.book.col_width_setting(self.sheet, col);
+            self.set_col_width(col, width);
+            let fitted = self.book.col_width(self.sheet, col).map(ColWidth::fitted);
+            self.book.put_col_width(self.sheet, col, fitted);
+            if fitted != was {
+                before.push((col, was));
+            }
+        }
+        if !before.is_empty() {
+            self.size_changed(vec![SizeStep::Cols(before)], view);
+        }
+    }
+
+    /// The selected rows whose height was set by hand; the others fit
+    /// what they hold already.
+    pub fn selected_rows_with_heights(&self) -> Vec<u32> {
+        let rows = self.selected_range(Axis::Rows);
+        self.book
+            .row_heights_in(self.sheet, rows)
+            .map(|(row, _)| row)
+            .collect()
+    }
+
+    /// Fits the selected rows to their contents as one undoable step:
+    /// `heights` are the pixels the text of those that have a height
+    /// needs, `None` for a line. With every row selected the sheet's own
+    /// default height goes too.
+    pub fn fit_selected_row_heights(&mut self, heights: &[(u32, Option<f32>)]) {
+        let view = self.view();
+        let rows = self.selected_range(Axis::Rows);
+        let default = (rows.start == 0 && rows.end == MAX_ROWS)
+            .then(|| self.book.custom_default_row_height(self.sheet))
+            .filter(Option::is_some);
+        if default.is_some() {
+            self.book.set_default_row_height(self.sheet, None);
+        }
+        let mut before = Vec::new();
+        for &(row, content) in heights {
+            let was = self.row_height_setting(row);
+            let fitted = self.fitted_setting(self.default_row_height(), content);
+            if fitted != was {
+                self.book.set_row_height(self.sheet, row, fitted);
+                before.push((row, was));
+            }
+        }
+        if !before.is_empty() || default.is_some() {
+            self.size_changed(vec![SizeStep::Rows(before, default)], view);
+        }
+    }
+
+    /// The selected columns that show, and the cells of the selection
+    /// their contents are measured in.
+    pub fn columns_to_fit(&self) -> (Vec<u32>, axcel_core::CellRange) {
+        let used = self.book.used_range(self.sheet);
+        let last = used.map_or(0, |u| u.end.col + 1);
+        let cols = self.selected_range(Axis::Cols);
+        let cols = (cols.start..cols.end.min(last.max(cols.start)))
+            .filter(|c| !self.is_col_hidden(*c))
+            .collect();
+        (cols, self.selection())
+    }
+
     /// Records sizes just changed as one step.
     fn size_changed(&mut self, mut steps: Vec<SizeStep>, view: super::View) {
         self.revision += 1;
