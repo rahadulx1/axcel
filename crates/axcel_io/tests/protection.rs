@@ -22,7 +22,7 @@ fn part(path: &Path, name: &str) -> String {
     text
 }
 
-/// Excel 16.114 protected this file's sheet with "axcel" (formatting
+/// Excel 16.114 protected this file's sheet with "zcel" (formatting
 /// cells and inserting rows allowed) and its structure with "book".
 #[test]
 fn excels_protection_is_read_checked_and_kept() {
@@ -39,8 +39,8 @@ fn excels_protection_is_read_checked_and_kept() {
     assert!(p.format_cells && p.insert_rows && !p.delete_rows && !p.edit_objects);
     assert!(p.select_locked_cells);
     let hash = p.password.as_ref().unwrap();
-    assert_eq!(hash.verify("axcel"), Some(true), "Excel's SHA-512 hash");
-    assert_eq!(hash.verify("Axcel"), Some(false));
+    assert_eq!(hash.verify("zcel"), Some(true), "Excel's SHA-512 hash");
+    assert_eq!(hash.verify("Zcel"), Some(false));
     let w = book.workbook_protection().unwrap();
     assert!(w.structure && !w.windows);
     assert_eq!(w.password.as_ref().unwrap().verify("book"), Some(true));

@@ -380,7 +380,7 @@ impl Book {
         let old = self
             .cell(addr)
             .map_or_else(|| CellInput::Typed(String::new()), Cell::to_input);
-        let format = self.cell(addr).and_then(|c| c.implicit.clone());
+        let format = self.cell(addr).and_then(|c| c.implicit().cloned());
         self.store_number(addr, value, format);
         self.recalculate_written(&[addr]);
         vec![(sheet, at, old)]

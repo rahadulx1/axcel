@@ -308,13 +308,22 @@ impl From<&str> for CellInput {
     }
 }
 
+/// A sheet holds millions of these, so what few cells need is kept out of
+/// line: a plain number or text takes no more than its value.
 #[derive(Debug, Clone)]
 struct Cell {
-    /// Exactly what the user typed, shown when the cell is edited. Empty
-    /// for a copy sharing its tree, whose text the tree gives (see
-    /// [`Cell::input`]).
-    text: String,
     content: Content,
+    extra: Option<Box<Extra>>,
+}
+
+/// What a cell has besides its content, when it has any of it.
+#[derive(Debug, Clone, Default)]
+struct Extra {
+    /// Exactly what the user typed, shown when the cell is edited. Empty
+    /// when the content says it: for a value typed as it is written out
+    /// (`12.5`, `Total`), and for a copy sharing its tree, whose text the
+    /// tree gives (see [`Cell::input`]).
+    text: Box<str>,
     /// The format implied by the input (`12%`, `2026-11-07`), or for a
     /// formula, by what it refers to when entered. Derived from the input,
     /// so undoing an edit restores it too.
@@ -322,12 +331,65 @@ struct Cell {
 }
 
 impl Cell {
+    /// A cell typed as `text`, which is not kept when `content` says it.
+    fn new(text: &str, content: Content, implicit: Option<NumberFormat>) -> Self {
+        let mut cell = Self {
+            content,
+            extra: None,
+        };
+        cell.set_implicit(implicit);
+        cell.set_text(text);
+        cell
+    }
+
+    /// The text kept for the cell: empty when its content says it.
+    fn text(&self) -> &str {
+        self.extra.as_ref().map_or("", |e| &e.text)
+    }
+
+    fn set_text(&mut self, text: &str) {
+        let said = match &self.content {
+            Content::Copy(_) => true,
+            Content::Value(CellValue::Text(t)) => t == text,
+            Content::Value(CellValue::Number(n)) => writes_as(*n, text),
+            _ => false,
+        };
+        let text = if said { "" } else { text };
+        if !text.is_empty() || self.extra.is_some() {
+            self.extra.get_or_insert_default().text = text.into();
+            self.drop_empty_extra();
+        }
+    }
+
+    fn implicit(&self) -> Option<&NumberFormat> {
+        self.extra.as_ref()?.implicit.as_ref()
+    }
+
+    fn set_implicit(&mut self, implicit: Option<NumberFormat>) {
+        if implicit.is_some() || self.extra.is_some() {
+            self.extra.get_or_insert_default().implicit = implicit;
+            self.drop_empty_extra();
+        }
+    }
+
+    fn drop_empty_extra(&mut self) {
+        if matches!(&self.extra, Some(e) if e.text.is_empty() && e.implicit.is_none()) {
+            self.extra = None;
+        }
+    }
+
     /// Exactly what the user typed, or what copying the formula a copy's
     /// tree was made from there wrote, which is the same.
     fn input(&self) -> Cow<'_, str> {
         match &self.content {
             Content::Copy(c) => Cow::Owned(format!("={}", c.text())),
-            _ => Cow::Borrowed(&self.text),
+            Content::Value(value) if self.text().is_empty() => match value {
+                CellValue::Text(t) => Cow::Borrowed(t),
+                // In full, not as General shows it.
+                CellValue::Number(n) => Cow::Owned(n.to_string()),
+                value => Cow::Owned(value.to_string()),
+            },
+            _ => Cow::Borrowed(self.text()),
         }
     }
 
@@ -367,12 +429,13 @@ impl Cell {
     fn text_gives_back(&self, n: f64) -> bool {
         // Most numbers are as short as they were typed, and are told
         // from those that lost digits without a full reading.
-        if self.implicit.is_none() && self.text.len() < 16 && self.text.parse() == Ok(n) {
+        let text = self.input();
+        if self.implicit().is_none() && text.len() < 16 && text.parse() == Ok(n) {
             return true;
         }
-        match crate::value::parse_number(&self.text) {
+        match crate::value::parse_number(&text) {
             // Plain digits imply no format.
-            Some(typed) => typed == n && self.implicit.is_none(),
+            Some(typed) => typed == n && self.implicit().is_none(),
             None => true,
         }
     }
@@ -384,7 +447,7 @@ impl Cell {
             Content::Formula(f) if f.fixed.is_some() => {
                 let (rows, cols) = f.fixed.expect("checked");
                 CellInput::Array {
-                    formula: self.text.clone(),
+                    formula: self.text().to_owned(),
                     rows,
                     cols,
                 }
@@ -393,7 +456,7 @@ impl Cell {
             Content::Value(CellValue::Number(n)) if !self.text_gives_back(*n) => {
                 CellInput::Number {
                     value: *n,
-                    format: self.implicit.clone(),
+                    format: self.implicit().cloned(),
                 }
             }
             Content::Formula(_) | Content::Copy(_) | Content::Value(_) => {
@@ -401,6 +464,20 @@ impl Cell {
             }
         }
     }
+}
+
+/// Whether `text` is `n` written out in full, as [`Cell::input`] does. Whole
+/// numbers, most of what sheets hold, are told without writing them.
+fn writes_as(n: f64, text: &str) -> bool {
+    const EXACT: f64 = 9_007_199_254_740_992.;
+    if n.fract() == 0. && n.abs() < EXACT && n != 0. {
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        return digits.len() <= 16
+            && digits.starts_with(|c: char| c.is_ascii_digit() && c != '0')
+            && digits.bytes().all(|b| b.is_ascii_digit())
+            && text.parse() == Ok(n as i64);
+    }
+    n.to_string() == text
 }
 
 /// One sheet's contents.
@@ -914,11 +991,10 @@ impl Book {
                     renamed.insert(key, c.tree.clone());
                 }
                 _ => {
-                    let src = cell.text.strip_prefix('=').unwrap_or(&cell.text);
-                    cell.text = format!(
-                        "={}",
-                        formula::rename_sheet_references(src, &old, Some(name))
-                    );
+                    let text = cell.text();
+                    let src = text.strip_prefix('=').unwrap_or(text);
+                    let text = formula::rename_sheet_references(src, &old, Some(name));
+                    cell.set_text(&format!("={text}"));
                 }
             }
         }
@@ -1644,16 +1720,7 @@ impl Book {
             _ => {}
         }
         if let Some(grid) = self.grid_mut(addr.sheet) {
-            // A copy's text is its tree's.
-            let text = match content {
-                Content::Copy(_) => String::new(),
-                _ => input.to_owned(),
-            };
-            let cell = Cell {
-                text,
-                content,
-                implicit,
-            };
+            let cell = Cell::new(input, content, implicit);
             grid.cells.insert(addr.at, cell);
         }
         if self.precision_as_displayed {
@@ -1704,7 +1771,7 @@ impl Book {
             // `NumberFormat::is_plain_general`) is the cell's format.
             Some(f) if f.is_plain_general() => None,
             Some(f) => Some(f),
-            None => grid.cells.get(&at)?.implicit.as_ref(),
+            None => grid.cells.get(&at)?.implicit(),
         }
     }
 
@@ -2252,6 +2319,7 @@ impl Book {
         let (axis, first) = (moves.axis(), moves.first());
         let readers = self.formulas_reading(sheet);
         let mut rewrites: FastMap<Addr, String> = FastMap::default();
+        let mut slid: FastMap<CellRef, (i32, i32)> = FastMap::default();
         for &addr in &readers {
             let cell = self.cell(addr).expect("formula cells exist");
             // References that all end before the edit read the same cells
@@ -2262,6 +2330,19 @@ impl Book {
                     .any(|(s, r)| *s == sheet && axis.of(r.start).max(axis.of(r.end)) >= first)
             });
             if !reaches {
+                continue;
+            }
+            // A copy that moves along with all it reads, as most of a filled
+            // column does, stays a copy: a million texts need no rewriting.
+            if addr.sheet == sheet
+                && let Content::Copy(c) = &cell.content
+                && let Some(to) = moves.line(axis.of(addr.at))
+                && let by = to as i32 - axis.of(addr.at) as i32
+                && let Some(offset) = c.tree.slides(c.offset, addr.sheet, sheet, moves, by)
+            {
+                if offset != c.offset {
+                    slid.insert(addr.at, offset);
+                }
                 continue;
             }
             let input = cell.input();
@@ -2442,6 +2523,14 @@ impl Book {
                 }
                 (None, Some(deps)) => self.link(to, &deps),
                 (None, None) => {
+                    let offset = slid.get(&at).copied();
+                    let content = match offset {
+                        Some(_) => self.cell_mut(to).map(|c| &mut c.content),
+                        None => None,
+                    };
+                    if let (Some(Content::Copy(c)), Some(offset)) = (content, offset) {
+                        c.offset = offset;
+                    }
                     if let Some(Content::Copy(c)) = self.cell(to).map(|c| &c.content) {
                         rejoin.push((to, c.tree.clone(), c.offset));
                     }
@@ -2489,7 +2578,7 @@ impl Book {
     /// block it fills.
     fn rewrite_formula(&mut self, addr: Addr, input: String) -> Option<Cell> {
         let old = self.cell(addr)?;
-        let implicit = old.implicit.clone();
+        let implicit = old.implicit().cloned();
         let fixed = old.formula().and_then(FormulaOf::fixed);
         // Not shared yet: its neighbours may be unlinked while their lines
         // move (see `Book::share_if_copy`).
@@ -2501,11 +2590,7 @@ impl Book {
         let cell = self.cell_mut(addr)?;
         Some(std::mem::replace(
             cell,
-            Cell {
-                text: input,
-                content,
-                implicit,
-            },
+            Cell::new(&input, content, implicit),
         ))
     }
 
@@ -2788,6 +2873,41 @@ mod tests {
 
     fn show(book: &Book, cell: &str) -> String {
         book.display(S, at(cell)).unwrap_or_default()
+    }
+
+    #[test]
+    fn cells_keep_what_was_typed_though_plain_ones_do_not_store_it() {
+        let mut book = Book::new();
+        let sheet = book.first_sheet();
+        let at = CellRef::new(0, 0);
+        for (input, stored) in [
+            ("12", false),
+            ("-7", false),
+            ("0.1", false),
+            ("123456789012345", false),
+            ("9007199254740", false),
+            ("Total", false),
+            ("007", true),
+            ("1.0", true),
+            ("+5", true),
+            ("-0", true),
+            ("1e3", true),
+            ("1E+20", true),
+            ("0.00001234567890123", false),
+            ("12%", true),
+            ("'12", true),
+            ("'", true),
+            ("TRUE", true),
+            ("true", true),
+            ("=1+2", true),
+            ("  spaced ", false),
+        ] {
+            book.set_input(sheet, at, input).unwrap();
+            assert_eq!(book.input(sheet, at).as_deref(), Some(input));
+            let cell = book.cell(Addr { sheet, at }).unwrap();
+            assert_eq!(!cell.text().is_empty(), stored, "{input}");
+        }
+        assert!(std::mem::size_of::<(u32, Cell)>() <= 40, "cells grew");
     }
 
     #[test]

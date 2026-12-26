@@ -374,19 +374,47 @@ pub fn save_with(
     replace_file(path, &bytes)
 }
 
+/// Whether the file at `path` holds exactly `bytes`.
+fn same_contents(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+    let mut file = std::fs::File::open(path)?;
+    if file.metadata()?.len() != bytes.len() as u64 {
+        return Ok(false);
+    }
+    let mut buffer = vec![0; 1 << 20];
+    for expected in bytes.chunks(buffer.len()) {
+        let read = &mut buffer[..expected.len()];
+        std::io::Read::read_exact(&mut file, read)?;
+        if read != expected {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Writes `bytes` to a temporary file beside `path` and renames it into
-/// place, so `path` is either untouched or complete.
+/// place, so `path` is either untouched or complete. The temporary file is
+/// on the disk, and read back as written, before it takes `path`'s place:
+/// losing power, or a disk or network drive that drops what it was given,
+/// leaves the file that was there.
 fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
     };
-    let mut temp = tempfile::Builder::new()
-        .prefix(".axcel-")
-        .suffix(".tmp")
-        .tempfile_in(dir)?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".axcel-").suffix(".tmp");
+    // A new file is as readable as any other program's: what the user's
+    // umask leaves, not the private file a temporary one is by default.
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut temp = builder.tempfile_in(dir)?;
     temp.write_all(bytes)?;
-    temp.flush()?;
+    temp.as_file().sync_all()?;
+    if !same_contents(temp.path(), bytes)? {
+        return Err(Error::Io(std::io::Error::other(
+            "the disk did not keep the file as it was written, so the original was left in place",
+        )));
+    }
     // A replaced file keeps its permissions rather than the temporary
     // file's private ones.
     if let Ok(meta) = std::fs::metadata(path) {
@@ -1366,6 +1394,13 @@ fn natural_row_points(size: axcel_core::FontSize) -> f32 {
     (points / 0.75).round().max(1.) * 0.75
 }
 
+/// Cells past which a book is large enough for the time packing it takes
+/// to matter more than the few bytes its smaller parts grow by.
+const LARGE_BOOK: usize = 100_000;
+
+/// Rows whose inputs are read together while writing a sheet.
+const ROWS_AT_A_TIME: u32 = 1024;
+
 /// A package holding what the book models, written from scratch. Saving
 /// into the file a book came from merges this into that file.
 /// `keep_notes[i]` says the i-th sheet keeps the comment parts of the file
@@ -1376,6 +1411,11 @@ fn write_xlsx(
     themed: bool,
 ) -> Result<(Vec<u8>, styles::Marks, sheet_data::Rows), Error> {
     let mut workbook = Workbook::new();
+    // A large sheet is unpacked again to be finished, and packed well once
+    // it is (see `sheet_data`), so packing it well here is time lost.
+    if book.sheet_ids().iter().map(|&s| book.len(s)).sum::<usize>() > LARGE_BOOK {
+        workbook.set_zip_compression_level(1);
+    }
     // The book's default font is the format of cells with no style, and
     // what every other format's text is in unless it says otherwise.
     let font = book.default_font();
@@ -1403,15 +1443,26 @@ fn write_xlsx(
     // formats and the rows' and columns'.
     let marks = std::cell::RefCell::new(styles::Marks::default());
     // The writer format for a cell's number format and style.
+    // Most cells are formatted as the one before.
+    let mut latest: Option<(Option<String>, CellStyle, XlsxFormat)> = None;
     let mut format_of = |book: &Book, sheet: SheetId, at: CellRef| {
-        let code = book.format_at(sheet, at).map(|f| f.code().to_owned());
+        let code = book.format_at(sheet, at).map(|f| f.code());
         let style = book.style_at(sheet, at);
-        formats
-            .entry((code, style))
+        if let Some((c, s, format)) = &latest
+            && c.as_deref() == code
+            && *s == style
+        {
+            return format.clone();
+        }
+        let code = code.map(str::to_owned);
+        let format = formats
+            .entry((code.clone(), style))
             .or_insert_with_key(|(code, style)| {
                 marks.borrow_mut().format(code.as_deref(), style, &base)
             })
-            .clone()
+            .clone();
+        latest = Some((code, style, format.clone()));
+        format
     };
     // Package entries of the sheets that show formulas, which the writer
     // cannot mark; see `patched`.
@@ -1583,7 +1634,18 @@ fn write_xlsx(
             continue;
         };
         let mut shared = shared_formulas::Runs::default();
-        for (at, input) in book.inputs_in(sheet, used) {
+        // A slice of rows at a time: what every cell of a large sheet was
+        // typed as takes more memory than the sheet.
+        let slices = (used.start.row..=used.end.row).step_by(ROWS_AT_A_TIME as usize);
+        let inputs = slices.flat_map(|first| {
+            let last = used.end.row.min(first + ROWS_AT_A_TIME - 1);
+            let rows = axcel_core::CellRange::new(
+                CellRef::new(first, used.start.col),
+                CellRef::new(last, used.end.col),
+            );
+            book.inputs_in(sheet, rows)
+        });
+        for (at, input) in inputs {
             let (row, col) = (at.row, at.col as u16);
             let value = book.get(sheet, at);
             let format = format_of(book, sheet, at);

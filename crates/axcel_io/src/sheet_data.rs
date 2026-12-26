@@ -38,6 +38,15 @@ fn span(xml: &str) -> Option<(usize, usize)> {
     (start <= end).then_some((start, end))
 }
 
+/// A sheet's XML without its rows. Left as it is when they are not between
+/// plain `sheetData` tags, as some other programs write them.
+pub(crate) fn without_rows(mut xml: String) -> String {
+    if let Some((start, end)) = span(&xml) {
+        xml.replace_range(start..end, "");
+    }
+    xml
+}
+
 /// The package with the rows of every sheet taken out, after `finish` has
 /// had each sheet's whole XML (given its entry's name) to change.
 pub(crate) fn lift(
@@ -85,7 +94,13 @@ pub(crate) fn restore(bytes: &[u8], rows: Rows) -> Result<Vec<u8>, Error> {
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(zip_error)?;
         let name = entry.name().map_err(zip_error)?.into_owned();
-        // Lifted sheets are small; one that is not was never lifted.
+        if name == "xl/sharedStrings.xml" && entry.size() as usize >= PIECE {
+            // Packed in haste by the writer, as the rows were.
+            let mut xml = Vec::with_capacity(entry.size() as usize);
+            entry.read_to_end(&mut xml)?;
+            copy_packed(&mut out, &name, &[&xml])?;
+            continue;
+        }
         if !name.ends_with(".xml") || !name.contains("worksheets/") {
             out.raw_copy_file(entry).map_err(zip_error)?;
             continue;
@@ -120,16 +135,25 @@ pub(crate) fn restore(bytes: &[u8], rows: Rows) -> Result<Vec<u8>, Error> {
                 out.write_all(part)?;
             }
         } else {
-            let packed = packed_entry(&name, &parts)?;
-            let mut one = zip::ZipArchive::new(Cursor::new(packed)).map_err(zip_error)?;
-            out.raw_copy_file(one.by_index(0).map_err(zip_error)?)
-                .map_err(zip_error)?;
+            copy_packed(&mut out, &name, &parts)?;
         }
     }
     if rows.iter().any(Option::is_some) {
         return Err(Error::Xlsx("a sheet was left out of the file".to_owned()));
     }
     Ok(out.finish().map_err(zip_error)?.into_inner())
+}
+
+/// Adds the entry `name` holding `parts` in turn, compressed over all cores.
+fn copy_packed(
+    out: &mut zip::ZipWriter<Cursor<Vec<u8>>>,
+    name: &str,
+    parts: &[&[u8]],
+) -> Result<(), Error> {
+    let packed = packed_entry(name, parts)?;
+    let mut one = zip::ZipArchive::new(Cursor::new(packed)).map_err(zip_error)?;
+    let entry = one.by_index(0).map_err(zip_error)?;
+    out.raw_copy_file(entry).map_err(zip_error)
 }
 
 /// One piece of a deflate stream, ending on a byte so that the next can

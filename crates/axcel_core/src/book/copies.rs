@@ -203,7 +203,7 @@ impl Book {
                     (c.tree.clone(), offset)
                 }
                 Content::Formula(f) if f.fixed.is_none() => {
-                    let Some(from_src) = cell.text.strip_prefix('=') else {
+                    let Some(from_src) = cell.text().strip_prefix('=') else {
                         continue;
                     };
                     let text =
@@ -256,7 +256,7 @@ impl Book {
         if f.fixed.is_some() {
             return None;
         }
-        let input = cell.text.clone();
+        let input = cell.text().to_owned();
         let mut copy = self.copy_of_neighbour(addr, &input)?;
         let cell = self.cell_mut(addr)?;
         let Content::Formula(f) = &mut cell.content else {
@@ -267,7 +267,7 @@ impl Book {
         let (tree, offset) = (copy.tree.clone(), copy.offset);
         let kept = copy.deps.clone();
         cell.content = Content::Copy(Box::new(copy));
-        cell.text = String::new();
+        cell.set_text("");
         self.unlink(addr, &old);
         // One that keeps what it reads is linked by it.
         if let Some(deps) = kept {
@@ -299,11 +299,11 @@ impl Book {
         debug_assert_eq!(copy.deps(addr.sheet), deps, "a copy reads the same");
         debug_assert_eq!(
             format!("={}", copy.text()),
-            cell.text,
+            cell.text(),
             "a copy reads the same"
         );
         cell.content = Content::Copy(Box::new(copy));
-        cell.text = String::new();
+        cell.set_text("");
         if !reads_more {
             // Linked now through its run rather than its references.
             self.unlink(addr, &deps);
@@ -547,16 +547,12 @@ pub(super) mod tests {
             let mut twins = sheet_with_filled_columns();
             let undo = twins.run(|book| book.edit_lines(S, edit).unwrap());
             twins.check(&format!("{edit:?}"));
-            // Rewritten formulas share again, deleting a column they read
-            // leaves `#REF!`s that still do; only a row pushed away from
-            // the rest, with no copy beside it, has a tree of its own.
-            let alone = if edit == LineEdit::insert(Axis::Rows, 19, 3) {
-                2
-            } else {
-                0
-            };
+            // Every formula still shares: those that moved along with what
+            // they read never stopped, even a row pushed away from the
+            // rest; rewritten ones share again; and deleting a column they
+            // read leaves `#REF!`s that still do.
             assert_eq!(
-                copies(&twins.shared, S) + alone,
+                copies(&twins.shared, S),
                 formulas(&twins.shared, S),
                 "{edit:?} keeps sharing"
             );
@@ -859,5 +855,59 @@ pub(super) mod tests {
                 .count()
         });
         assert!(reading_more > 0);
+    }
+
+    /// Copies that move along with what they read keep their tree, and
+    /// every other one is worked out as before: each edit, at every line,
+    /// leaves what a book without sharing has, and undoing it does too.
+    #[test]
+    fn copies_slide_along_with_inserted_and_deleted_lines() {
+        let shapes: [&str; 10] = [
+            "=A1*$F$1+B1",
+            "=A1+A$1",
+            "=SUM(A$1:A1)",
+            "=SUM($A:$A)-A1",
+            "=IF(ROW(A1)>3,A1,B1)",
+            "=Sheet2!A1+A1",
+            "=Sheet1!A1+$B2",
+            "=SUM(A1:B3)",
+            "=SUM(1:1)",
+            "=INDEX($A$1:$A$12,MATCH(A1,$A$1:$A$12,0))+Sheet2!$A$3",
+        ];
+        for shape in shapes {
+            for axis in [Axis::Rows, Axis::Cols] {
+                for insert in [true, false] {
+                    for start in 0..14 {
+                        let mut twins = Twins::new();
+                        twins.run(|b| {
+                            b.add_sheet(Some("Sheet2"), None).unwrap();
+                        });
+                        let mut cells = Vec::new();
+                        for row in 0..12u32 {
+                            cells.push((CellRef::new(row, 0), (row + 1).to_string()));
+                            cells.push((CellRef::new(row, 1), (row * 7 % 5).to_string()));
+                            let copy = formula::shift_references(&shape[1..], row.into(), 0);
+                            cells.push((CellRef::new(row, 9), format!("={copy}")));
+                        }
+                        cells.push((at("F1"), "3".to_owned()));
+                        twins.fill(S, &cells);
+                        twins.fill(SheetId(1), &cells[..24]);
+                        let before = dump(&twins.shared);
+                        let edit = match insert {
+                            true => LineEdit::insert(axis, start, 2),
+                            false => LineEdit::delete(axis, start, 2),
+                        };
+                        let context = format!("{shape} {edit:?}");
+                        let undo = twins.run(|b| b.edit_lines(S, edit).unwrap());
+                        twins.check(&context);
+                        twins.undo(undo, |b, u| {
+                            b.undo_lines(u);
+                        });
+                        twins.check(&format!("{context}, undone"));
+                        assert_eq!(dump(&twins.shared), before, "{context}, undone");
+                    }
+                }
+            }
+        }
     }
 }

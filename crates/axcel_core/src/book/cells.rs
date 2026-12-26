@@ -498,15 +498,12 @@ mod tests {
     use crate::{CellValue, LineEdit};
 
     fn cell(n: u32) -> Cell {
-        Cell {
-            text: n.to_string(),
-            content: Content::Value(CellValue::Number(f64::from(n))),
-            implicit: None,
-        }
+        let value = CellValue::Number(f64::from(n));
+        Cell::new(&n.to_string(), Content::Value(value), None)
     }
 
     fn number(c: &Cell) -> u32 {
-        c.text.parse().unwrap()
+        c.input().parse().unwrap()
     }
 
     /// A small deterministic generator, so failures repeat.
