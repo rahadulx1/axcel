@@ -261,7 +261,8 @@ impl GridState {
         match self.book.unlock_ranges(self.sheet, password) {
             None => return Err(UNCHECKED_RANGE_PASSWORD),
             Some(0) => return Err(WRONG_RANGE_PASSWORD),
-            Some(_) => {}
+            // Undoing by an older book would lock it again.
+            Some(_) => self.known = None,
         }
         match self.unlock_then.take() {
             Some(AfterUnlock::Type(text)) => self.type_text(&text),

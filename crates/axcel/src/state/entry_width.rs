@@ -105,8 +105,14 @@ impl GridState {
         if !widened {
             return false;
         }
+        let content = self.content_before();
         self.resizes += 1;
         self.revision += 1;
+        // The last step, taken back whole, takes the widths back too.
+        let last = self.undo.len().checked_sub(1);
+        if steps.keys().all(|step| step.is_some() && *step == last) {
+            self.within_last_step(content);
+        }
         for (step, before) in steps {
             let size = SizeStep::Cols(before);
             match step {

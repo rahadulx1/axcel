@@ -63,6 +63,17 @@ impl History {
         self.0.drain(range);
     }
 
+    /// Has only the last `most` steps keep the book from before them.
+    pub(super) fn forget_versions(&mut self, most: usize) {
+        let older = self.0.len().saturating_sub(most);
+        for step in &mut self.0[..older] {
+            // One reversed by its version needs it to be done again.
+            if step.version.is_some() && !step.other_way {
+                Arc::make_mut(step).version = None;
+            }
+        }
+    }
+
     pub(super) fn clear(&mut self) {
         self.0.clear();
     }
@@ -91,6 +102,7 @@ pub struct Document {
     undo: History,
     redo: History,
     revision: u64,
+    known: Option<super::versions::Known>,
     clip: Option<Clip>,
     custom_lists: Vec<Vec<String>>,
 }
@@ -114,6 +126,7 @@ impl GridState {
             undo: self.undo.clone(),
             redo: self.redo.clone(),
             revision: self.revision,
+            known: self.known,
             clip: self.clip.clone(),
             custom_lists: self.custom_lists.clone(),
         }
@@ -127,6 +140,7 @@ impl GridState {
         self.undo = doc.undo;
         self.redo = doc.redo;
         self.revision = doc.revision;
+        self.known = doc.known;
         self.clip = doc.clip;
         self.custom_lists = doc.custom_lists;
         self.views

@@ -63,6 +63,7 @@ mod sizes;
 pub use sizes::format_size;
 mod merges;
 mod validation;
+mod versions;
 pub use links::Followed;
 use links::LinkStep;
 mod drawings;
@@ -183,6 +184,11 @@ struct Change {
     also: Vec<Change>,
     /// The sheet and selection before the step, restored by undo and redo.
     view: View,
+    /// The book on the other side of the step (see `versions.rs`).
+    version: Option<Box<versions::Version>>,
+    /// The step was reversed by its version, so the rest of this says how
+    /// to do what is done now, and not how to reverse it.
+    other_way: bool,
 }
 
 impl Change {
@@ -210,6 +216,8 @@ impl Change {
             sheet: None,
             also: Vec::new(),
             view,
+            version: None,
+            other_way: false,
         }
     }
 }
@@ -542,6 +550,10 @@ pub struct GridState {
     /// Bumped by every change to the sheet, so views can tell when the
     /// document differs from what was last saved.
     revision: u64,
+    /// What the book's content is named (see `versions.rs`), and how many
+    /// steps were ever recorded.
+    known: Option<versions::Known>,
+    pushed: u64,
     /// Bumped by each step of dragging a row or column to a new size,
     /// which changes where things sit but not what the cells hold, so
     /// only what depends on sizes is worked out again while dragging.
@@ -674,6 +686,8 @@ impl GridState {
             clip: None,
             painter: None,
             revision: 0,
+            known: None,
+            pushed: 0,
             resizes: 0,
             origin: start.origin,
             viewport_height: DEFAULT_ROW_H,
@@ -1146,6 +1160,7 @@ impl GridState {
             return;
         }
         self.settle_arrows(&change);
+        self.pushed += 1;
         self.undo.push(change);
         if self.undo.len() > MAX_UNDO {
             let excess = self.undo.len() - MAX_UNDO;
@@ -3043,6 +3058,10 @@ impl GridState {
 
     /// Applies a change's edits and returns the change that reverses it.
     fn revert(&mut self, change: Change) -> Change {
+        let change = match self.swap_version(change) {
+            Ok(reversed) => return reversed,
+            Err(change) => self.right_way(change),
+        };
         let sheet = change.view.sheet;
         let also: Vec<Change> = change
             .also
@@ -3092,19 +3111,7 @@ impl GridState {
         });
         let size = change.size.map(|step| self.revert_size(step, sheet));
         let sheet_step = change.sheet.and_then(|step| self.revert_sheet(step));
-        self.revision += 1;
-        // Show the change where it happened (or stay, if that sheet went).
-        let view = if self.book.contains_sheet(change.view.sheet) {
-            change.view
-        } else {
-            self.view()
-        };
-        if view.sheet != self.sheet {
-            self.views.insert(self.sheet, self.view());
-        }
-        self.restore(view);
-        self.clip = None;
-        self.scroll_into_view(view.active);
+        let view = self.show_reverted(&Change::at(change.view));
         // A sheet just put back is shown.
         if let Some(SheetStep::Added(id)) = &sheet_step {
             self.switch_sheet(*id);
@@ -3130,7 +3137,27 @@ impl GridState {
             sheet: sheet_step,
             also,
             view,
+            version: None,
+            other_way: false,
         }
+    }
+
+    /// Shows `change`, just reversed, where it happened (or stays, if that
+    /// sheet went). Returns the view now.
+    fn show_reverted(&mut self, change: &Change) -> View {
+        self.revision += 1;
+        let view = if self.book.contains_sheet(change.view.sheet) {
+            change.view
+        } else {
+            self.view()
+        };
+        if view.sheet != self.sheet {
+            self.views.insert(self.sheet, self.view());
+        }
+        self.restore(view);
+        self.clip = None;
+        self.scroll_into_view(view.active);
+        view
     }
 
     /// Reverses a sheet step and returns the step that reverses that.

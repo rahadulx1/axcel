@@ -816,6 +816,34 @@ impl Default for Book {
 }
 
 impl Book {
+    /// Puts `other`, this book with some step more or fewer, in this one's
+    /// place, and returns this one. What is no part of a step stays as it
+    /// is now: the views, what the last save noted and the password.
+    /// Volatile formulas are calculated again, as after any change.
+    pub fn put_in_place(&mut self, other: Self) -> Self {
+        let was = std::mem::replace(self, other);
+        for sheet in &mut self.sheets {
+            if let Some(now) = was.sheets.iter().find(|s| s.id == sheet.id) {
+                sheet.view = now.view;
+                sheet.file_id = now.file_id;
+                sheet.drawings_from = now.drawings_from;
+                sheet.grid.split = now.grid.split;
+            }
+        }
+        self.active_sheet = was.active_sheet;
+        self.open_password.clone_from(&was.open_password);
+        self.past_passwords.clone_from(&was.past_passwords);
+        self.loaded_notes.clone_from(&was.loaded_notes);
+        self.default_font = was.default_font;
+        self.next_id = self.next_id.max(was.next_id);
+        self.next_drawing = self.next_drawing.max(was.next_drawing);
+        self.put_off_large_calculations(was.large_calculations_put_off());
+        if self.calc.volatile().next().is_some() {
+            self.recalculate(&[]);
+        }
+        was
+    }
+
     /// A book with one empty sheet, "Sheet1".
     pub fn new() -> Self {
         Self {
