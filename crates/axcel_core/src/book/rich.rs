@@ -112,7 +112,7 @@ mod tests {
             }],
             phonetic: String::new(),
         };
-        book.apply_inputs(&[(s, a1, CellInput::Rich(plain))]);
+        book.apply_inputs(&[(s, a1, CellInput::Rich(Box::new(plain)))]);
         assert_eq!(book.rich_text(s, a1), None);
         assert_eq!(book.input(s, a1).as_deref(), Some("'7"));
         assert_eq!(book.display(s, a1).as_deref(), Some("7"));

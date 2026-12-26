@@ -812,7 +812,7 @@ fn formula_input(
         array: array.map(|a| a.range),
         dynamic: array.is_some_and(|a| a.dynamic),
     };
-    (CellInput::Kept(kept), true)
+    (CellInput::Kept(Box::new(kept)), true)
 }
 
 /// Blocks taller than this are checked for every cell rather than indexed

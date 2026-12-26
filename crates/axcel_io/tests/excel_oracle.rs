@@ -5032,7 +5032,7 @@ fn write_files_for_excel() {
                 runs,
                 phonetic: String::new(),
             };
-            book.apply_inputs(&[(s, at(cell), CellInput::Rich(rich))]);
+            book.apply_inputs(&[(s, at(cell), CellInput::Rich(Box::new(rich)))]);
             if bold {
                 let patch = StylePatch {
                     bold: Some(true),

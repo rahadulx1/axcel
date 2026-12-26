@@ -21,9 +21,10 @@ use axcel_core::{
 use super::drawings::DrawingStep;
 use super::links::LinkStep;
 use super::notes::NoteStep;
+use super::room::{NO_ROOM, has_room_for};
 use super::styling::FormatLayers;
 use super::validation::ValidationStep;
-use super::{Change, FormatStep, GridState, MAX_TILED_EDITS, SizeStep};
+use super::{Change, FormatStep, GridState, SizeStep};
 
 /// Copied or cut cells, kept so pastes can carry formulas, styles and
 /// the rest, not just text.
@@ -717,6 +718,9 @@ impl GridState {
 
         let (rows, cols) = (clip.source.rows(), clip.source.cols());
         let (dest, (tile_rows, tile_cols)) = self.paste_area(&clip);
+        if !self.may_paste(&clip, (tile_rows, tile_cols)) {
+            return Ok(None);
+        }
         let start = dest.start;
         let sheet = self.sheet;
         // A cut moves a data table whole, with the values and formulas
@@ -782,7 +786,11 @@ impl GridState {
                         let col = origin.col + (from.col - clip.source.start.col);
                         (row < MAX_ROWS && col < MAX_COLS).then(|| {
                             let to = CellRef::new(row, col);
-                            (sheet, to, axcel_core::CellInput::Rich(text.clone()))
+                            (
+                                sheet,
+                                to,
+                                axcel_core::CellInput::Rich(Box::new(text.clone())),
+                            )
                         })
                     })
                 })
@@ -851,8 +859,7 @@ impl GridState {
             u64::from(target.cols() / cols),
         );
         let fits = target.rows().is_multiple_of(rows) && target.cols().is_multiple_of(cols);
-        let small = tiles.0 * tiles.1 * (clip.cells.len() as u64).max(1) <= MAX_TILED_EDITS;
-        let tiles = if fits && small && !clip.cut {
+        let tiles = if fits && !clip.cut {
             (tiles.0 as u32, tiles.1 as u32)
         } else {
             (1, 1)
@@ -861,6 +868,23 @@ impl GridState {
             .start
             .offset(i64::from(rows * tiles.0) - 1, i64::from(cols * tiles.1) - 1);
         (CellRange::new(target.start, end), tiles)
+    }
+
+    /// Whether there is memory for a paste of `clip` that goes `tiles` times
+    /// down and across; says so when there is not.
+    fn may_paste(&mut self, clip: &Clip, tiles: (u32, u32)) -> bool {
+        let copies = u64::from(tiles.0) * u64::from(tiles.1);
+        let formulas = clip.cells.iter().filter(|(_, i)| i.starts_with('='));
+        let formulas = formulas.count() as u64;
+        let values = (clip.cells.len() as u64 - formulas).max(1);
+        let room = has_room_for(
+            copies.saturating_mul(values),
+            copies.saturating_mul(formulas),
+        );
+        if !room {
+            self.refuse(NO_ROOM);
+        }
+        room
     }
 
     /// How far each tile of a paste lands from the copied cells.
@@ -883,6 +907,9 @@ impl GridState {
     /// Paste Special > Comments and Notes, as one undoable step.
     fn paste_notes(&mut self, clip: &Clip, skip_blanks: bool) {
         let (dest, tiles) = self.paste_area(clip);
+        if !self.may_paste(clip, tiles) {
+            return;
+        }
         let offsets = Self::tile_offsets(clip, dest, tiles);
         let (before, undo_len) = (NoteStep::capture(self), self.undo.len());
         self.book
@@ -901,8 +928,8 @@ impl GridState {
             return;
         }
         let (dest, _) = self.paste_area(clip);
-        if u64::from(dest.rows()) * u64::from(dest.cols()) > MAX_TILED_EDITS {
-            self.refuse("That is too many cells to link");
+        if !has_room_for(0, u64::from(dest.rows()) * u64::from(dest.cols())) {
+            self.refuse(NO_ROOM);
             return;
         }
         let sheet = self.sheet;
@@ -1102,7 +1129,7 @@ impl GridState {
                         } else {
                             (*k).clone()
                         };
-                        edits.push((sheet, to, CellInput::Kept(k)));
+                        edits.push((sheet, to, CellInput::Kept(Box::new(k))));
                         continue;
                     }
                     let input = match input.strip_prefix('=') {
@@ -1336,6 +1363,35 @@ mod tests {
     fn select(s: &mut GridState, from: &str, to: &str) {
         s.select(at(from), false);
         s.select(at(to), true);
+    }
+
+    #[test]
+    fn pastes_and_entries_go_over_whole_columns_or_say_there_is_no_memory() {
+        use crate::state::room::{MEMORY, NO_ROOM};
+        let rows = axcel_core::MAX_ROWS as usize;
+        let mut s = state();
+        s.set_cell(at("A1"), "7").unwrap();
+        let text = s.copy(false);
+        s.select_columns(2, false);
+        s.select_columns(3, true);
+        MEMORY.set(Some(1 << 20));
+        s.paste(text.as_deref());
+        assert_eq!(s.take_refusal().as_deref(), Some(NO_ROOM));
+        assert_eq!(s.cells_held(), 1);
+        s.type_text("5");
+        s.confirm_all();
+        assert_eq!(s.cells_held(), 1);
+        MEMORY.set(None);
+        s.confirm_all();
+        assert_eq!(s.cells_held(), 1 + 2 * rows);
+        s.undo();
+        s.select(at("A1"), false);
+        let text = s.copy(false);
+        s.select_columns(2, false);
+        s.select_columns(3, true);
+        s.paste(text.as_deref());
+        assert_eq!(s.cells_held(), 1 + 2 * rows);
+        assert_eq!(s.input(at("D1048576")).as_deref(), Some("7"));
     }
 
     /// Charts follow their cells as Excel's do: cut and pasted, dragged,
@@ -1852,7 +1908,7 @@ mod tests {
             dynamic: false,
         };
         s.book
-            .apply_inputs(&[(s.sheet, at(cell), CellInput::Kept(kept))]);
+            .apply_inputs(&[(s.sheet, at(cell), CellInput::Kept(Box::new(kept)))]);
     }
 
     fn kept_text(s: &GridState, cell: &str) -> Option<String> {

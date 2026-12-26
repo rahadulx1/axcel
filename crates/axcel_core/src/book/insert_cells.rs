@@ -1091,7 +1091,7 @@ mod tests {
             array: None,
             dynamic: false,
         };
-        book.apply_inputs(&[(s, at("D1"), crate::CellInput::Kept(kept.clone()))]);
+        book.apply_inputs(&[(s, at("D1"), crate::CellInput::Kept(Box::new(kept.clone())))]);
         let plan = book.plan_insert_cells(s, range("A6", "B6")).unwrap();
         let (_, _, text) = plan
             .inputs
@@ -1103,10 +1103,10 @@ mod tests {
         // The caller writes it back as a kept formula with its value.
         assert_eq!(
             book.rewritten_input(s, at("D1"), text),
-            crate::CellInput::Kept(crate::KeptFormula {
+            crate::CellInput::Kept(Box::new(crate::KeptFormula {
                 formula: "SUM(A1:A9:B9)".to_owned(),
                 ..kept
-            })
+            }))
         );
     }
 }

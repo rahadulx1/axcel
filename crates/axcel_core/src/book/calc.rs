@@ -283,12 +283,32 @@ impl Book {
         out
     }
 
+    /// Whether `cell` holds no formula, stands for no data table, and shows
+    /// nothing any formula reads.
+    fn is_unread_constant(&self, cell: Addr) -> bool {
+        self.cell(cell).and_then(Cell::formula).is_none()
+            && self
+                .grid(cell.sheet)
+                .is_none_or(|g| g.data_tables.is_empty())
+            && self.calc.spills.active_area(cell).is_none()
+            && self.dependents_of(cell).is_empty()
+    }
+
     fn recalculate_once(&mut self, changed: &[Addr]) {
         // Walk the dependents, recording edges and how many affected cells each
         // formula waits on.
         let mut edges: FastMap<Addr, Vec<Addr>> = FastMap::default();
         let mut waiting: FastMap<Addr, usize> = FastMap::default();
-        let mut seen: FastSet<Addr> = changed.iter().copied().collect();
+        // A constant nothing reads has nothing to do with the rest, and a
+        // fill writes millions.
+        let mut seen: FastSet<Addr> = FastSet::default();
+        for &cell in changed {
+            if self.is_unread_constant(cell) {
+                self.calc.circular.remove(&cell);
+            } else {
+                seen.insert(cell);
+            }
+        }
         let mut queue: VecDeque<Addr> = seen.iter().copied().collect();
         while let Some(cell) = queue.pop_front() {
             let deps = self.readers_of(cell);

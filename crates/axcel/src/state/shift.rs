@@ -602,7 +602,7 @@ mod tests {
                 dynamic: false,
             };
             s.book
-                .apply_inputs(&[(sheet, at(cell), CellInput::Kept(kept))]);
+                .apply_inputs(&[(sheet, at(cell), CellInput::Kept(Box::new(kept)))]);
         };
         keep(&mut s, data, "A5", "SUM(B1:C1:D1)");
         keep(&mut s, data, "B4", "SUM(B2:B3:C2)");

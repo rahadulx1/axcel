@@ -193,10 +193,10 @@ impl Book {
     pub fn rewritten_input(&self, sheet: SheetId, at: CellRef, input: String) -> CellInput {
         let kept = self.kept_formula(sheet, at);
         match (kept, input.strip_prefix('=')) {
-            (Some(kept), Some(text)) => CellInput::Kept(KeptFormula {
+            (Some(kept), Some(text)) => CellInput::Kept(Box::new(KeptFormula {
                 formula: text.to_owned(),
                 ..kept.clone()
-            }),
+            })),
             _ => CellInput::Typed(input),
         }
     }
