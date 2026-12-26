@@ -15,6 +15,7 @@ pub mod fill;
 pub mod format;
 pub mod formula;
 mod lines;
+mod memory;
 pub mod paint;
 mod panes;
 pub mod print;
@@ -31,11 +32,11 @@ pub use address::{CellRef, Direction, MAX_COLS, MAX_ROWS, ParseCellRefError, col
 pub use book::{
     AutoFilter, Book, BoxCorner, CellInput, ColWidth, ColumnFilter, Condition, Criteria,
     DEFAULT_ROW_POINTS, DefinedName, DynamicKind, ExternalBook, ExternalSheet, FilterBounds,
-    FilterOp, FilterSnapshot, Hyperlink, KeptFormula, LinesUndo, LinkSnapshot, LinkTarget,
-    MAX_MERGE_CELLS, Mention, MergeError, NameError, Note, NoteBox, NoteSnapshot, RemovedSheet,
-    Reply, RowHeight, SheetError, SheetFormats, SheetView, SheetVisibility, SortError, SortKey,
-    SortState, SortUndo, StyleEdit, Table, TableColumn, TableError, TableStyleInfo, ValidationRule,
-    ValidationSnapshot, compare_values,
+    FilterOp, FilterSnapshot, Hyperlink, KeptFormula, LinesUndo, LinkSnapshot, LinkTarget, Mention,
+    MergeError, NameError, Note, NoteBox, NoteSnapshot, RemovedSheet, Reply, RowHeight, SheetError,
+    SheetFormats, SheetView, SheetVisibility, SortError, SortKey, SortState, SortUndo, StyleEdit,
+    Table, TableColumn, TableError, TableStyleInfo, ValidationRule, ValidationSnapshot,
+    compare_values,
 };
 pub use book::{
     CommentMeta, NO_PROVIDER, Person, comment_time_now, comment_time_shown, new_comment_id,
@@ -88,6 +89,7 @@ pub use format::{DateSystem, NumberFormat, Rendered, canonical as canonical_form
 pub use formula::{FormulaError, RefStyle, StructuredRef, TableItems};
 pub use lines::{Axis, LineEdit, LinesError};
 pub(crate) use lines::{LineRuns, LinesMap};
+pub use memory::available_memory;
 pub use panes::{Frozen, PaneId, PaneSplit};
 pub use range::CellRange;
 pub use rich::{RichText, RunFont, TextRun, VertAlign};

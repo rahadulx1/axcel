@@ -327,3 +327,45 @@ fn deleting_in_an_entry_is_done_at_once(cx: &mut TestAppContext) {
     press(vcx, &["enter"]);
     assert_eq!(shown(&wb, vcx, "A12").as_deref(), Some("2"));
 }
+
+/// [`large`], with every formula reading C1.
+fn all_read_one() -> Book {
+    let mut book = Book::new();
+    let sheet = book.first_sheet();
+    let edits: Vec<(SheetId, CellRef, String)> = (0..ROWS)
+        .map(|row| (sheet, CellRef::new(row, 1), format!("=$C$1+{row}")))
+        .collect();
+    book.apply(&edits);
+    book
+}
+
+#[gpui::test]
+fn an_entry_much_depends_on_is_worked_out_in_the_background(cx: &mut TestAppContext) {
+    let (wb, vcx) = open(cx);
+    wb.update(vcx, |wb, cx| {
+        wb.state = GridState::new(all_read_one());
+        wb.state.select(at("C1"), false);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    // Entering says so at once, and moves on; the formulas follow.
+    press(vcx, &["5", "enter"]);
+    assert!(working(&wb, vcx));
+    assert_eq!(shown(&wb, vcx, "C1").as_deref(), Some("5"));
+    assert_eq!(shown(&wb, vcx, "B2").as_deref(), Some("1"));
+    // What is typed meanwhile goes where it would have.
+    press(vcx, &["7", "enter"]);
+    vcx.run_until_parked();
+    assert!(!working(&wb, vcx));
+    assert_eq!(shown(&wb, vcx, "B2").as_deref(), Some("6"));
+    assert_eq!(shown(&wb, vcx, "C2").as_deref(), Some("7"));
+    vcx.dispatch_action(super::super::Undo);
+    vcx.dispatch_action(super::super::Undo);
+    assert_eq!(shown(&wb, vcx, "B2").as_deref(), Some("1"));
+    // Clicking away enters it too.
+    press(vcx, &["9"]);
+    wb.update(vcx, |wb, cx| wb.apply(cx, |s| s.click(at("D9"), false)));
+    assert!(working(&wb, vcx));
+    vcx.run_until_parked();
+    assert_eq!(shown(&wb, vcx, "B2").as_deref(), Some("10"));
+}

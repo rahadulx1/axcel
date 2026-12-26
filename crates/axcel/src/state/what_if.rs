@@ -1,13 +1,9 @@
 //! What-If Analysis over the grid: Goal Seek and Data Table, each made
 //! as one undoable step by what `axcel_core` works out.
 
-use axcel_core::{CellRange, CellRef, GoalSought, SheetId};
+use axcel_core::{CellRef, GoalSought};
 
 use super::{Change, GridState};
-
-/// The most results a data table made here has: a selection of whole
-/// columns is a slip, and each result is a calculation.
-const MAX_RESULTS: u64 = 1_000_000;
 
 /// The field of the Goal Seek dialog that was refused, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,10 +82,11 @@ impl GridState {
         };
         let (row, col) = (input(row)?, input(col)?);
         let (sheet, selection) = (self.sheet, self.selection());
-        if u64::from(selection.rows()) * u64::from(selection.cols()) > MAX_RESULTS {
-            return Err(axcel_core::MakeDataTableError::Selection.to_string());
+        let cells = u64::from(selection.rows()) * u64::from(selection.cols());
+        if !super::room::has_room_for(cells, 0) {
+            return Err(super::room::NO_ROOM.to_owned());
         }
-        if self.covers_pivot(sheet, selection) {
+        if self.pivot_in_the_way(selection).is_some() {
             return Err("You can\u{2019}t change this part of a PivotTable".to_owned());
         }
         let view = self.view();
@@ -103,13 +100,6 @@ impl GridState {
             ..Change::at(view)
         });
         Ok(())
-    }
-
-    fn covers_pivot(&self, sheet: SheetId, range: CellRange) -> bool {
-        (range.start.row..=range.end.row).any(|row| {
-            (range.start.col..=range.end.col)
-                .any(|col| self.book.pivot_at(sheet, CellRef::new(row, col)).is_some())
-        })
     }
 }
 

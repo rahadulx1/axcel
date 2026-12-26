@@ -286,19 +286,26 @@ impl Workbook {
     /// Runs a table command on the grid, reporting a refusal.
     pub(super) fn table_command(
         &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
-        f: impl FnOnce(&mut GridState) -> Result<(), &'static str>,
+        f: impl FnOnce(&mut GridState) -> Result<(), &'static str> + Send + 'static,
     ) {
-        let mut result = Ok(());
-        self.update(cx, |s| result = f(s));
-        self.report_table(result, cx);
+        self.work(
+            "Changing the table",
+            window,
+            cx,
+            f,
+            |this, result, _, cx| {
+                this.report_table(result, cx);
+            },
+        );
     }
 
     pub(super) fn table_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
         macro_rules! options {
             ($root:expr, { $($action:ty => $option:expr),* $(,)? }) => {
-                $root$(.on_action(cx.listener(|this, _: &$action, _, cx| {
-                    this.table_command(cx, |s| s.toggle_table_option($option));
+                $root$(.on_action(cx.listener(|this, _: &$action, window, cx| {
+                    this.table_command(window, cx, |s| s.toggle_table_option($option));
                 })))*
             };
         }
@@ -323,15 +330,15 @@ impl Workbook {
         .on_action(cx.listener(|this, _: &TableStyles, window, cx| {
             this.open_table_gallery(window, cx);
         }))
-        .on_action(cx.listener(|this, _: &ConvertToRange, _, cx| {
-            this.table_command(cx, GridState::convert_table_to_range);
+        .on_action(cx.listener(|this, _: &ConvertToRange, window, cx| {
+            this.table_command(window, cx, GridState::convert_table_to_range);
         }))
-        .on_action(cx.listener(|this, action: &SetTotalsFunction, _, cx| {
+        .on_action(cx.listener(|this, action: &SetTotalsFunction, window, cx| {
             let function = action
                 .index
                 .and_then(|i| TOTALS_FUNCTIONS.get(i))
                 .map(|(f, ..)| *f);
-            this.table_command(cx, |s| s.set_totals_function(function));
+            this.table_command(window, cx, move |s| s.set_totals_function(function));
         }))
     }
 

@@ -126,6 +126,36 @@ impl Workbook {
         cx.notify();
     }
 
+    /// Works out what the last entry put off, as soon as what is running
+    /// now is done.
+    pub(super) fn calculate_what_is_due(&mut self, cx: &mut Context<Self>) {
+        if !self.state.book.is_calculation_due() || self.is_working() {
+            return;
+        }
+        let this = cx.entity();
+        cx.defer(move |cx| {
+            let own = cx
+                .windows()
+                .into_iter()
+                .filter_map(|w| w.downcast::<Self>())
+                .find(|w| w.entity(cx).is_ok_and(|e| e == this));
+            let Some(own) = own else { return };
+            let _ = own.update(cx, |wb, window, cx| {
+                if wb.state.book.is_calculation_due() {
+                    // However few the cells are, there is much to compute.
+                    wb.expect_cells(u64::MAX);
+                    wb.work(
+                        "Calculating",
+                        window,
+                        cx,
+                        GridState::finish_calculation,
+                        |_, (), _, _| {},
+                    );
+                }
+            });
+        });
+    }
+
     /// [`Workbook::work`] for a grid command, which waits while a dialog
     /// is open.
     pub(super) fn work_unless_modal(

@@ -52,16 +52,31 @@ impl GridState {
     /// it), wrapping around and skipping rows a filter (or the file) hides.
     /// Returns it, or `None` when nothing visible matches.
     pub fn find_step(&mut self, search: &Search, within: Within, forward: bool) -> Option<Found> {
-        let hidden = |book: &axcel_core::Book, f: Found| book.is_row_hidden(f.sheet, f.at.row);
-        let first = search.find_next(&self.book, within, self.here(), forward)?;
-        let mut found = first;
-        while hidden(&self.book, found) {
-            found = search.find_next(&self.book, within, found, forward)?;
-            if found == first {
-                return None;
-            }
-        }
-        self.go_to(found).then_some(found)
+        let found = search.find_all(&self.book, within);
+        self.find_step_among(search, &found, forward)
+    }
+
+    /// [`GridState::find_step`] among the matches `found`, which are all
+    /// there are.
+    pub fn find_step_among(
+        &mut self,
+        search: &Search,
+        found: &[Found],
+        forward: bool,
+    ) -> Option<Found> {
+        let first = search.step(&self.book, found, self.here(), forward)?;
+        let count = found.len();
+        let to = (0..count)
+            .map(|n| {
+                if forward {
+                    (first + n) % count
+                } else {
+                    (first + count - n) % count
+                }
+            })
+            .map(|i| found[i])
+            .find(|f| !self.book.is_row_hidden(f.sheet, f.at.row))?;
+        self.go_to(to).then_some(to)
     }
 
     /// Replaces the matches in the active cell's input, when it has any,

@@ -15,10 +15,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use super::array::{Area, Array, MAX_CELLS};
+use super::array::{Area, Array, fits};
 use super::dynamic::{directed, keeps};
 use super::fold::{cmp_text, fold_hash};
 use super::functions::arity;
+use super::index::most_positions;
 use super::lambda::Lambda;
 use super::{Arg, Eval, Result, Value};
 use crate::{CellError, CellRange, SheetId};
@@ -248,9 +249,6 @@ const MIN_CACHED_ROWS: usize = 64;
 /// Most groupings the cache keeps.
 const MAX_GROUPINGS: usize = 32;
 
-/// Most numbers all kept groupings together hold, 4 to 8 bytes each.
-const MAX_GROUPING_SIZE: usize = 1 << 22;
-
 /// The field ranges a grouping was made from: the row fields' and the
 /// column fields' (`None` for none, as in a GROUPBY).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,7 +289,7 @@ impl GroupSource {
 /// a grouping goes when a cell of its field ranges changes what it shows.
 /// Like the lookup indexes it is shared by threads, behind a lock never
 /// held while a grouping is made, and holds at most [`MAX_GROUPINGS`] of
-/// [`MAX_GROUPING_SIZE`] numbers in all, least recently used dropped first.
+/// [`most_positions`] numbers in all, least recently used dropped first.
 ///
 /// [`LookupCache`]: super::LookupCache
 #[derive(Default)]
@@ -382,7 +380,7 @@ impl GroupCache {
         // is kept until it is the least recently used.
         let grouping = Arc::new(build(rows)?);
         let size = grouping.size;
-        if size <= MAX_GROUPING_SIZE {
+        if size <= most_positions() {
             let mut entries = self.lock();
             let used = entries.clock;
             entries.list.push(GroupEntry {
@@ -400,7 +398,7 @@ impl GroupCache {
 impl GroupEntries {
     /// Drops the least recently used entries until within the limits.
     fn evict(&mut self) {
-        while self.list.len() > MAX_GROUPINGS || self.size > MAX_GROUPING_SIZE {
+        while self.list.len() > MAX_GROUPINGS || self.size > most_positions() {
             let Some(oldest) = (0..self.list.len()).min_by_key(|&i| self.list[i].used) else {
                 return;
             };
@@ -441,7 +439,7 @@ struct Measure {
 fn columns(eval: &Eval<'_>, area: &Area) -> Result<Vec<Vec<Value>>> {
     match area {
         Area::Range(sheet, range) => {
-            if u64::from(range.rows()) * u64::from(range.cols()) > MAX_CELLS {
+            if !fits(range.rows().into(), range.cols().into()) {
                 return Err(CellError::Num);
             }
             let mut out = vec![vec![Value::Blank; range.rows() as usize]; range.cols() as usize];
@@ -969,7 +967,7 @@ impl Eval<'_> {
         let per_item = if down { funcs.len() } else { 1 };
         let width = label_cols + col_items.len() * across.len();
         let height = header_rows + row_items.len() * per_item;
-        if (width as u64) * (height as u64) > MAX_CELLS || width == 0 {
+        if !fits(height as u64, width as u64) || width == 0 {
             return Err(CellError::Num);
         }
         let mut out: Vec<Value> = Vec::with_capacity(width * height);

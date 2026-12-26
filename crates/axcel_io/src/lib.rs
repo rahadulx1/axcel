@@ -1680,7 +1680,6 @@ fn write_xlsx(
             // Frozen columns are below MAX_COLS, so they fit in a u16.
             worksheet.set_freeze_panes(frozen.rows, frozen.cols as u16)?;
         }
-        merges::write_merges(book, sheet, worksheet)?;
         // Notes, and for each thread the placeholder note Excel pairs it
         // with, signed with the thread's id; `package::threads` writes the
         // threads themselves.
@@ -1810,7 +1809,18 @@ fn write_xlsx(
     let bytes = rich::with_rich_strings(&bytes, &riches, themed)?;
     // What changes the rows themselves goes first; then they are set aside
     // until the package is otherwise done (see `sheet_data`).
+    let sheet_named = |name: &str| {
+        let number = name
+            .strip_prefix("xl/worksheets/sheet")?
+            .strip_suffix(".xml")?;
+        let index = number.parse::<usize>().ok()?.checked_sub(1)?;
+        book.sheet_ids().get(index).copied()
+    };
     let (bytes, rows) = sheet_data::lift(&bytes, |name, xml| {
+        let xml = match sheet_named(name) {
+            Some(sheet) => merges::with_merges(xml, book, sheet),
+            None => xml,
+        };
         let xml = match shared_sheets.iter().find(|(s, _)| s == name) {
             Some((_, runs)) => shared_formulas::with_shared_formulas(&xml, runs),
             None => xml,

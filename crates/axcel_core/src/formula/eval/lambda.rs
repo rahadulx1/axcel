@@ -256,7 +256,7 @@ impl Eval<'_> {
                 if rows.fract() != 0. || cols.fract() != 0. || rows < 1. || cols < 1. {
                     return Err(CellError::Value);
                 }
-                if rows * cols > super::array::MAX_CELLS as f64 {
+                if !super::array::fits(rows as u64, cols as u64) {
                     return Err(CellError::Num);
                 }
                 self.build(rows as u32, cols as u32, |r, c| {

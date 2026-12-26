@@ -7,9 +7,26 @@ use std::rc::Rc;
 use super::{Arg, Eval, Result, Value};
 use crate::{CellError, CellRange, CellRef, CellValue, SheetId};
 
-/// Most cells one array may hold, to keep a formula such as
-/// `SEQUENCE(1E6, 1E4)` from exhausting memory.
-pub(super) const MAX_CELLS: u64 = 1 << 22;
+/// Arrays of so many cells are made without asking for the memory.
+const ALWAYS: u64 = 1 << 22;
+
+/// What a cell of an array takes while a formula works on it and its
+/// result goes into the sheet, in bytes.
+const CELL_BYTES: u64 = 128;
+
+/// Whether there is memory for an array of `rows` by `cols`, so that a
+/// formula such as `SEQUENCE(1E6, 1E4)` says it cannot be worked out
+/// rather than taking all there is.
+pub(super) fn fits(rows: u64, cols: u64) -> bool {
+    fits_in(rows, cols, crate::available_memory)
+}
+
+fn fits_in(rows: u64, cols: u64, memory: impl FnOnce() -> Option<u64>) -> bool {
+    let cells = rows.saturating_mul(cols);
+    cells <= ALWAYS
+        || cells <= u64::from(u32::MAX)
+            && memory().is_some_and(|bytes| cells.saturating_mul(CELL_BYTES) <= bytes)
+}
 
 /// A block of values, row by row. Values in it are never arrays.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,10 +45,10 @@ impl Array {
     /// An array of `rows` by `cols` from a function of each position;
     /// `#NUM!` when it would be too big.
     pub fn build(rows: u32, cols: u32, mut f: impl FnMut(u32, u32) -> Value) -> Result<Self> {
-        if u64::from(rows) * u64::from(cols) > MAX_CELLS {
+        if !fits(rows.into(), cols.into()) {
             return Err(CellError::Num);
         }
-        let mut data = Vec::with_capacity((rows * cols) as usize);
+        let mut data = Vec::with_capacity(rows as usize * cols as usize);
         for r in 0..rows {
             for c in 0..cols {
                 data.push(f(r, c));
@@ -49,7 +66,7 @@ impl Array {
     }
 
     pub fn get(&self, r: u32, c: u32) -> &Value {
-        &self.data[(r * self.cols + c) as usize]
+        &self.data[r as usize * self.cols as usize + c as usize]
     }
 
     pub fn values(&self) -> &[Value] {
@@ -223,14 +240,14 @@ impl Eval<'_> {
 
     /// The values of a range as an array, blanks included.
     pub(super) fn range_array(&self, sheet: SheetId, range: CellRange) -> Result<Array> {
-        if u64::from(range.rows()) * u64::from(range.cols()) > MAX_CELLS {
+        if !fits(range.rows().into(), range.cols().into()) {
             return Err(CellError::Num);
         }
-        let mut data = vec![Value::Blank; (range.rows() * range.cols()) as usize];
+        let mut data = vec![Value::Blank; range.rows() as usize * range.cols() as usize];
         let cols = range.cols();
         self.cells.for_each_cell(sheet, range, &mut |at, v| {
-            let i = (at.row - range.start.row) * cols + (at.col - range.start.col);
-            data[i as usize] = Value::from(Some(v));
+            let (r, c) = (at.row - range.start.row, at.col - range.start.col);
+            data[r as usize * cols as usize + c as usize] = Value::from(Some(v));
         });
         Ok(Array::new(range.rows(), cols, data))
     }

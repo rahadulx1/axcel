@@ -427,6 +427,8 @@ impl GridState {
         }
         let name = t.name.clone();
         let first = CellRef::new(data.end.row + 1, t.range.start.col);
+        // The cells below are about to move.
+        self.finish_calculation();
         if self.add_table_row(&name).is_err() {
             return false;
         }

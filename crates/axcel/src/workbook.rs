@@ -1044,6 +1044,7 @@ impl Workbook {
             self.notice = Some(Notice::error(refusal));
         }
         self.sync_siblings(cx);
+        self.calculate_what_is_due(cx);
         cx.notify();
     }
 
@@ -1352,7 +1353,7 @@ impl Workbook {
                 });
             }
             Drag::TableResize { table, target } => {
-                self.table_command(cx, |s| s.drop_table_handle(table, target));
+                self.table_command(window, cx, move |s| s.drop_table_handle(table, target));
             }
             Drag::Tab { sheet, target } => self.drop_tab(sheet, target, cx),
             Drag::Drawing { id, from, now, .. } if now != from => self.drop_drawing(id, now, cx),
@@ -3265,7 +3266,6 @@ impl Workbook {
             JumpSelectRight => |s| text_input::jump(s, Direction::Right, true),
             Confirm => |s| s.confirm(true),
             ConfirmUp => |s| s.confirm(false),
-            ConfirmArray => GridState::confirm_array,
             TabPrev => |s| s.tab(false),
             ToggleAbsolute => GridState::toggle_absolute,
             Backspace => GridState::backspace,
@@ -3290,6 +3290,9 @@ impl Workbook {
         })
         .on_action(cx.listener(|this, _: &Delete, window, cx| {
             this.work_on_cells("Deleting", window, cx, GridState::delete);
+        }))
+        .on_action(cx.listener(|this, _: &ConfirmArray, window, cx| {
+            this.work_unless_modal("Calculating", window, cx, GridState::confirm_array);
         }))
         .on_action(cx.listener(|this, _: &FillSelection, window, cx| {
             this.expect_selection();

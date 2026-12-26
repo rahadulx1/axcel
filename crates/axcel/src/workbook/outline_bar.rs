@@ -21,7 +21,7 @@ use gpui::{
 
 use super::a11y_shell::{Access, Press, on_press};
 use super::{Workbook, colors, panes, styling, theme};
-use crate::state::{BarRect, BarShape, OutlineBar};
+use crate::state::{BarRect, BarShape, GridState, OutlineBar};
 
 /// The digits of the numbered buttons, in pixels: Excel's are about five
 /// high whatever the zoom.
@@ -198,9 +198,11 @@ impl Workbook {
                 Axis::Rows => format!("Row outline level {level}"),
                 Axis::Cols => format!("Column outline level {level}"),
             };
-            let press: Press = std::rc::Rc::new(move |this: &mut Workbook, _: &mut Window, cx| {
-                this.refusable(cx, |s| s.show_outline_levels(axis, level));
-            });
+            let press: Press =
+                std::rc::Rc::new(move |this: &mut Workbook, window: &mut Window, cx| {
+                    let show = move |s: &mut GridState| s.show_outline_levels(axis, level);
+                    this.work_refusable("Grouping", window, cx, show);
+                });
             let id = (
                 match axis {
                     Axis::Rows => "outline-level-rows",
@@ -253,8 +255,9 @@ impl Workbook {
                         }
                     };
                     let press: Press =
-                        std::rc::Rc::new(move |this: &mut Workbook, _: &mut Window, cx| {
-                            this.refusable(cx, |s| s.press_outline_button(axis, line));
+                        std::rc::Rc::new(move |this: &mut Workbook, window: &mut Window, cx| {
+                            let press = move |s: &mut GridState| s.press_outline_button(axis, line);
+                            this.work_refusable("Grouping", window, cx, press);
                         });
                     let id = (
                         match (axis, index) {
