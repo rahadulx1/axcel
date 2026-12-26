@@ -5,14 +5,13 @@
 //! array results spill.
 
 use std::collections::BTreeSet;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::copies::FormulaOf;
 use super::deps::{FastMap, FastSet, Readers};
 use super::spill::{Spills, intersection};
 use super::{Addr, Book, Cell, Content, cells_of};
 use crate::formula;
+use crate::threads;
 use crate::{CellRange, CellRef, CellValue, SheetId};
 
 /// When and how formulas are recalculated: Excel's calculation options.
@@ -52,19 +51,6 @@ const PARALLEL_MIN: usize = 2048;
 
 /// How many formulas a thread takes at a time.
 const PARALLEL_CHUNK: usize = 256;
-
-/// How many threads evaluate a large batch: one per processor up to
-/// eight, or what `AXCEL_CALC_THREADS` says (1 turns the threads off).
-fn calc_threads() -> usize {
-    static THREADS: OnceLock<usize> = OnceLock::new();
-    *THREADS.get_or_init(|| {
-        std::env::var("AXCEL_CALC_THREADS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(8)))
-            .max(1)
-    })
-}
 
 /// How many cells a formula reads in the time a simple one takes.
 const CELLS_AS_LONG: usize = 64;
@@ -715,40 +701,14 @@ fn on_threads<T: Sync, U: Send>(items: &[T], work: impl Fn(&[T]) -> U + Sync) ->
     let (most, least, chunk) =
         tests::FORCED
             .get()
-            .unwrap_or((calc_threads(), PARALLEL_MIN, PARALLEL_CHUNK));
+            .unwrap_or((threads::thread_count(), PARALLEL_MIN, PARALLEL_CHUNK));
     #[cfg(not(test))]
-    let (most, least, chunk) = (calc_threads(), PARALLEL_MIN, PARALLEL_CHUNK);
+    let (most, least, chunk) = (threads::thread_count(), PARALLEL_MIN, PARALLEL_CHUNK);
     let threads = most.min(items.len() / chunk);
     if items.len() < least || threads < 2 {
         return None;
     }
-    // Threads take the next chunk that nobody has, so a chunk of slow
-    // formulas does not leave the other threads idle.
-    let next = AtomicUsize::new(0);
-    let run = || {
-        let mut out = Vec::new();
-        loop {
-            let start = next.fetch_add(chunk, Ordering::Relaxed);
-            if start >= items.len() {
-                return out;
-            }
-            let end = (start + chunk).min(items.len());
-            out.push((start, work(&items[start..end])));
-        }
-    };
-    let mut parts = std::thread::scope(|scope| {
-        let others: Vec<_> = (1..threads).map(|_| scope.spawn(run)).collect();
-        let mut parts = run();
-        for other in others {
-            match other.join() {
-                Ok(done) => parts.extend(done),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-        parts
-    });
-    parts.sort_unstable_by_key(|(start, _)| *start);
-    Some(parts.into_iter().map(|(_, part)| part).collect())
+    Some(threads::in_parts(items, chunk, threads, work))
 }
 
 /// The readers of some cells, one cell's after another's.

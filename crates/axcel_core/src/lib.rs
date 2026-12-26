@@ -25,6 +25,7 @@ mod search;
 pub mod series;
 mod sheet_id;
 pub mod style;
+pub mod threads;
 pub mod validation;
 mod value;
 
@@ -32,11 +33,11 @@ pub use address::{CellRef, Direction, MAX_COLS, MAX_ROWS, ParseCellRefError, col
 pub use book::{
     AutoFilter, Book, BoxCorner, CellInput, ColWidth, ColumnFilter, Condition, Criteria,
     DEFAULT_ROW_POINTS, DefinedName, DynamicKind, ExternalBook, ExternalSheet, FilterBounds,
-    FilterOp, FilterSnapshot, Hyperlink, KeptFormula, LinesUndo, LinkSnapshot, LinkTarget, Mention,
-    MergeError, NameError, Note, NoteBox, NoteSnapshot, RemovedSheet, Reply, RowHeight, SheetError,
-    SheetFormats, SheetView, SheetVisibility, SortError, SortKey, SortState, SortUndo, StyleEdit,
-    Table, TableColumn, TableError, TableStyleInfo, ValidationRule, ValidationSnapshot,
-    compare_values,
+    FilterOp, FilterSnapshot, HeldCell, Hyperlink, KeptFormula, KnownTrees, LinesUndo,
+    LinkSnapshot, LinkTarget, Mention, MergeError, NameError, Note, NoteBox, NoteSnapshot,
+    RemovedSheet, Reply, RowHeight, SheetError, SheetFormats, SheetView, SheetVisibility,
+    SortError, SortKey, SortState, SortUndo, StyleEdit, Table, TableColumn, TableError,
+    TableStyleInfo, ValidationRule, ValidationSnapshot, compare_values,
 };
 pub use book::{
     CommentMeta, NO_PROVIDER, Person, comment_time_now, comment_time_shown, new_comment_id,

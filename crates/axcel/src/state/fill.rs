@@ -446,11 +446,13 @@ impl GridState {
 
         // Clear what is there first, as pasting does, so empty source
         // cells empty their targets.
+        let filled_lanes: Vec<u32> = lanes.iter().map(|(across, ..)| *across).collect();
+        let lane = |at: CellRef| if fill.vertical { at.col } else { at.row };
         let mut edits: Vec<(SheetId, CellRef, CellInput)> = book
-            .inputs_in(sheet, fill.dest)
-            .into_iter()
-            .filter(|(at, _)| !hidden(at.row))
-            .map(|(at, _)| (sheet, at, CellInput::Typed(String::new())))
+            .values_in(sheet, fill.dest)
+            .map(|(at, _)| at)
+            .filter(|at| !hidden(at.row) && filled_lanes.binary_search(&lane(*at)).is_err())
+            .map(|at| (sheet, at, CellInput::Typed(String::new())))
             .collect();
         edits.reserve_exact(cells as usize);
         // Copies of cells holding rich text, which keep their runs, and of
@@ -469,6 +471,17 @@ impl GridState {
             } else {
                 Series::repeat(seeds)
             };
+            // The cells copied, each formula sharing its tree with the
+            // copies made.
+            let inputs: Vec<CellInput> = cells
+                .iter()
+                .map(|at| {
+                    let input = book.inputs_to_copy(sheet, CellRange::single(*at)).pop();
+                    let input = input.map_or_else(|| CellInput::Typed(String::new()), |(_, i)| i);
+                    book.input_to_share(sheet, input)
+                })
+                .collect();
+            let known = book.known_trees(sheet, inputs.iter());
             let mut run: Option<(u32, u32, Option<NumberFormat>)> = None;
             let mut style_run: Option<(u32, u32, CellStyle, bool)> = None;
             for along in fill.dest_span() {
@@ -510,34 +523,39 @@ impl GridState {
                         None
                     }
                     Filled::Copy => {
-                        let input = book.input(sheet, from).unwrap_or_default();
-                        Some(match input.strip_prefix('=') {
-                            Some(src) => {
-                                let rows = i64::from(to.row) - i64::from(from.row);
-                                let cols = i64::from(to.col) - i64::from(from.col);
-                                format!("={}", shift_references(src, rows, cols))
-                            }
-                            None => {
-                                if let Some(runs) = book.rich_text(sheet, from) {
-                                    rich.push((sheet, to, CellInput::Rich(Box::new(runs.clone()))));
-                                }
-                                input.into_owned()
-                            }
-                        })
+                        let input = &inputs[i];
+                        let rows = i64::from(to.row) - i64::from(from.row);
+                        let cols = i64::from(to.col) - i64::from(from.col);
+                        if let Some(runs) = book.rich_text(sheet, from) {
+                            rich.push((sheet, to, CellInput::Rich(Box::new(runs.clone()))));
+                        }
+                        Some(input.copied(rows, cols, &known).unwrap_or_else(|| {
+                            let text = input.text();
+                            CellInput::Typed(match text.strip_prefix('=') {
+                                Some(src) => format!("={}", shift_references(src, rows, cols)),
+                                None => text.into_owned(),
+                            })
+                        }))
                     }
-                    Filled::Text(text) => Some(text),
-                    Filled::Number(n) => Some(match (&format, book.format_at(sheet, from)) {
-                        // A format implied by typing: type the new number the same way.
-                        (None, Some(implied)) => typed_as(implied, n, book.date_system())
-                            .unwrap_or_else(|| {
-                                format = Some(implied.clone());
-                                number_input(n)
-                            }),
-                        _ => number_input(n),
-                    }),
+                    Filled::Text(text) => Some(CellInput::Typed(text)),
+                    Filled::Number(n) => Some(CellInput::Typed(
+                        match (&format, book.format_at(sheet, from)) {
+                            // A format implied by typing: type the new number the same way.
+                            (None, Some(implied)) => typed_as(implied, n, book.date_system())
+                                .unwrap_or_else(|| {
+                                    format = Some(implied.clone());
+                                    number_input(n)
+                                }),
+                            _ => number_input(n),
+                        },
+                    )),
                 };
-                if let Some(input) = input {
-                    edits.push((sheet, to, CellInput::Typed(input)));
+                match input {
+                    Some(input) => edits.push((sheet, to, input)),
+                    None if book.is_occupied(sheet, to) => {
+                        edits.push((sheet, to, CellInput::Typed(String::new())));
+                    }
+                    None => {}
                 }
                 // An unformatted source resets a formatted target to General.
                 let format = format.or_else(|| {

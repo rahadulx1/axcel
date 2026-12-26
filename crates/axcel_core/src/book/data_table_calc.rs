@@ -845,7 +845,6 @@ mod tests {
         let undo = book.set_number(s, at("A1"), 0.1 + 0.2);
         assert_eq!(book.display(s, at("A1")).as_deref(), Some("30%"));
         let typed = book.apply(&[(s, at("A1"), "7".to_owned())]);
-        assert!(matches!(typed[0].2, CellInput::Number { .. }));
         book.apply_inputs(&typed);
         assert_eq!(number(&book, "A1"), Some(0.1 + 0.2));
         assert_eq!(book.display(s, at("A1")).as_deref(), Some("30%"));

@@ -152,6 +152,11 @@ fn moved(range: CellRange, moves: [bool; 4], rows: i64, cols: i64) -> Option<Cel
     ))
 }
 
+/// `range` moved by `(rows, cols)`; `None` off the sheet.
+pub(crate) fn translated(range: CellRange, rows: i64, cols: i64) -> Option<CellRange> {
+    moved(range, [true; 4], rows, cols)
+}
+
 /// A cell or range a shared formula reads, and which of its numbers move
 /// in a copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,6 +371,23 @@ impl SharedTree {
         out.sort_by_key(|(s, r)| (*s, r.start, r.end));
         out.dedup();
         Some(out)
+    }
+
+    /// Whether every reference of the copy `(rows, cols)` away is on the
+    /// sheet: whether [`SharedTree::at`] gives its tree.
+    pub(crate) fn stays_at(&self, rows: i64, cols: i64) -> bool {
+        let fits = |v: i64| i32::try_from(v).is_ok();
+        fits(rows)
+            && fits(cols)
+            && match self.reads_all && !self.reads_more {
+                true => self.reads.iter().all(|r| r.at(rows, cols).is_some()),
+                false => self.at(rows, cols).is_some(),
+            }
+    }
+
+    /// Whether [`SharedTree::reads`] tells every reference in the text.
+    pub(crate) fn reads_all(&self) -> bool {
+        self.reads_all
     }
 
     /// The tree of the copy `(rows, cols)` away, or `None` when one of
