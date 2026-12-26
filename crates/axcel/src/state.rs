@@ -3,6 +3,7 @@
 //! Deliberately free of GPUI so the keyboard and mouse behaviour can be unit
 //! tested. The view in `workbook.rs` only translates events into calls here.
 
+mod advanced_filter;
 mod autosum;
 mod fill;
 mod format_painter;
@@ -99,6 +100,7 @@ mod what_if;
 pub use clipboard::{Clip, Operation, PasteSpecial, PasteWhat};
 pub use formula_aids::Completion;
 
+pub use advanced_filter::{AdvancedBox, AdvancedRun};
 pub use error_checks::ErrorFix;
 pub use merges::MergeKind;
 pub use tracing::{TraceArrow, TraceDirection, TraceEnd};
@@ -1307,6 +1309,15 @@ impl GridState {
         }
         self.book.set_calc_settings(settings);
         self.revision += 1;
+    }
+
+    /// Turns "Set precision as displayed" on or off. Turning it on rounds
+    /// the numbers typed for good, as Excel does.
+    pub fn set_precision_as_displayed(&mut self, on: bool) {
+        if on != self.book.precision_as_displayed() {
+            self.book.set_precision_as_displayed(on);
+            self.revision += 1;
+        }
     }
 
     /// F9: computes what waits while calculation is manual.

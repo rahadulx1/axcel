@@ -2520,7 +2520,13 @@ pub(crate) fn with_name_details(
 }
 
 /// The attributes of `<calcPr>` that carry the calculation options.
-const CALC_ATTRIBUTES: [&str; 4] = ["calcMode", "iterate", "iterateCount", "iterateDelta"];
+const CALC_ATTRIBUTES: [&str; 5] = [
+    "calcMode",
+    "fullPrecision",
+    "iterate",
+    "iterateCount",
+    "iterateDelta",
+];
 
 /// Sets the calculation options on a `<calcPr>` tag, leaving out what
 /// matches the defaults.
@@ -2556,8 +2562,9 @@ fn set_calc_attributes(tag: &mut Tag, settings: axcel_core::CalcSettings) {
 pub(crate) fn with_calc_settings(
     generated: &[u8],
     settings: axcel_core::CalcSettings,
+    precision_as_displayed: bool,
 ) -> Result<Vec<u8>, Error> {
-    if settings == axcel_core::CalcSettings::default() {
+    if settings == axcel_core::CalcSettings::default() && !precision_as_displayed {
         return Ok(generated.to_vec());
     }
     let mut zip = ZipArchive::new(Cursor::new(generated)).map_err(zip_error)?;
@@ -2566,6 +2573,9 @@ pub(crate) fn with_calc_settings(
         Some(c) => {
             let (mut tag, inner) = split_element(&c.xml).ok_or_else(|| malformed(WORKBOOK))?;
             set_calc_attributes(&mut tag, settings);
+            if precision_as_displayed {
+                tag.set("fullPrecision", "0");
+            }
             tag.to_xml(inner)
         }
         None => {
@@ -2574,6 +2584,9 @@ pub(crate) fn with_calc_settings(
                 attrs: Vec::new(),
             };
             set_calc_attributes(&mut tag, settings);
+            if precision_as_displayed {
+                tag.set("fullPrecision", "0");
+            }
             tag.to_xml("")
         }
     };

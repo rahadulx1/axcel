@@ -135,7 +135,7 @@ impl Workbook {
     pub(super) fn what_if_takes_cells(&self) -> bool {
         matches!(
             &self.forms.dialog,
-            Some(Form::GoalSeek(_) | Form::DataTable(_))
+            Some(Form::GoalSeek(_) | Form::DataTable(_) | Form::AdvancedFilter(_))
         )
     }
 
@@ -147,6 +147,9 @@ impl Workbook {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(self.forms.dialog, Some(Form::AdvancedFilter(_))) {
+            self.point_advanced(cell, cx);
+        }
         let text = TextBuffer::new(absolute(cell));
         match &mut self.forms.dialog {
             Some(Form::GoalSeek(d)) if d.field != Goal::To => {

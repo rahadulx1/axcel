@@ -102,7 +102,7 @@ impl Key {
 
 /// A formula written for a rule's anchor, read for any cell of the rule.
 #[derive(Debug)]
-struct RelativeFormula {
+pub(super) struct RelativeFormula {
     text: String,
     anchor: CellRef,
     /// The formula at the anchor; `None` when it does not parse.
@@ -113,7 +113,7 @@ struct RelativeFormula {
 }
 
 impl RelativeFormula {
-    fn new(book: &Book, text: &str, anchor: CellRef) -> Self {
+    pub(super) fn new(book: &Book, text: &str, anchor: CellRef) -> Self {
         let parse = |src: &str| formula::parse_with(src, &|name| book.sheet_by_name(name)).ok();
         Self {
             text: text.to_owned(),
@@ -144,7 +144,7 @@ impl RelativeFormula {
             .map(Cow::Owned)
     }
 
-    fn value(&self, book: &Book, sheet: SheetId, at: CellRef) -> Option<CellValue> {
+    pub(super) fn value(&self, book: &Book, sheet: SheetId, at: CellRef) -> Option<CellValue> {
         let expr = self.at(book, at)?;
         Some(formula::evaluate(&expr, book, sheet))
     }
@@ -244,7 +244,7 @@ fn relocate(base: &Expr, probe: &Expr, dr: i64, dc: i64) -> Option<Expr> {
 }
 
 /// A formula's result as a condition: nonzero numbers and TRUE hold.
-fn truthy(value: &CellValue) -> bool {
+pub(super) fn truthy(value: &CellValue) -> bool {
     match value {
         CellValue::Number(n) => *n != 0.,
         CellValue::Bool(b) => *b,

@@ -25,6 +25,8 @@ pub enum SheetEdit {
     Lines(LineEdit),
     /// Cells typed, as [`Book::apply`] takes them: `""` empties a cell.
     Inputs(Vec<(CellRef, String)>),
+    /// Cells given what they hold, whatever typing it would do.
+    Cells(Vec<(CellRef, CellInput)>),
     /// A style laid over a range.
     Style(CellRange, StylePatch),
     /// A number format laid over a range.
@@ -185,6 +187,13 @@ impl Book {
                     .map(|(at, text)| (sheet, at, text))
                     .collect();
                 Step::Inputs(self.apply(&cells))
+            }
+            SheetEdit::Cells(cells) => {
+                let cells: Vec<_> = cells
+                    .into_iter()
+                    .map(|(at, input)| (sheet, at, input))
+                    .collect();
+                Step::Inputs(self.apply_inputs(&cells))
             }
             SheetEdit::Style(range, patch) => {
                 Step::StyleUndo(Box::new(self.lay_style(sheet, range, patch)))

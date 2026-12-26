@@ -11,8 +11,8 @@ use gpui::{Context, Div, FocusHandle, ScrollHandle, Stateful, Window, div, point
 
 use super::text_input::TextTarget;
 use super::{
-    Confirm, LINE_H, MoveDown, MoveUp, Workbook, custom_lists, dialog, error_checking,
-    function_dialogs, series_dialog, special_dialog, what_if,
+    Confirm, LINE_H, MoveDown, MoveUp, Workbook, advanced_filter, custom_lists, dialog,
+    error_checking, function_dialogs, series_dialog, special_dialog, what_if,
 };
 
 /// The dialog that is open.
@@ -25,6 +25,7 @@ pub(super) enum Form {
     GoalSeek(what_if::GoalSeekDialog),
     GoalStatus(what_if::GoalStatus),
     DataTable(what_if::DataTableDialog),
+    AdvancedFilter(advanced_filter::AdvancedDialog),
     Evaluate(Box<axcel_core::FormulaSteps>),
     Error(error_checking::ErrorDialog),
 }
@@ -63,6 +64,7 @@ impl FormsUi {
             Form::Arguments(d) => d.buffer(),
             Form::GoalSeek(d) => Some(d.buffer()),
             Form::DataTable(d) => Some(d.buffer()),
+            Form::AdvancedFilter(d) => Some(d.buffer()),
             Form::Special(_) | Form::GoalStatus(_) | Form::Evaluate(_) | Form::Error(_) => None,
         }
     }
@@ -75,6 +77,7 @@ impl FormsUi {
             Form::Arguments(d) => d.buffer_ref(),
             Form::GoalSeek(d) => Some(d.buffer_ref()),
             Form::DataTable(d) => Some(d.buffer_ref()),
+            Form::AdvancedFilter(d) => Some(d.buffer_ref()),
             Form::Special(_) | Form::GoalStatus(_) | Form::Evaluate(_) | Form::Error(_) => None,
         }
     }
@@ -196,6 +199,7 @@ impl Workbook {
             Form::GoalSeek(d) => self.goal_seek_panel(d, window, cx),
             Form::GoalStatus(d) => self.goal_status_panel(d, window, cx),
             Form::DataTable(d) => self.data_table_panel(d, window, cx),
+            Form::AdvancedFilter(d) => self.advanced_filter_panel(d, window, cx),
             Form::Evaluate(steps) => self.evaluate_panel(steps, window, cx),
             Form::Error(d) => self.error_panel(d, window, cx),
         };

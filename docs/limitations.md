@@ -100,16 +100,19 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   over all the results ends the table, and a cut moves a table only
   together with the row above it and the column to its left. Differences
   from Excel: axcel refuses to cut a table or one of its input cells to
-  another sheet; there is no Data Table dialog, so a table cannot be made
-  or its input cells changed; and "Automatic except for data tables" is
+  another sheet; and "Automatic except for data tables" is
   kept through a save but cannot be chosen.
-- **Advanced filters** (Data > Advanced) are kept, not run: a list
-  Excel filtered in place comes back filtered, with the rows hidden, and
-  Excel can clear it. axcel has no command that clears or reruns it yet;
-  select across the hidden rows and choose Unhide. The criteria and
-  copy-to ranges Excel remembers (`_xlnm.Criteria`, `_xlnm.Extract`)
-  stay only when saving into the file they came from and do not follow
-  inserted or deleted rows.
+- **Advanced filters** (Data > Advanced) are read by the rules of the
+  database functions, not yet checked against Excel case by case. Pressing
+  a cell while the dialog is open takes the data around it; a range is
+  typed. The criteria and copy-to ranges Excel remembers
+  (`_xlnm.Criteria`, `_xlnm.Extract`) are not written for a filter run
+  here, and those of a file stay only when saving into it and do not
+  follow inserted or deleted rows.
+- **Flash Fill** looks for its own simplest pattern (words, runs of digits,
+  text between marks, characters by place, upper and lower case, fixed
+  text). Where the examples leave a choice Excel can choose another. It has
+  no options button and does not offer itself while typing.
 - **Default font.** The workbook's default font (the Normal style) is
   kept and cells without a font of their own draw and print in it, but
   it cannot be changed in axcel, and a book read from CSV, ODS, XLS or
@@ -199,8 +202,8 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   row or a column of typed numbers, "misleading number formats" only
   at a formula that is one cell reference, and "data entered in a
   table is invalid" marks nothing.
-- **Precision as displayed** is in the engine only: no option turns
-  it on and a file's setting is not read. A number already in a cell
+- **Precision as displayed** is set in Options > Advanced and kept in the
+  file; turning it on cannot be undone, as in Excel. A number already in a cell
   is not rounded again when the cell's format changes, until it is
   typed or calculated again; Excel rounds it at once and for good. A formula typed into a General cell
   takes its format from the cells it reads by axcel's rules, which are
