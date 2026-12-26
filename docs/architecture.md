@@ -397,4 +397,11 @@ in a row reduced to one blank element for hit testing
 text, data bars, icons and links are full elements (`render_cell`). Text
 overflowing into empty neighbours, borders, filter buttons, sparklines
 and drawings are drawn as layers above the cells. `AXCEL_FRAME_STATS=1`
-prints frame timings (`workbook/frames.rs`).
+prints frame timings (`workbook/frames.rs`), and `AXCEL_TIME_COMMANDS=1`
+how long the commands that go over a whole sheet hold the window.
+
+Those commands (sorting, inserting and deleting rows, columns and cells,
+undo and redo) run away from the thread that draws once a book has more than
+50,000 cells (`workbook/working.rs`): on a copy of the window's `GridState`,
+which takes its place when they are done. Until then the windows on the book
+take no other command, and keys pressed are kept and typed after.

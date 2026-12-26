@@ -213,12 +213,16 @@ impl Workbook {
             return;
         }
         let (range, header) = (d.range, d.header);
-        let mut result = Ok(());
-        self.apply(cx, |s| result = s.sort_with_keys(range, header, keys));
-        match result {
-            Ok(()) => self.close_sort_dialog(window, cx),
-            Err(e) => self.edit_sort_dialog(cx, |d| d.error = Some(e.to_owned())),
-        }
+        self.work(
+            "Sorting",
+            window,
+            cx,
+            move |s| s.sort_with_keys(range, header, keys),
+            |this, result, window, cx| match result {
+                Ok(()) => this.close_sort_dialog(window, cx),
+                Err(e) => this.edit_sort_dialog(cx, |d| d.error = Some(e.to_owned())),
+            },
+        );
     }
 
     /// The row of the level `i`: what it is called, then its three

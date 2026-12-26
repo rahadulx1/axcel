@@ -317,7 +317,10 @@ pub fn quit(cx: &mut App) {
         let Some(handle) = handle.downcast::<Workbook>() else {
             continue;
         };
-        if handle.read(cx).is_ok_and(|wb| wb.is_dirty()) {
+        if handle
+            .read(cx)
+            .is_ok_and(|wb| wb.is_dirty() || wb.is_working())
+        {
             let _ = handle.update(cx, |wb, window, cx| {
                 window.activate_window();
                 // Another window on the same book closes at once; the
@@ -378,7 +381,7 @@ impl Workbook {
 
     /// A file is being read or written for this window.
     pub(super) fn is_busy(&self) -> bool {
-        self.loading.is_some() || self.saving
+        self.loading.is_some() || self.saving || self.is_working()
     }
 
     pub(super) fn display_name(&self) -> String {
@@ -669,8 +672,7 @@ impl Workbook {
                         // question already on screen is answered first: one
                         // drawn in the window would be replaced, and its
                         // asker told nothing was chosen.
-                        if wb.saving
-                            || wb.loading.is_some()
+                        if wb.is_busy()
                             || wb.reload_prompt_open
                             || window.has_active_prompt()
                             || !wb.leads_siblings()
@@ -858,7 +860,7 @@ impl Workbook {
                         wb.path = Some(path.clone());
                         wb.saved_revision = revision;
                         if let Some(notes) = saved_notes {
-                            wb.state.book.remember_saved_notes(notes);
+                            wb.remember_saved_notes(notes);
                         }
                         wb.clear_recovery();
                         recent::remember(&path, cx);
@@ -895,6 +897,10 @@ impl Workbook {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Asked again once the command being worked out is done.
+        if self.close_after_work(then) {
+            return false;
+        }
         // Closing one of several windows on a book leaves the others
         // open with its changes. Quitting asks here, once, for them all.
         if then == AfterClose::Nothing && self.leave_siblings(cx) {

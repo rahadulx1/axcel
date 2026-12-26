@@ -1043,7 +1043,7 @@ impl Workbook {
                 .collect()
         }
         let mut facts = Facts::read(&self.state);
-        facts.modal = self.is_modal();
+        facts.modal = self.shows_modal();
         facts.field_list_open = self.fields_pane_shown();
         facts.comments_open = self.task_pane_open(super::task_pane::PaneId::Comments);
         let mut menus = Vec::new();
@@ -1125,7 +1125,7 @@ impl Workbook {
     /// The facts the ribbon shows, with what the view knows of them.
     fn ribbon_facts(&self) -> Facts {
         let mut facts = Facts::read(&self.state);
-        facts.modal = self.is_modal();
+        facts.modal = self.shows_modal();
         facts.field_list_open = self.fields_pane_shown();
         for context in &self.ribbon.forced {
             if !facts.contexts.contains(context) {

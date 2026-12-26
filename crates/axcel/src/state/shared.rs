@@ -12,7 +12,7 @@
 //! history is a list of shared steps. The windows' views are left as they
 //! are, except where the change took away what a view was on.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use axcel_core::{Book, CellRef};
 
@@ -22,17 +22,17 @@ use super::{Change, GridState};
 /// The undo or redo steps of a document, shared between its windows: a
 /// step is copied only when a window changes one that another still has.
 #[derive(Debug, Clone, Default)]
-pub(super) struct History(Vec<Rc<Change>>);
+pub(super) struct History(Vec<Arc<Change>>);
 
 impl History {
     pub(super) fn push(&mut self, change: Change) {
-        self.0.push(Rc::new(change));
+        self.0.push(Arc::new(change));
     }
 
     pub(super) fn pop(&mut self) -> Option<Change> {
         self.0
             .pop()
-            .map(|c| Rc::try_unwrap(c).unwrap_or_else(|c| (*c).clone()))
+            .map(|c| Arc::try_unwrap(c).unwrap_or_else(|c| (*c).clone()))
     }
 
     pub(super) fn len(&self) -> usize {
@@ -45,14 +45,14 @@ impl History {
     }
 
     pub(super) fn last_mut(&mut self) -> Option<&mut Change> {
-        self.0.last_mut().map(Rc::make_mut)
+        self.0.last_mut().map(Arc::make_mut)
     }
 
     /// The step at `at`, or the last when those after it were folded
     /// into one.
     pub(super) fn get_mut(&mut self, at: usize) -> Option<&mut Change> {
         let last = self.0.len().checked_sub(1)?;
-        self.0.get_mut(at.min(last)).map(Rc::make_mut)
+        self.0.get_mut(at.min(last)).map(Arc::make_mut)
     }
 
     pub(super) fn retain(&mut self, keep: impl Fn(&Change) -> bool) {
@@ -67,12 +67,19 @@ impl History {
         self.0.clear();
     }
 
+    /// As many steps that hold nothing, for a window that only shows how
+    /// many there are.
+    fn hollow(&self, view: super::View) -> Self {
+        let step = Arc::new(Change::at(view));
+        Self(vec![step; self.0.len()])
+    }
+
     /// The steps from `at` on, taken off.
     pub(super) fn split_off(&mut self, at: usize) -> Vec<Change> {
         self.0
             .split_off(at)
             .into_iter()
-            .map(|c| Rc::try_unwrap(c).unwrap_or_else(|c| (*c).clone()))
+            .map(|c| Arc::try_unwrap(c).unwrap_or_else(|c| (*c).clone()))
             .collect()
     }
 }
@@ -145,6 +152,26 @@ impl GridState {
         }
         self.origin = self.clamp_origin(self.origin);
         self.drawing = None;
+    }
+
+    /// This window's state to work on away from the thread that draws,
+    /// while this one goes on showing what there was; it is then replaced
+    /// by what comes of the work. The history goes along rather than being
+    /// shared, so that undoing a large step does not copy it first.
+    pub fn hand_over(&mut self) -> GridState {
+        let mut working = self.clone();
+        // This one's are let go of before the work takes a step off.
+        self.undo = working.undo.hollow(self.view());
+        self.redo = working.redo.hollow(self.view());
+        working.stats = Default::default();
+        working
+    }
+
+    /// How many cells the document holds, by which commands that go over
+    /// a whole sheet are known to be quick.
+    pub fn cells_held(&self) -> usize {
+        let sheets = self.book.sheet_ids();
+        sheets.iter().map(|s| self.book.len(*s)).sum()
     }
 
     /// A second view of this window's document, on the same sheet with
@@ -226,6 +253,6 @@ mod tests {
         one.type_text("x");
         one.confirm(true);
         let two = one.new_view();
-        assert!(Rc::ptr_eq(&one.undo.0[0], &two.undo.0[0]));
+        assert!(Arc::ptr_eq(&one.undo.0[0], &two.undo.0[0]));
     }
 }

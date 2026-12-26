@@ -102,6 +102,7 @@ It builds the release, then keeps in `target\perf\before`:
 | `stress.tsv` | Each step on a large workbook: open, edit, sort, filter, insert, save |
 | `app.tsv` | Time to a window, memory, processor use when idle |
 | `frames.txt` | How long frames took while scrolling |
+| `commands.txt` | Sort, insert, delete and undo in the app: how long each took, and the longest the window did not answer (also in `app.tsv`) |
 
 Run it a second time as `-Label before2 -Against before`. What differs
 between two runs of the same code is noise: only count a change as real when

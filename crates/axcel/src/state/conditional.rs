@@ -23,6 +23,13 @@ pub(super) struct LookCache {
     looks: HashMap<CellRef, Option<ConditionalLook>>,
 }
 
+/// A copy works them out again.
+impl Clone for LookCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 impl GridState {
     /// What conditional formats do to a cell of the current sheet, for the
     /// values it holds now.

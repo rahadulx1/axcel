@@ -26,7 +26,7 @@ pub struct SelectionStats {
 }
 
 /// The statistics last worked out, and what they are of.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct StatsCache {
     key: Option<(u64, SheetId, CellRange)>,
     stats: Option<SelectionStats>,

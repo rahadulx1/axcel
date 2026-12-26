@@ -65,6 +65,18 @@ and their files can rely on.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-26
+
+### Fixed
+
+- Sorting, inserting and deleting rows, columns or cells, Undo and Redo no
+  longer freeze the window in a large workbook. They run in the background: a
+  panel says what is being done if it takes a moment, and keys pressed
+  meanwhile are typed once it is done. With 1.4 million cells a sort held the
+  window for 1.5 seconds and now holds it for 0.03.
+- Closing the window or quitting while such a command runs waits for it, then
+  asks about unsaved changes as usual.
+
 ## [0.3.2] - 2026-12-26
 
 Faster on Windows most of all. The times are for a workbook of 280,000 cells
@@ -1576,7 +1588,8 @@ The first release candidate: everything to date.
 - A resaved workbook with a table header reference opens in Excel without
   repair.
 
-[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/rahadulx1/axcel/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/rahadulx1/axcel/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/rahadulx1/axcel/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/rahadulx1/axcel/releases/tag/v0.3.0
