@@ -343,7 +343,10 @@ pub(crate) fn merge(
     }
     let mut orig_sheet_docs: HashMap<String, Doc> = HashMap::new();
     for p in placed.iter().filter(|p| p.original.is_some()) {
-        if let Some(doc) = text(&mut orig, &p.part).and_then(|xml| Doc::parse(&xml)) {
+        // Its rows are the book's to write, and nearly all of a large
+        // sheet, so they are not read.
+        let xml = text(&mut orig, &p.part).map(crate::sheet_data::without_rows);
+        if let Some(doc) = xml.and_then(|xml| Doc::parse(&xml)) {
             for child in &doc.children {
                 if !OWNED_SHEET_ELEMENTS.contains(&local(&child.name)) {
                     scan(&child.xml);

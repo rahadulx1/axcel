@@ -362,7 +362,7 @@ impl Book {
                     self.write_input(addr, &input);
                     // It computes what it did before, so keeps its format.
                     if let Some(c) = self.cell_mut(addr) {
-                        c.implicit = cell.implicit.clone();
+                        c.set_implicit(cell.implicit().cloned());
                     }
                 }
                 None => self.put(addr, cell.clone()),

@@ -76,7 +76,7 @@ impl Book {
         }
         if let Some(cell) = self.cell_mut(addr) {
             cell.content = Content::Value(CellValue::Number(shown));
-            cell.text = shown.to_string();
+            cell.set_text(&shown.to_string());
         }
         self.lookups.invalidate(addr.sheet, addr.at);
         true
