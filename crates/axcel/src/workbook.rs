@@ -936,7 +936,7 @@ impl Workbook {
             return None;
         }
         self.state.kept_formula(self.state.active()).map(|_| {
-            "Shows the value saved in the file, or #N/A for a copy made since: axcel can't              calculate this formula yet"
+            "Shows the value saved in the file, or #N/A for a copy made since: Axcel can't              calculate this formula yet"
                 .to_owned()
         })
     }
@@ -3826,8 +3826,8 @@ pub fn menus() -> Vec<gpui::Menu> {
     vec![
         Menu {
             disabled: false,
-            name: "axcel".into(),
-            items: vec![MenuItem::action("Quit axcel", Quit)],
+            name: "Axcel".into(),
+            items: vec![MenuItem::action("Quit Axcel", Quit)],
         },
         Menu {
             disabled: false,

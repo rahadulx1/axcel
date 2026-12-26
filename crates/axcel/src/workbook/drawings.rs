@@ -585,7 +585,7 @@ impl Workbook {
             .map_err(|e| e.to_string())
             .and_then(|bytes| {
                 Picture::from_bytes(bytes, extension)
-                    .ok_or_else(|| "it is not an image axcel can show".to_owned())
+                    .ok_or_else(|| "it is not an image Axcel can show".to_owned())
             });
         match picture {
             Ok(picture) => {

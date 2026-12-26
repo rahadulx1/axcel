@@ -1,5 +1,9 @@
 # Changelog
 
+Axcel is a fork of [ZCEL](https://github.com/RAGTUX-COM/ZCEL), taken after its
+0.2.0. Everything up to and including 0.2.0 below is ZCEL's work, under its
+name.
+
 All notable changes to zcel are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as described in the
@@ -55,18 +59,39 @@ and their files can rely on.
 2. Bump `version` under `[workspace.package]` in `Cargo.toml`, then run
    `cargo update -w` so `Cargo.lock` follows.
 3. Commit, tag the commit `vX.Y.Z` and push the tag.
-4. The `Release` workflow (`.forgejo/workflows/release.yml` on Forgejo,
-   the primary repository) builds the macOS, Linux and Windows artefacts
-   and publishes a Forgejo release whose notes are that version's section
-   of this file.
-
-The same workflow runs on pull requests as a dry run when they touch the
-build configuration or the packaging; add the `release-build` label to a
-pull request to build its artefacts regardless. It also runs every night
-on `main` as a dry run when `main` has changed in the last day, so
-ordinary code changes meet the optimised build before a tag.
+4. The [Release workflow](.github/workflows/release.yml) tests on macOS and
+   Windows, builds for both and publishes a GitHub release whose notes are
+   that version's section of this file.
 
 ## [Unreleased]
+
+## [0.3.0] - 2026-12-26
+
+The first release of Axcel. Times are single runs on an Apple M2 with 8 GB.
+
+### Added
+
+- Workbooks encrypted with a password open, and are saved encrypted again,
+  their recovery copies too. File > Info > Encrypt with Password sets,
+  changes or removes the password.
+- What is typed or pasted into a cell with the Text format stays text: `007`
+  keeps its zeros and `=A1` is no formula.
+- A number format's text section applies to text (`"ID "@`, `;;;`), and the
+  built-in fraction formats show fractions.
+- A table can be named without brackets: `=ROWS(Sales)`.
+
+### Changed
+
+- Saving ten million values takes 8.3 seconds where it took 20, and half the
+  memory; a million formulas 8.3 seconds where it took 13.
+- Inserting a row into a million filled formulas takes 0.8 seconds where it
+  took 2.4.
+- Ten million values take 620 MB in memory where they took 965.
+- A save reaches the disk and is read back before it replaces the file that
+  was there.
+- A new file has the permissions other programs' files have, not a private
+  file's.
+- New name, icon and identity. Axcel installs beside ZCEL, not over it.
 
 ## [0.2.0] - 2026-12-15
 
@@ -1477,7 +1502,8 @@ The first release candidate: everything to date.
 - A resaved workbook with a table header reference opens in Excel without
   repair.
 
-[Unreleased]: https://github.com/RAGTUX-COM/ZCEL/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/rahadulx1/axcel/releases/tag/v0.3.0
 [0.2.0]: https://github.com/RAGTUX-COM/ZCEL/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/RAGTUX-COM/ZCEL/compare/v0.1.0-rc.1...v0.1.0
 [0.1.0-rc.1]: https://github.com/RAGTUX-COM/ZCEL/releases/tag/v0.1.0-rc.1

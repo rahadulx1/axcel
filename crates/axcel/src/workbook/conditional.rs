@@ -753,7 +753,7 @@ impl Workbook {
             match Graded::of(&rule.rule) {
                 Some(graded) => self.open_graded(graded, Some(index), window, cx),
                 None => {
-                    self.notice = Some(Notice::info("axcel cannot edit this kind of rule"));
+                    self.notice = Some(Notice::info("Axcel cannot edit this kind of rule"));
                     cx.notify();
                 }
             }
