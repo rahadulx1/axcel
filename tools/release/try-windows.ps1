@@ -1,0 +1,61 @@
+# Opens a made-up workbook in an installed Axcel, works in it with the
+# keyboard and keeps a picture of each step. Fails when Axcel closes or does
+# not open a window. For a runner or a spare desktop: it types into
+# whatever window is in front.
+param(
+    [Parameter(Mandatory)] [string] $Exe,
+    [Parameter(Mandatory)] [string] $Out
+)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
+
+# Settings of its own, dark, so nobody's are read or changed.
+$config = Join-Path ([IO.Path]::GetTempPath()) "axcel-try-$PID"
+New-Item -ItemType Directory -Force $config | Out-Null
+$env:AXCEL_CONFIG_DIR = $config
+$env:AXCEL_APPEARANCE = 'dark'
+
+$random = [Random]::new(42)
+$regions = 'North', 'South', 'East', 'West', 'Central'
+$rows = foreach ($i in 1..20000) {
+    '{0},{1},user{2}@example.com,{3}' -f $i, $regions[$random.Next(5)], $random.Next(100000), $random.Next(5, 500)
+}
+$file = Join-Path $config 'orders.csv'
+[IO.File]::WriteAllLines($file, [string[]](@('ID,Region,Email address of the customer,Price') + $rows))
+
+$app = Start-Process $Exe -ArgumentList "`"$file`"" -PassThru
+
+function Step([string] $name, [string] $keys, [int] $wait = 1500) {
+    if ($keys) { [Windows.Forms.SendKeys]::SendWait($keys) }
+    Start-Sleep -Milliseconds $wait
+    $app.Refresh()
+    if ($app.HasExited) { throw "Axcel closed at '$name' with code $($app.ExitCode)" }
+    $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+    $graphics = [Drawing.Graphics]::FromImage($picture)
+    $graphics.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
+    $picture.Save((Join-Path $Out "$name.png"))
+    $graphics.Dispose()
+    $picture.Dispose()
+    Write-Host ("{0}: window '{1}', {2:N0} MB, {3:N1} s of CPU" -f $name, $app.MainWindowTitle, ($app.WorkingSet64 / 1MB), $app.CPU)
+}
+
+try {
+    Step '1-opened' '' 10000
+    if ($app.MainWindowHandle -eq 0) { throw 'Axcel opened no window' }
+    (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
+    Step '2-filter-on' '^+l'
+    # Along to Region, its filter's menu, a search, OK.
+    Step '3-filter-menu' '{RIGHT}%{DOWN}'
+    Step '4-filter-search' 'North'
+    Step '5-filtered' '{ENTER}'
+    Step '6-all-selected' '^a'
+    Step '7-copied' '^c'
+}
+finally {
+    if (-not $app.HasExited) { $app.Kill() }
+    $log = Join-Path $config 'recovery\crash.log'
+    if (Test-Path $log) { Copy-Item $log $Out; Get-Content $log }
+}

@@ -334,6 +334,37 @@ pub(crate) struct ArrayFormula {
     pub dynamic: bool,
 }
 
+/// Whether the copies of one formula (see [`Book::copies_of`]) read in a
+/// file as they do here, by the sheet they are on and their number.
+pub(crate) type SameInFile = std::collections::HashMap<(SheetId, usize), bool>;
+
+/// A number as files hold a result: every digit it has, where showing one
+/// stops at the fifteenth.
+fn result_text(value: &CellValue) -> String {
+    match value {
+        CellValue::Number(n) if *n != 0. && !(1e-5..1e21).contains(&n.abs()) => format!("{n:E}"),
+        CellValue::Number(n) => n.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Formula text in the form files have it.
+fn formula_to_file(book: &Book, sheet: SheetId, at: CellRef, src: &str) -> (String, String) {
+    // Files number the other workbooks a formula reads.
+    let books = book.external_books();
+    let src = formula::map_external_books(src, &|name| {
+        books
+            .iter()
+            .position(|b| b.name.eq_ignore_ascii_case(name))
+            .map(|i| (i + 1).to_string())
+    });
+    // Files spell out `[@Q1]` and name the table of `[Q1]`.
+    let table = book.table_at(sheet, at).map(|t| t.name.as_str());
+    let src = formula::structured_to_file(&src, table).to_string();
+    let text = to_file(&src);
+    (src, text)
+}
+
 /// Writes a formula cell: a formula whose array spills as a dynamic array
 /// formula over the cells it takes, with their values, and one that
 /// computes arrays without spilling as a one-cell dynamic array formula.
@@ -347,22 +378,29 @@ pub(crate) fn write_formula(
     src: &str,
     worksheet: &mut Worksheet,
     format_of: &mut dyn FnMut(CellRef) -> XlsxFormat,
+    same: &mut SameInFile,
 ) -> Result<Option<String>, Error> {
-    // Files number the other workbooks a formula reads.
-    let books = book.external_books();
-    let src = formula::map_external_books(src, &|name| {
-        books
-            .iter()
-            .position(|b| b.name.eq_ignore_ascii_case(name))
-            .map(|i| (i + 1).to_string())
-    });
-    // Files spell out `[@Q1]` and name the table of `[Q1]`.
-    let table = book.table_at(sheet, at).map(|t| t.name.as_str());
-    let src = formula::structured_to_file(&src, table);
-    let text = to_file(&src);
+    let typed = src;
+    // Copies of a formula are worded alike: whether the file has them as
+    // they are is worked out for the first of them.
+    let copies = book.copies_of(sheet, at);
+    let known = copies.and_then(|(id, _)| same.get(&(sheet, id)).copied());
+    let (src, text) = match known {
+        Some(true) => (src.to_owned(), src.to_owned()),
+        _ => formula_to_file(book, sheet, at, src),
+    };
+    let legacy = |src: &str| book.legacy_formula(sheet, src).is_some();
+    let reads_differently = match (known, copies) {
+        (Some(true), Some((_, true))) => false,
+        _ => legacy(&src),
+    };
+    if let (None, Some((id, single))) = (known, copies) {
+        let as_is = src == typed && text == typed;
+        same.insert((sheet, id), as_is && !(single && reads_differently));
+    }
     let mut f = Formula::new(format!("={text}"));
     if let Some(v) = book.get(sheet, at) {
-        f = f.set_result(v.to_string());
+        f = f.set_result(result_text(v));
     }
     // MAX_COLS is 16 384, so every column fits in a u16.
     let (row, col) = (at.row, at.col as u16);
@@ -400,7 +438,7 @@ pub(crate) fn write_formula(
         // Marked dynamic when it computed arrays, and when read as a legacy
         // formula it would mean something else (as Excel marks them), so
         // it reads back as written.
-        None if book.is_array_formula(sheet, at) || book.legacy_formula(sheet, &src).is_some() => {
+        None if book.is_array_formula(sheet, at) || reads_differently => {
             worksheet.write_dynamic_formula_with_format(row, col, f, &format)?;
         }
         None => {

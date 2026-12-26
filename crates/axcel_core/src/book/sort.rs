@@ -343,18 +343,31 @@ impl Book {
             .map(|(at, n)| (*at, n.clone()))
             .collect();
 
+        // Copies leave their runs together and join new ones together;
+        // one by one, each would link its run again.
+        self.leave_runs_where(sheet, |at| {
+            range.contains_col(at.col) && dest.contains_key(&at.row)
+        });
         let taken: Vec<(CellRef, Cell)> = cells
             .iter()
             .filter_map(|at| Some((*at, self.take(Addr { sheet, at: *at })?)))
             .collect();
         let mut touched: Vec<Addr> = Vec::with_capacity(taken.len() * 2);
+        let mut rejoin = Vec::new();
         for (from, cell) in &taken {
             let to = CellRef::new(dest[&from.row], from.col);
             let addr = Addr { sheet, at: to };
+            touched.push(Addr { sheet, at: *from });
+            touched.push(addr);
+            let rows = i64::from(to.row) - i64::from(from.row);
+            if let Some((copy, join)) = cell.copy_moved(rows) {
+                self.put_cell(addr, copy, false);
+                rejoin.push((addr, join.0, join.1));
+                continue;
+            }
             let shifted = cell.formula().map(|_| {
                 let input = cell.input();
                 let src = input.strip_prefix('=').unwrap_or(&input);
-                let rows = i64::from(to.row) - i64::from(from.row);
                 format!("={}", formula::shift_references(src, rows, 0))
             });
             match shifted {
@@ -367,9 +380,8 @@ impl Book {
                 }
                 None => self.put(addr, cell.clone()),
             }
-            touched.push(Addr { sheet, at: *from });
-            touched.push(addr);
         }
+        self.join_runs(rejoin);
         // Cells left empty by rows moving away change too.
         touched.extend(cells.iter().map(|at| Addr { sheet, at: *at }));
 
@@ -473,14 +485,20 @@ impl Book {
             .filter(in_rows)
             .collect();
         let mut touched: Vec<Addr> = current.iter().map(|at| Addr { sheet, at: *at }).collect();
+        self.leave_runs_where(sheet, |at| in_rows(&at));
         for addr in &touched {
             self.remove(*addr);
         }
+        let mut rejoin = Vec::new();
         for (at, cell) in before {
             let addr = Addr { sheet, at };
-            self.put(addr, cell);
+            if let Some((tree, offset)) = cell.run_of_copy() {
+                rejoin.push((addr, tree, offset));
+            }
+            self.put_cell(addr, cell, false);
             touched.push(addr);
         }
+        self.join_runs(rejoin);
         if let Some(grid) = self.grid_mut(sheet) {
             grid.formats = formats.into();
             grid.cell_formats.retain(|at, _| !in_rows(at));
@@ -620,6 +638,122 @@ pub(super) fn permute_layer(
 mod tests {
     use super::*;
     use crate::{CellError, CellValue};
+
+    /// Sorting moves copies without writing their text; what they say,
+    /// compute and are read by must be what writing the text gives.
+    #[test]
+    fn sorted_copies_are_what_writing_them_gives() {
+        const ROWS: u32 = 60;
+        let mut book = Book::new();
+        let sheet = book.first_sheet();
+        let at = |row, col| CellRef::new(row, col);
+        for r in 0..ROWS {
+            let n = r + 1;
+            let key = (r * 37) % ROWS;
+            // Two breaks, so the copies stand in several runs.
+            let scaled = if r % 20 == 7 {
+                format!("=A{n}*3")
+            } else {
+                format!("=A{n}*2+$H$1")
+            };
+            for (col, input) in [
+                (0, key.to_string()),
+                (1, scaled),
+                (2, format!("=B{n}+SUM($A$1:$A${ROWS})")),
+                (3, format!("=IF(C{n}>100,\"HIGH\",\"LOW\")")),
+            ] {
+                book.set_input(sheet, at(r, col), &input).unwrap();
+            }
+        }
+        book.set_input(sheet, at(0, 7), "5").unwrap();
+        book.set_input(sheet, at(1, 7), &format!("=SUM(C1:C{ROWS})"))
+            .unwrap();
+        let look = |book: &Book| -> Vec<(String, Option<CellValue>)> {
+            (0..ROWS)
+                .flat_map(|r| (0..8).map(move |c| at(r, c)))
+                .map(|a| {
+                    let input = book.input(sheet, a).map(|i| i.into_owned());
+                    (input.unwrap_or_default(), book.get(sheet, a).cloned())
+                })
+                .collect()
+        };
+        let before = look(&book);
+        let range = CellRange::new(at(0, 0), at(ROWS - 1, 3));
+        let undo = book.sort(sheet, range, &[SortKey::ascending(0)]).unwrap();
+
+        // The same rows typed in their new order.
+        let mut typed = Book::new();
+        let other = typed.first_sheet();
+        for (i, (input, _)) in look(&book).iter().enumerate() {
+            let a = at(i as u32 / 8, i as u32 % 8);
+            typed.set_input(other, a, input).unwrap();
+        }
+        let sorted = look(&book);
+        assert_eq!(sorted[0].0, "0");
+        assert_eq!(sorted[1].0, "=A1*2+$H$1");
+        for r in 0..ROWS {
+            assert_eq!(
+                book.get(sheet, at(r, 0)),
+                Some(&CellValue::Number(r.into()))
+            );
+        }
+        // They are linked where they stand now: changes reach them.
+        for (cell, input) in [(at(9, 0), "1000"), (at(0, 7), "50")] {
+            book.set_input(sheet, cell, input).unwrap();
+            typed.set_input(other, cell, input).unwrap();
+            for r in 0..ROWS {
+                for c in 0..8 {
+                    let a = at(r, c);
+                    assert_eq!(book.get(sheet, a), typed.get(other, a), "{a}");
+                }
+            }
+        }
+        book.set_input(sheet, at(9, 0), "9").unwrap();
+        book.set_input(sheet, at(0, 7), "5").unwrap();
+        assert_eq!(look(&book), sorted);
+        book.undo_sort(undo);
+        assert_eq!(look(&book), before);
+        // And once more after undoing.
+        book.set_input(sheet, at(0, 7), "6").unwrap();
+        assert_ne!(look(&book)[2], before[2]);
+    }
+
+    /// A copy whose reference sorting takes off the sheet is written as
+    /// its text says.
+    #[test]
+    fn sorting_a_copy_off_the_sheet_gives_a_reference_error() {
+        let mut book = Book::new();
+        let sheet = book.first_sheet();
+        for (a, input) in [
+            ("A3", "3"),
+            ("A4", "2"),
+            ("A5", "1"),
+            ("B3", "=C1"),
+            ("B4", "=C2"),
+            ("B5", "=C3"),
+        ] {
+            book.set_input(sheet, a.parse().unwrap(), input).unwrap();
+        }
+        let range = CellRange::new("A2".parse().unwrap(), "B5".parse().unwrap());
+        // The empty row sorts last, so every row moves up by one.
+        book.sort(
+            sheet,
+            range,
+            &[SortKey {
+                descending: true,
+                ..SortKey::ascending(0)
+            }],
+        )
+        .unwrap();
+        assert_eq!(
+            book.get(sheet, "B2".parse().unwrap()),
+            Some(&CellValue::Error(CellError::Ref))
+        );
+        assert_eq!(
+            book.input(sheet, "B3".parse().unwrap()).as_deref(),
+            Some("=C1")
+        );
+    }
 
     const S: SheetId = SheetId(0);
 

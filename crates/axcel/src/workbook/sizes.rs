@@ -3,9 +3,11 @@
 //! the default font, filled in when every selected line has the same
 //! size, as in Excel. The grid does the work (`state/sizes.rs`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use axcel_core::{Axis, CellRange, CellStyle, TextBuffer};
+use axcel_core::{Axis, Book, CellRange, CellRef, CellStyle, SheetId, TextBuffer};
 use gpui::{Context, Div, FocusHandle, Window, actions, div, prelude::*, px};
 
 use super::dialog_field::error_line;
@@ -31,6 +33,190 @@ const MEASURED: usize = 24;
 const DIALOG_W: f32 = 200.;
 const FIELD_W: f32 = 73.;
 const DIALOG_CONTEXT: &str = "SizeDialog";
+
+/// The rows one thread measures at a time.
+const ROWS_EACH: u32 = 4096;
+
+/// `rows` in blocks of [`ROWS_EACH`].
+fn blocks(rows: Range<u32>) -> Vec<Range<u32>> {
+    rows.clone()
+        .step_by(ROWS_EACH as usize)
+        .map(|row| row..rows.end.min(row.saturating_add(ROWS_EACH)))
+        .collect()
+}
+
+/// How wide each character is in each font.
+type Advances = HashMap<CellStyle, HashMap<char, f32>>;
+
+/// A column's longest values: how wide each is by its characters, its
+/// text and font, and the room it needs beside the text.
+type Longest = Vec<(f32, String, CellStyle, f32)>;
+
+fn keep_longest(longest: &mut Longest) {
+    longest.sort_by(|a, b| b.0.total_cmp(&a.0));
+    longest.truncate(MEASURED);
+}
+
+/// What measuring reads of a sheet, on any thread.
+struct Cells<'a> {
+    book: &'a Book,
+    sheet: SheetId,
+    formulas: bool,
+    zoom: f32,
+    /// The filters' ranges.
+    headings: Vec<CellRange>,
+}
+
+impl Cells<'_> {
+    /// How a cell in no table looks, on a sheet without conditional
+    /// formats. What those add is worked out, and remembered, by the
+    /// window's own thread ([`GridState::style_at`]).
+    fn style(&self, at: CellRef) -> Option<CellStyle> {
+        if self.book.table_at(self.sheet, at).is_some() {
+            return None;
+        }
+        let mut style = self.book.style_at(self.sheet, at);
+        if let Some(look) = self.book.pivot_look(self.sheet, at) {
+            axcel_core::under_pivot_look(&mut style, &look);
+        }
+        Some(style)
+    }
+}
+
+/// What going through some rows gives: the longest values by column, or
+/// the characters that have to be measured before it can.
+type Measured = Result<BTreeMap<u32, Longest>, HashSet<(CellStyle, char)>>;
+
+/// Goes through blocks of rows of `range` on several threads. Gives the
+/// longest values found, the blocks to go through again, and the
+/// characters to measure first.
+#[allow(clippy::type_complexity)]
+fn measure_rows(
+    cells: &Cells<'_>,
+    range: CellRange,
+    blocks: &[Range<u32>],
+    advances: &Advances,
+) -> (
+    Vec<(u32, Longest)>,
+    Vec<Range<u32>>,
+    HashSet<(CellStyle, char)>,
+) {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut out: Vec<(usize, Measured)> = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(rows) = blocks.get(i) else {
+                return out;
+            };
+            out.push((
+                i,
+                measure_block(cells, range, rows, advances, &|at| cells.style(at)),
+            ));
+        }
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get().min(8))
+        .min(blocks.len());
+    let results = std::thread::scope(|scope| {
+        let others: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
+        let mut results = work();
+        for other in others {
+            match other.join() {
+                Ok(done) => results.extend(done),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        results
+    });
+    let (mut done, mut again, mut unknown) = (Vec::new(), Vec::new(), HashSet::new());
+    for (i, result) in results {
+        match result {
+            Ok(columns) => done.extend(columns),
+            Err(missing) => {
+                again.push(blocks[i].clone());
+                unknown.extend(missing);
+            }
+        }
+    }
+    (done, again, unknown)
+}
+
+/// `style` gives how a cell looks, or `None` for one to leave out.
+fn measure_block(
+    cells: &Cells<'_>,
+    range: CellRange,
+    rows: &Range<u32>,
+    advances: &Advances,
+    style: &dyn Fn(CellRef) -> Option<CellStyle>,
+) -> Measured {
+    let block = CellRange::new(
+        CellRef::new(rows.start, range.start.col),
+        CellRef::new(rows.end - 1, range.end.col),
+    );
+    let Cells { book, sheet, .. } = *cells;
+    let mut columns: BTreeMap<u32, Longest> = BTreeMap::new();
+    let mut missing = HashSet::new();
+    let none = HashMap::new();
+    for (at, _) in book.values_in(sheet, block) {
+        let Some(style) = style(at) else {
+            continue;
+        };
+        if style.wraps() || book.merge_at(sheet, at).is_some() {
+            continue;
+        }
+        let text = if cells.formulas {
+            book.edit_text(sheet, at).map(|i| i.into_owned())
+        } else {
+            book.display(sheet, at)
+        };
+        let Some(text) = text else {
+            continue;
+        };
+        let button = cells
+            .headings
+            .iter()
+            .any(|r| r.start.row == at.row && r.contains_col(at.col));
+        let mut room = styling::indent_px(&style);
+        if button {
+            room += sheet_look::DROPDOWN * cells.zoom;
+        }
+        let font = CellStyle {
+            font_family: style.font_family,
+            font_size: style.font_size,
+            bold: style.bold,
+            italic: style.italic,
+            ..CellStyle::default()
+        };
+        let known = advances.get(&font).unwrap_or(&none);
+        let mut wide = 0f32;
+        for line in text.split('\n') {
+            let mut width = 0.;
+            for c in line.chars() {
+                match known.get(&c) {
+                    Some(w) => width += w,
+                    None => {
+                        missing.insert((font, c));
+                    }
+                }
+            }
+            wide = wide.max(width);
+        }
+        if !missing.is_empty() {
+            continue;
+        }
+        let longest = columns.entry(at.col).or_default();
+        longest.push((wide + room, text, font, room));
+        if longest.len() >= 16 * MEASURED {
+            keep_longest(longest);
+        }
+    }
+    if missing.is_empty() {
+        Ok(columns)
+    } else {
+        Err(missing)
+    }
+}
 
 pub(super) struct SizeDialog {
     axis: Axis,
@@ -116,68 +302,77 @@ impl Workbook {
     /// once, and only the longest are shaped, so that a column of a
     /// million rows is fitted without shaping a million lines.
     pub(super) fn fitted_widths(&self, range: CellRange, window: &Window) -> BTreeMap<u32, f32> {
-        type Longest = Vec<(f32, String, CellStyle, f32)>;
-        let mut advances: HashMap<CellStyle, HashMap<char, f32>> = HashMap::new();
+        let mut advances = Advances::new();
         let mut columns: BTreeMap<u32, Longest> = BTreeMap::new();
-        let formulas = self.state.show_formulas();
-        let filters = self.state.filters_on_sheet();
-        let cut = |longest: &mut Longest| {
-            longest.sort_by(|a, b| b.0.total_cmp(&a.0));
-            longest.truncate(MEASURED);
-        };
-        for (at, _) in self.state.values_in(range) {
-            let style = self.state.style_at(at);
-            if style.wraps() || self.state.merge_at(at).is_some() {
-                continue;
-            }
-            let text = if formulas {
-                self.shown_value(at).map(|v| v.to_string())
-            } else {
-                self.state.display(at)
-            };
-            let Some(text) = text else {
-                continue;
-            };
-            let button = filters
+        let book = &self.state.book;
+        let cells = Cells {
+            book,
+            sheet: self.state.sheet(),
+            formulas: self.state.show_formulas(),
+            zoom: self.state.zoom(),
+            headings: self
+                .state
+                .filters_on_sheet()
                 .iter()
-                .any(|(_, f)| f.header_row() == at.row && f.range.contains_col(at.col));
-            let mut room = styling::indent_px(&style);
-            if button {
-                room += sheet_look::DROPDOWN * self.state.zoom();
+                .map(|(_, f)| f.range)
+                .collect(),
+        };
+        // Only this thread can measure characters: rows with one not
+        // measured yet are gone through again once it is.
+        let measure = |unknown: HashSet<(CellStyle, char)>, advances: &mut Advances| {
+            for (font, c) in unknown {
+                let mut buffer = [0; 4];
+                let width = styling::styled_text_width(window, c.encode_utf8(&mut buffer), &font);
+                advances.entry(font).or_default().insert(c, width);
             }
-            let font = CellStyle {
-                font_family: style.font_family,
-                font_size: style.font_size,
-                bold: style.bold,
-                italic: style.italic,
-                ..CellStyle::default()
-            };
-            let known = advances.entry(font).or_default();
-            let mut buffer = [0; 4];
-            let wide = text
-                .split('\n')
-                .map(|line| {
-                    line.chars()
-                        .map(|c| {
-                            *known.entry(c).or_insert_with(|| {
-                                let one = c.encode_utf8(&mut buffer);
-                                styling::styled_text_width(window, one, &font)
-                            })
-                        })
-                        .sum::<f32>()
-                })
-                .fold(0., f32::max)
-                + room;
-            let longest = columns.entry(at.col).or_default();
-            longest.push((wide, text, font, room));
-            if longest.len() >= 16 * MEASURED {
-                cut(longest);
+        };
+        let mut keep = |done: Vec<(u32, Longest)>| {
+            for (col, longest) in done {
+                let all = columns.entry(col).or_default();
+                all.extend(longest);
+                keep_longest(all);
+            }
+        };
+        // Cells whose look this thread works out: those in tables, or all
+        // of them on a sheet with conditional formats.
+        let conditional = !self.state.conditional_rules().is_empty();
+        let own: Vec<CellRange> = if conditional {
+            vec![range]
+        } else {
+            book.tables_on(cells.sheet)
+                .filter_map(|t| t.range.intersection(&range))
+                .collect()
+        };
+        for part in own {
+            for rows in blocks(part.start.row..part.end.row.saturating_add(1)) {
+                let look = |at| Some(self.state.style_at(at));
+                loop {
+                    match measure_block(&cells, part, &rows, &advances, &look) {
+                        Ok(done) => break keep(done.into_iter().collect()),
+                        Err(unknown) => measure(unknown, &mut advances),
+                    }
+                }
+            }
+        }
+        if !conditional {
+            // The others on several threads: at first a few rows, for the
+            // fonts and most of the characters there are.
+            let end = range.end.row.saturating_add(1);
+            let first = end.min(range.start.row + 64);
+            for rows in [range.start.row..first, first..end] {
+                let mut todo = blocks(rows);
+                while !todo.is_empty() {
+                    let (done, again, unknown) = measure_rows(&cells, range, &todo, &advances);
+                    keep(done);
+                    measure(unknown, &mut advances);
+                    todo = again;
+                }
             }
         }
         columns
             .into_iter()
             .map(|(col, mut longest)| {
-                cut(&mut longest);
+                keep_longest(&mut longest);
                 let width = longest
                     .iter()
                     .map(|(_, text, font, room)| {
@@ -369,6 +564,51 @@ mod tests {
 
     fn widths(wb: &gpui::Entity<Workbook>, vcx: &mut gpui::VisualTestContext) -> Vec<f32> {
         wb.read_with(vcx, |wb, _| (0..4).map(|c| wb.state.col_width(c)).collect())
+    }
+
+    /// The longest value of a column counts wherever it is: far down, past
+    /// what one thread measures at a time, in characters and a font no
+    /// value before it has, and in a sheet with conditional formats.
+    #[gpui::test]
+    fn the_longest_value_is_found_far_down(cx: &mut gpui::TestAppContext) {
+        const ROWS: u32 = 3 * ROWS_EACH;
+        let mut book = Book::new();
+        let sheet = book.first_sheet();
+        let last = CellRef::new(ROWS - 2, 1);
+        for row in 0..ROWS {
+            for col in 0..3 {
+                let at = CellRef::new(row, col);
+                book.set_input(sheet, at, &(row % 10).to_string()).unwrap();
+            }
+        }
+        let long = "\u{c9}t\u{e9} \u{2014} Quality Workbooks & Co. ???";
+        book.set_input(sheet, last, long).unwrap();
+        let bold = axcel_core::StylePatch {
+            bold: Some(true),
+            ..Default::default()
+        };
+        book.set_style(sheet, CellRange::single(last), bold);
+        let (wb, vcx) = cx.add_window_view(|_, cx| Workbook::new(book, None, None, cx));
+        let range = CellRange::new(CellRef::new(0, 0), CellRef::new(ROWS - 1, 2));
+        let fitted = |wb: &gpui::Entity<Workbook>, vcx: &mut gpui::VisualTestContext| {
+            wb.update_in(vcx, |wb, window, _| {
+                let style = wb.state.style_at(last);
+                let text = styling::styled_text_width(window, long, &style).ceil();
+                (wb.fitted_widths(range, window), text)
+            })
+        };
+        let (widths, text) = fitted(&wb, vcx);
+        assert_eq!(widths[&1], text + crate::state::CELL_CHROME + 1.);
+        assert_eq!(widths[&0], widths[&2]);
+        assert!(widths[&0] < widths[&1]);
+        // The same when the window's thread works out how cells look.
+        wb.update(vcx, |wb, _| {
+            let rule = axcel_core::Rule::Expression("FALSE".into());
+            wb.state
+                .add_conditional_rule(rule, axcel_core::StylePatch::default(), false)
+                .unwrap();
+        });
+        assert_eq!(fitted(&wb, vcx).0, widths);
     }
 
     #[gpui::test]

@@ -56,6 +56,7 @@ pub struct Facts {
     pub frozen: bool,
     pub split: bool,
     pub gridlines: bool,
+    pub dark_cells: bool,
     /// Formulas are shown in place of their values.
     pub formulas: bool,
     /// The Format Painter holds formats.
@@ -272,6 +273,7 @@ impl Facts {
             frozen: frozen.rows > 0 || frozen.cols > 0,
             split: state.split().is_some(),
             gridlines: state.show_gridlines(),
+            dark_cells: crate::workbook::ribbon_actions::dark_cells(),
             formulas: state.show_formulas(),
             painter: state.format_painter().is_some(),
             sheet_protected: state.sheet_protection().is_some(),
@@ -385,6 +387,10 @@ pub fn number_format(f: &Facts) -> ControlState {
 
 pub fn gridlines(f: &Facts) -> ControlState {
     idle(f).toggled(f.gridlines)
+}
+
+pub fn dark_cells(f: &Facts) -> ControlState {
+    idle(f).toggled(f.dark_cells)
 }
 
 pub fn painter(f: &Facts) -> ControlState {

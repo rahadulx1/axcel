@@ -375,6 +375,26 @@ impl Book {
         }
     }
 
+    /// Adds the copies written while [`Book::joining`] put it off, where
+    /// they are still there, and stops putting it off.
+    pub(super) fn join_waiting(&mut self) {
+        let mut waiting = self.joining.take().unwrap_or_default();
+        waiting.sort_unstable();
+        waiting.dedup();
+        let copies = waiting
+            .into_iter()
+            .filter_map(|addr| {
+                let (tree, offset) = self.cell(addr)?.run_of_copy()?;
+                // One written over since may have joined already.
+                self.runs
+                    .holding(addr)
+                    .is_none()
+                    .then_some((addr, tree, offset))
+            })
+            .collect();
+        self.join_runs(copies);
+    }
+
     /// Takes the copy in `addr` out of its run, shortening or splitting
     /// it. Does nothing for a cell in no run.
     pub(super) fn leave_run(&mut self, addr: Addr) {

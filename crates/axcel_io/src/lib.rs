@@ -761,11 +761,15 @@ fn formula_source(text: &str, book_name: &dyn Fn(&str) -> Option<String>) -> Str
 /// starting at the cell, if any.
 fn formula_input(
     book: &Book,
-    sheet: SheetId,
+    (sheet, at): (SheetId, CellRef),
     src: String,
     array: Option<arrays::ArrayFormula>,
+    copies: &mut axcel_core::PlainCopies,
     value: impl FnOnce() -> CellValue,
 ) -> (CellInput, bool) {
+    if array.is_none() && copies.is_copy(at, &src) {
+        return (CellInput::Typed(format!("={src}")), false);
+    }
     if book.check_formula(&src).is_ok() {
         let input = match array {
             // Entered with Ctrl+Shift+Enter: it fills its block.
@@ -778,7 +782,10 @@ fn formula_input(
             // Written before dynamic arrays: it keeps the one value it
             // showed, marked with `@`.
             None => {
-                let src = book.legacy_formula(sheet, &src).unwrap_or(src);
+                let src = book.legacy_formula(sheet, &src).unwrap_or_else(|| {
+                    copies.note(book, at, &src);
+                    src
+                });
                 CellInput::Typed(format!("={src}"))
             }
         };
@@ -943,6 +950,7 @@ fn read_archive(archive: Archive) -> Result<Loaded, Error> {
     let mut found: HashMap<String, cells::SheetRead> = HashMap::new();
     for (file, &sheet) in file_sheets.iter().zip(&sheets) {
         let mut arrays = Arrays::default();
+        let mut copies = axcel_core::PlainCopies::default();
         let mut visit = |cell: &cells::CellRecord<'_>| -> Result<(), Error> {
             let at = cell.at().ok_or(Error::TooLarge)?;
             if let Some(range) = cell.array {
@@ -973,7 +981,8 @@ fn read_archive(archive: Archive) -> Result<Loaded, Error> {
                             .unwrap_or_else(|| CellValue::Text(String::new()))
                     };
                     let array = arrays.starting_at(at);
-                    let (input, kept) = formula_input(&book, sheet, src, array, cached);
+                    let (input, kept) =
+                        formula_input(&book, (sheet, at), src, array, &mut copies, cached);
                     if kept {
                         arrays.kept.insert(at);
                         kept_count += 1;
@@ -1388,6 +1397,7 @@ fn read_other(path: &Path) -> Result<Loaded, Error> {
     let mut kept_count = 0;
     for (name, &sheet) in names.iter().zip(&sheets) {
         let inputs = calamine_values(&mut workbook, name)?;
+        let mut copies = axcel_core::PlainCopies::default();
         // Formulas the reader cannot decode leave their cells as values,
         // which were read above.
         let texts = calamine_formulas(&mut workbook, name).unwrap_or_else(|| {
@@ -1419,7 +1429,7 @@ fn read_other(path: &Path) -> Result<Loaded, Error> {
                     .and_then(|&i| CellValue::parse_input(&inputs[i].1))
                     .unwrap_or_else(|| CellValue::Text(String::new()))
             };
-            let (input, kept) = formula_input(&book, sheet, src, None, cached);
+            let (input, kept) = formula_input(&book, (sheet, at), src, None, &mut copies, cached);
             kept_count += usize::from(kept);
             formulas.push((sheet, at, input));
         }
@@ -1492,12 +1502,17 @@ fn write_xlsx(
     // formats and the rows' and columns'.
     let marks = std::cell::RefCell::new(styles::Marks::default());
     // The writer format for a cell's number format and style.
-    // Most cells are formatted as the one before.
-    let mut latest: Option<(Option<String>, CellStyle, XlsxFormat)> = None;
+    // Most cells are formatted as the one above.
+    type Written = (Option<String>, CellStyle, XlsxFormat);
+    let mut latest: Vec<Option<Written>> = Vec::new();
     let mut format_of = |book: &Book, sheet: SheetId, at: CellRef| {
         let code = book.format_at(sheet, at).map(|f| f.code());
         let style = book.style_at(sheet, at);
-        if let Some((c, s, format)) = &latest
+        let col = at.col as usize;
+        if latest.len() <= col {
+            latest.resize_with(col + 1, || None);
+        }
+        if let Some((c, s, format)) = &latest[col]
             && c.as_deref() == code
             && *s == style
         {
@@ -1510,7 +1525,7 @@ fn write_xlsx(
                 marks.borrow_mut().format(code.as_deref(), style, &base)
             })
             .clone();
-        latest = Some((code, style, format.clone()));
+        latest[col] = Some((code, style, format.clone()));
         format
     };
     // Package entries of the sheets that show formulas, which the writer
@@ -1683,6 +1698,7 @@ fn write_xlsx(
             continue;
         };
         let mut shared = shared_formulas::Runs::default();
+        let mut same_in_file = arrays::SameInFile::new();
         // A slice of rows at a time: what every cell of a large sheet was
         // typed as takes more memory than the sheet.
         let slices = (used.start.row..=used.end.row).step_by(ROWS_AT_A_TIME as usize);
@@ -1710,8 +1726,15 @@ fn write_xlsx(
             match input.strip_prefix('=') {
                 Some(src) if book.is_formula(sheet, at) => {
                     let mut format_of = |cell| format_of(book, sheet, cell);
-                    let written =
-                        arrays::write_formula(book, sheet, at, src, worksheet, &mut format_of)?;
+                    let written = arrays::write_formula(
+                        book,
+                        sheet,
+                        at,
+                        src,
+                        worksheet,
+                        &mut format_of,
+                        &mut same_in_file,
+                    )?;
                     if let Some(text) = written {
                         shared.add(at, &text, book.is_shared_formula(sheet, at));
                     }

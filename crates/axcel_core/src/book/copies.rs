@@ -22,6 +22,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use super::deps::FastMap;
 use super::{Addr, Book, Content, Formula};
 use crate::formula::{self, Evaluation, Expr, SharedTree};
 use crate::{CellRange, CellRef, CellValue, SheetId};
@@ -85,6 +86,62 @@ impl Copied {
         out.sort_unstable_by_key(|(s, r)| (*s, r.start, r.end));
         out.dedup();
         out
+    }
+}
+
+/// Tells the formulas of a file that are copies of one above them, from
+/// text alone, so what was found out about that one need not be again.
+#[derive(Debug, Default)]
+pub struct PlainCopies {
+    columns: FastMap<u32, Above>,
+}
+
+/// The last formula of a column known to be plain.
+#[derive(Debug)]
+struct Above {
+    row: u32,
+    text: String,
+    /// Made once a second formula looks like the first.
+    tree: Option<SharedTree>,
+    /// How many trees were made for nothing.
+    missed: u8,
+}
+
+/// After this many trees no formula was a copy of, a column's formulas
+/// are taken to differ.
+const MISSES: u8 = 4;
+
+impl PlainCopies {
+    /// Whether `src` in `at` is a copy of a formula above noted as plain
+    /// that reads single cells only, and so is plain too.
+    pub fn is_copy(&self, at: CellRef, src: &str) -> bool {
+        let Some(above) = self.columns.get(&at.col) else {
+            return false;
+        };
+        let rows = i64::from(at.row) - i64::from(above.row);
+        above
+            .tree
+            .as_ref()
+            .is_some_and(|t| t.text_at(rows, 0).as_deref() == Some(src))
+    }
+
+    /// Notes a formula found to be plain: one the book reads as it stands
+    /// ([`Book::check_formula`]), the same before dynamic arrays as since
+    /// ([`Book::legacy_formula`]).
+    pub fn note(&mut self, book: &Book, at: CellRef, src: &str) {
+        let old = self.columns.get(&at.col);
+        let missed = old.map_or(0, |o| o.missed + u8::from(o.tree.is_some()));
+        let tree = old
+            .filter(|o| missed < MISSES && formula::may_be_copy(&o.text, src))
+            .and_then(|_| SharedTree::new(src, &|name| book.sheet_by_name(name)))
+            .filter(SharedTree::reads_single_cells);
+        let above = Above {
+            row: at.row,
+            text: src.to_owned(),
+            tree,
+            missed: missed.min(MISSES),
+        };
+        self.columns.insert(at.col, above);
     }
 }
 
