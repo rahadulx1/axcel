@@ -1,9 +1,32 @@
 # How fast Axcel is
 
 Measured on 2026-12-27 on an Apple M2 with 8 GB, the same day and with nothing
-else running, for 0.3.4 and 0.3.5. The workbook is the one `stress make`
+else running, for the two versions of each table. The workbook is the one `stress make`
 writes: 1.4 million cells, 600,000 of them formulas. Windows is measured in
 [windows-performance.md](windows-performance.md).
+
+## 0.3.5 against 0.3.6
+
+As below, in the app, one run each, one after the other:
+
+| Command | 0.3.5 | 0.3.6 |
+| --- | ---: | ---: |
+| Sort | 662 ms | 395 ms |
+| Insert a row | 309 ms | 268 ms |
+| Delete a row | 307 ms | 262 ms |
+| Insert a column | 335 ms | 302 ms |
+| Copy | 150 ms | 119 ms |
+| Paste | 554 ms | 483 ms |
+| Paste the cut | 830 ms | 737 ms |
+| Calculate all | 265 ms | 239 ms |
+
+The window was held for at most 48 ms at a time (0.3.5: 46). An open workbook
+of 7 million cells holds 618 MB where it held 645, and at most 1,381 while
+opening where it took 1,576; one of 1.4 million holds the same as before, and
+peaks at 409 MB where it peaked at 373.
+
+Subtotals of 200,000 rows in 20,000 groups, without the window: replacing them
+takes 1.6 s where it took 58, removing them 0.2 s where it took 23.
 
 ## 0.3.4 against 0.3.5
 

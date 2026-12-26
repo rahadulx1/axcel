@@ -2296,19 +2296,31 @@ impl Book {
         let Some(grid) = self.grid_mut(sheet) else {
             return;
         };
-        // The line before, and the last of those put in after it.
-        let new: Vec<(u32, u32)> = made
-            .iter()
-            .filter_map(|e| Some((e.start.checked_sub(1)?, e.start + e.count - 1)))
-            .collect();
-        let grown = |range: CellRange| {
-            new.iter().fold(range, |mut range, (before, last)| {
-                // One that goes on past the new lines covers them already.
-                if axis.of(range.end) == *before {
-                    range.end = axis.with(range.end, *last);
-                }
-                range
-            })
+        // The lines put in, in runs with none between them: the first and
+        // the last, and the line before. The first lines of a sheet have
+        // none before them.
+        let mut new: Vec<(u32, u32)> = Vec::with_capacity(made.len());
+        for edit in made {
+            match new.last_mut() {
+                Some((_, last)) if edit.start <= *last + 1 => *last += edit.count,
+                _ => new.push((edit.start, edit.start + edit.count - 1)),
+            }
+        }
+        new.retain(|(first, _)| *first > 0);
+        if new.is_empty() {
+            return;
+        }
+        // The lines that look as the line at `before` does.
+        let after = |before: u32| {
+            let run = new.binary_search_by_key(&(before + 1), |(first, _)| *first);
+            run.ok().map(|run| new[run].0..=new[run].1)
+        };
+        // A range that goes on past the new lines covers them already.
+        let grown = |mut range: CellRange| {
+            if let Some(lines) = after(axis.of(range.end)) {
+                range.end = axis.with(range.end, *lines.end());
+            }
+            range
         };
         if grid.formats.iter().any(|(r, _)| grown(*r) != *r) {
             grid.formats = std::mem::take(&mut grid.formats)
@@ -2322,30 +2334,24 @@ impl Book {
                 .map(|(range, patch)| (grown(range), patch))
                 .collect();
         }
-        // In order, so lines put in after new ones take their look.
-        for (before, last) in new {
-            let lines = before + 1..=last;
-            let here = |at: &CellRef| axis.of(*at) == before;
-            let formats: Vec<_> = grid
-                .cell_formats
-                .iter()
-                .filter(|(at, _)| here(at))
-                .map(|(at, f)| (*at, f.clone()))
-                .collect();
-            let styles: Vec<_> = grid
-                .cell_styles
-                .iter()
-                .filter(|(at, _)| here(at))
-                .map(|(at, s)| (*at, *s))
-                .collect();
-            for line in lines.clone() {
-                let formats = formats.iter().cloned();
-                grid.cell_formats
-                    .extend(formats.map(|(at, f)| (axis.with(at, line), f)));
-                let styles = styles.iter().copied();
-                grid.cell_styles
-                    .extend(styles.map(|(at, s)| (axis.with(at, line), s)));
-            }
+        let copies = |at: CellRef| {
+            let lines = after(axis.of(at)).into_iter().flatten();
+            lines.map(move |line| axis.with(at, line))
+        };
+        let formats: Vec<_> = grid
+            .cell_formats
+            .iter()
+            .flat_map(|(at, format)| copies(*at).map(move |at| (at, format.clone())))
+            .collect();
+        grid.cell_formats.extend(formats);
+        let styles: Vec<_> = grid
+            .cell_styles
+            .iter()
+            .flat_map(|(at, style)| copies(*at).map(move |at| (at, *style)))
+            .collect();
+        grid.cell_styles.extend(styles);
+        for (first, last) in new {
+            let (before, lines) = (first - 1, first..=last);
             let of_lines = match axis {
                 Axis::Rows => &mut grid.row_styles,
                 Axis::Cols => &mut grid.col_styles,
@@ -2355,15 +2361,14 @@ impl Book {
             }
             match axis {
                 Axis::Rows => {
-                    if let Some(height) = grid.row_heights.get(&before).filter(|h| h.custom) {
-                        let height = *height;
+                    let height = grid.row_heights.get(&before).copied();
+                    if let Some(height) = height.filter(|h| h.custom) {
                         grid.row_heights.extend(lines.map(|line| (line, height)));
                     }
                 }
                 Axis::Cols => {
-                    if let Some(width) = grid.col_widths.get(&before).cloned() {
-                        let widths = lines.map(|line| (line, width.clone()));
-                        grid.col_widths.extend(widths);
+                    if let Some(width) = grid.col_widths.get(&before).copied() {
+                        grid.col_widths.extend(lines.map(|line| (line, width)));
                     }
                 }
             }

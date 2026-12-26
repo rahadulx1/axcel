@@ -37,10 +37,11 @@ fn main() {
     // Files the platform asks to open ("Open With", a drop on the Dock
     // icon) arrive on a platform callback without the app; they queue
     // here and a task opens them.
-    let (urls_tx, urls_rx) = std::sync::mpsc::channel::<Vec<String>>();
+    let (urls_tx, urls_rx) = async_channel::unbounded::<Asked>();
+    let to_open = urls_tx.clone();
     let app = gpui_platform::application().with_assets(icons::Assets);
     app.on_open_urls(move |urls| {
-        let _ = urls_tx.send(urls);
+        let _ = to_open.try_send(Asked::Urls(urls));
     });
     app.run(move |cx: &mut App| {
         cx.bind_keys(workbook::all_key_bindings(cx));
@@ -49,7 +50,10 @@ fn main() {
         // A launch to open documents (a double-click in Finder, `open -a
         // axcel.app book.xlsx`) delivers them before this runs, with no
         // command-line arguments; they take the place of the empty window.
-        let launch_files: Vec<PathBuf> = urls_rx.try_iter().flatten().map(url_to_path).collect();
+        let mut launch_files: Vec<PathBuf> = Vec::new();
+        while let Ok(asked) = urls_rx.try_recv() {
+            launch_files.extend(asked.paths());
+        }
         // Files later launches sent while this one was starting count as
         // its own; such a launch with none adds nothing.
         #[cfg(windows)]
@@ -57,16 +61,31 @@ fn main() {
             .into_iter()
             .chain(handed_off.iter().flat_map(|rx| rx.try_iter().flatten()))
             .collect();
-        cx.spawn(async move |cx| {
-            let timer = cx.background_executor().clone();
-            loop {
-                timer.timer(std::time::Duration::from_millis(250)).await;
-                for path in urls_rx.try_iter().flatten().map(url_to_path) {
-                    cx.update(|cx| workbook::open_path_in_new_window(cx, path));
+        // Later ones wake the task below, which sleeps until then.
+        #[cfg(windows)]
+        if let Some(handed_off) = handed_off {
+            std::thread::spawn(move || {
+                for files in handed_off {
+                    if urls_tx.send_blocking(Asked::HandedOff(files)).is_err() {
+                        return;
+                    }
                 }
-                #[cfg(windows)]
-                for files in handed_off.iter().flat_map(|rx| rx.try_iter()) {
-                    cx.update(|cx| workbook::open_handed_off(cx, files));
+            });
+        }
+        #[cfg(not(windows))]
+        drop(urls_tx);
+        cx.spawn(async move |cx| {
+            while let Ok(asked) = urls_rx.recv().await {
+                match asked {
+                    Asked::Urls(_) => {
+                        for path in asked.paths() {
+                            cx.update(|cx| workbook::open_path_in_new_window(cx, path));
+                        }
+                    }
+                    #[cfg(windows)]
+                    Asked::HandedOff(files) => {
+                        cx.update(|cx| workbook::open_handed_off(cx, files));
+                    }
                 }
             }
         })
@@ -96,6 +115,25 @@ fn main() {
 
 /// The path a `file://` URL from the platform names; anything else is
 /// taken as a path already.
+/// Files someone asked the running app to open.
+enum Asked {
+    /// By the platform.
+    Urls(Vec<String>),
+    /// By a second launch, which has exited since.
+    #[cfg(windows)]
+    HandedOff(Vec<PathBuf>),
+}
+
+impl Asked {
+    fn paths(self) -> Vec<PathBuf> {
+        match self {
+            Self::Urls(urls) => urls.into_iter().map(url_to_path).collect(),
+            #[cfg(windows)]
+            Self::HandedOff(files) => files,
+        }
+    }
+}
+
 fn url_to_path(url: String) -> PathBuf {
     match url.strip_prefix("file://") {
         Some(path) => PathBuf::from(percent_decode(path)),

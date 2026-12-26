@@ -525,8 +525,9 @@ dependencies = [
 
 [[package]]
 name = "axcel"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
+ "async-channel",
  "axcel_core",
  "axcel_io",
  "gpui-pre",
@@ -547,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "axcel_core"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "base64",
  "chrono",
@@ -560,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "axcel_io"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "aes",
  "axcel_core",

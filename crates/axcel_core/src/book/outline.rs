@@ -388,9 +388,7 @@ impl Lines<'_> {
                     // Lines put in before the group lead it now.
                     let led = made.partition_point(|(line, _)| *line <= run.0);
                     match led.checked_sub(1).map(|i| &mut made[i]) {
-                        Some((line, marked))
-                            if self.outline.summary_before && *line == run.0 =>
-                        {
+                        Some((line, marked)) if self.outline.summary_before && *line == run.0 => {
                             *marked = false;
                         }
                         _ => {

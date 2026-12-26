@@ -75,13 +75,9 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   final sigma); other letters Windows takes for one another, and accents
   written as separate characters, count as different here.
 - **Subtotal** (Data > Subtotal) gives Excel's rows, formulas and
-  outline. On a list of five columns, one of them formulas, 20,000 rows
-  in 2,000 groups take 0.3 seconds and 200,000 rows in 20,000 groups 4
-  (release build, 2026-12-14). Replacing or removing the subtotals of a
-  list that has them moves its groups once for each subtotal row: 1.5
-  and 0.7 seconds for the smaller list, but 150 and 65 for the larger,
-  and the window waits meanwhile. Where subtotals by a second column are added above their rows and the two sets of groups
-  cross, Excel puts some rows a level deeper and axcel does not.
+  outline. Where subtotals by a second column are added above their rows
+  and the two sets of groups cross, Excel puts some rows a level deeper
+  and axcel does not.
 - **Data tables** (Data > What-If Analysis > Data Table) are kept
   through a save and computed: a table's results show the values the
   file had until something they depend on changes or a calculation is
@@ -172,9 +168,7 @@ worksheet functions axcel computes, see [functions.md](functions.md).
 - **Cell entry.** Typed numbers, dates and times are read as Excel 365
   reads them in English (United States), whatever the computer's
   settings. Where they still differ: digits of other scripts (`٣`) stay
-  text; an entry starting with a sign or `@` that is not a number
-  (`+A1`) stays text in the window, where Excel makes a formula of it,
-  and Excel's corrections of a mistyped formula (`=1,000`, `-5$`) are not
+  text; Excel's corrections of a mistyped formula (`=1,000`, `-5$`) are not
   made; `#BUSY!`, `#PYTHON!` and `#TIMEOUT!` are text; and the formula bar
   may round a time that ends in exactly half a second to the other
   second. Every known difference is in
@@ -424,7 +418,6 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   selection's border, the fill
   handle, gridlines and header lines are counted in device pixels as
   measured at 175%; whether Excel thickens them at 200% is not known.
-  The outline of copied cells does not move.
 - **Scroll bars.** The share of the sheet-tab bar the tabs take (Excel's
   tab ratio) is not read from a file or saved; every window starts at
   60%. A held arrow button or track goes on scrolling while the pointer
@@ -447,9 +440,8 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   formats and cell styles keep to the rows a filter shows. Cut, Paste, the
   Format Painter, conditional formats and Replace All do not: they take in the
   rows between. A copy of filtered rows brings results, not formulas, and no
-  conditional formats, validation or sparklines. Delete Rows is refused when
-  the rows shown are in very many places on a large sheet (sorting first
-  brings them together), and Insert and Delete Cells above filtered rows are.
+  conditional formats, validation or sparklines. Insert and Delete Cells
+  above filtered rows are refused.
 - **Filters.** The Custom Autofilter dialog's values are typed, not
   picked from the column's values as Excel's boxes offer. Filter by
   Color shows a colour's swatch, not its name; a colour scale's colours
@@ -474,9 +466,9 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   merged cell lies across its columns below, axcel refuses where Excel
   unmerges it. Custom table styles cannot be edited.
 - **Insert and Delete Cells.** Where a merged cell lies across the moving
-  cells' edge, Excel offers to unmerge it and axcel refuses. The inserted
-  cells are left unformatted (Excel takes the format of the cells above or
-  to the left), and formatting past the last value or note in the moving
+  cells' edge, Excel offers to unmerge it and axcel refuses. There is no
+  button for what the inserted cells take their format from (Excel's Insert
+  Options): it is the cells above or to the left. Formatting past the last value or note in the moving
   lanes stays where it is. Deleting a table's totals row, or all of its
   data rows, by Delete Cells is refused, and structured references to
   table columns deleted that way are not rewritten to `#REF!`. An editable
@@ -707,7 +699,7 @@ worksheet functions axcel computes, see [functions.md](functions.md).
     of matches under the buttons is axcel's own. Only the Replace tab
     was measured in Excel; the Find tab is laid out from it.
   - *Go To.* The list has the names that stand for cells; Excel also
-    lists tables and the places gone to before. Special is disabled.
+    lists tables and the places gone to before.
   - *Insert Hyperlink.* Text to display and Address only: no Link to
     bar, no file browser, no ScreenTip and no Bookmark. A place in the
     workbook is typed into Address.
