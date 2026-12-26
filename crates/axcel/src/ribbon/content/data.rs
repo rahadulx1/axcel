@@ -125,25 +125,28 @@ pub const DATA: Tab = Tab {
                     "Clear",
                     "C",
                     fluent("filter_dismiss"),
-                    Run::Missing,
+                    act!(ra::ClearFilter),
                 )
-                .missing(),
+                .with(st::clear_filter)
+                .says("Show every row again, keeping the filter buttons."),
                 button(
                     "data.sort_filter.reapply",
                     "Reapply",
                     "Y",
                     fluent("filter_sync"),
-                    Run::Missing,
+                    act!(ra::ReapplyFilter),
                 )
-                .missing(),
+                .with(st::reapply_filter)
+                .says("Filter the rows again as they are now."),
                 button(
                     "data.sort_filter.advanced",
                     "Advanced...",
                     "Q",
                     fluent("filter_add"),
-                    Run::Missing,
+                    act!(ra::AdvancedFilter),
                 )
-                .missing(),
+                .with(st::data_tool)
+                .says("Filter by a range of criteria, or copy the rows that pass somewhere else."),
             ],
             launcher: None,
             templates: &[
@@ -183,9 +186,10 @@ pub const DATA: Tab = Tab {
                     "Flash Fill",
                     "FF",
                     fluent("flash"),
-                    Run::Missing,
+                    act!(ra::FlashFill),
                 )
-                .missing(),
+                .with(st::data_tool)
+                .says("Fill the column the way the examples typed in it show."),
                 button(
                     "data.data_tools.remove_duplicates",
                     "Remove Duplicates",

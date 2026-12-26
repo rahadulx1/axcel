@@ -655,7 +655,7 @@ pub const HOME: Tab = Tab {
                             ra::missing_item("Across Worksheets\u{2026}"),
                             MenuItem::action("Series\u{2026}", ra::FillSeries),
                             ra::missing_item("Justify"),
-                            ra::missing_item("Flash Fill"),
+                            MenuItem::action("Flash Fill", ra::FlashFill),
                         ]
                     },
                 )

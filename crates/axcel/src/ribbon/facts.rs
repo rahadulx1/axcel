@@ -49,6 +49,10 @@ pub struct Facts {
     pub sparkline: Option<SparklineFacts>,
     /// The active cell is in a range with filter buttons.
     pub filtered: bool,
+    /// Rows are hidden by a filter Clear can clear, and by one Reapply
+    /// can run again.
+    pub filter_clears: bool,
+    pub filter_reapplies: bool,
     pub frozen: bool,
     pub split: bool,
     pub gridlines: bool,
@@ -263,6 +267,8 @@ impl Facts {
             }),
             sparkline,
             filtered: state.filter_at(active).is_some(),
+            filter_clears: state.can_clear_filter(),
+            filter_reapplies: state.can_reapply_filter(),
             frozen: frozen.rows > 0 || frozen.cols > 0,
             split: state.split().is_some(),
             gridlines: state.show_gridlines(),
@@ -391,6 +397,14 @@ pub fn formulas(f: &Facts) -> ControlState {
 
 pub fn filter(f: &Facts) -> ControlState {
     idle(f).toggled(f.filtered)
+}
+
+pub fn clear_filter(f: &Facts) -> ControlState {
+    ControlState::enabled(f.idle() && f.filter_clears)
+}
+
+pub fn reapply_filter(f: &Facts) -> ControlState {
+    ControlState::enabled(f.idle() && f.filter_reapplies)
 }
 
 pub fn split(f: &Facts) -> ControlState {

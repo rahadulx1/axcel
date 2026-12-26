@@ -153,6 +153,18 @@ impl GridState {
         self.run_batch(edits)
     }
 
+    /// Data > Flash Fill in the active cell's column.
+    pub fn flash_fill(&mut self) -> Result<(), String> {
+        if !self.commit() {
+            return Ok(());
+        }
+        let edits = self
+            .book
+            .flash_fill_edits(self.sheet, self.active)
+            .map_err(|e| e.to_string())?;
+        self.run_batch(edits)
+    }
+
     /// Makes `edits` on the current sheet as one step, or none of them.
     pub(super) fn run_batch(&mut self, edits: Vec<SheetEdit>) -> Result<(), String> {
         if edits.is_empty() || !self.commit() {
@@ -246,6 +258,24 @@ mod tests {
         s.remove_subtotals(list).unwrap();
         assert_eq!(s.display(at("A4")).as_deref(), Some("West"));
         assert_eq!(s.display(at("A5")), None);
+    }
+
+    #[test]
+    fn flash_fill_is_one_step() {
+        let mut s = state();
+        for (cell, input) in [("A2", "Ann Lee"), ("A3", "Bob Ray"), ("A4", "Cy Orr")] {
+            s.set_cell(at(cell), input).unwrap();
+        }
+        s.set_cell(at("C2"), "Lee").unwrap();
+        s.select(at("C3"), false);
+        s.flash_fill().unwrap();
+        assert_eq!(s.display(at("C3")).as_deref(), Some("Ray"));
+        assert_eq!(s.display(at("C4")).as_deref(), Some("Orr"));
+        assert_eq!(s.display(at("C1")), None, "beside the headings");
+        s.undo();
+        assert_eq!(s.display(at("C3")), None);
+        s.select(at("H1"), false);
+        assert!(s.flash_fill().is_err());
     }
 
     #[test]

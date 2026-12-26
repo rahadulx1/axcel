@@ -189,6 +189,26 @@ pub(crate) fn read_calc_settings(archive: &Archive) -> Option<CalcSettings> {
     }
 }
 
+/// Whether the workbook part has "Set precision as displayed" on
+/// (`<calcPr fullPrecision="0">`).
+pub(crate) fn read_precision_as_displayed(archive: &Archive) -> bool {
+    let Some(workbook) = archive.read_entry("xl/workbook.xml") else {
+        return false;
+    };
+    let mut reader = Reader::from_str(&workbook);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e) | Event::Empty(e)) if e.local_name().as_ref() == "calcPr" => {
+                return attributes(&e)
+                    .get("fullPrecision")
+                    .is_some_and(|v| v == "0" || v == "false");
+            }
+            Ok(Event::Eof) | Err(_) => return false,
+            _ => {}
+        }
+    }
+}
+
 /// The index of the sheet the workbook part says was in front
 /// (`<workbookView activeTab>`); `None` when it does not say.
 pub(crate) fn read_active_tab(archive: &Archive) -> Option<usize> {

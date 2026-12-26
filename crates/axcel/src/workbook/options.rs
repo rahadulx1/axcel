@@ -102,6 +102,7 @@ pub(super) struct OptionsDialog {
     pub(super) language: Option<FormulaLocale>,
     pub(super) automatic: bool,
     pub(super) iterative: bool,
+    pub(super) as_displayed: bool,
     pub(super) iterations: TextBuffer,
     pub(super) change: TextBuffer,
     pub(super) autorecover: bool,
@@ -296,6 +297,7 @@ impl Workbook {
             language: settings::formula_choice_in_force(),
             automatic: calc.automatic,
             iterative: calc.iterative,
+            as_displayed: self.state.book.precision_as_displayed(),
             iterations: TextBuffer::new(calc.max_iterations.to_string()),
             change: TextBuffer::new(axcel_core::format_general(calc.max_change)),
             autorecover: recover.on,
@@ -401,6 +403,7 @@ impl Workbook {
         };
         self.apply(cx, |s| {
             s.set_calc_settings(calc);
+            s.set_precision_as_displayed(d.as_displayed);
             if d.reset_ignored {
                 s.reset_ignored_errors();
             }
@@ -746,6 +749,22 @@ impl Workbook {
         let gridlines = dialog::checkbox("Show gri&dlines", d.gridlines, cx, |this, _, cx| {
             this.edit_options(cx, |d| d.gridlines ^= true)
         });
+        let precision = dialog::checkbox(
+            "Set &precision as displayed",
+            d.as_displayed,
+            cx,
+            |this, _, cx| this.edit_options(cx, |d| d.as_displayed ^= true),
+        );
+        let loses = d.as_displayed && !self.state.book.precision_as_displayed();
+        let precision = [Self::options_line(precision)]
+            .into_iter()
+            .chain(loses.then(|| {
+                Self::options_line(
+                    div()
+                        .text_color(colors::danger_fg())
+                        .child("Data will permanently lose accuracy."),
+                )
+            }));
         let lists = dialog::button("Edit Cust&om Lists...", cx, Self::open_custom_lists);
         div()
             .flex()
@@ -770,6 +789,8 @@ impl Workbook {
                 Self::options_line(breaks),
                 Self::options_line(gridlines),
             ]))
+            .child(dialog::section("When calculating this workbook"))
+            .child(Self::options_section(precision))
             .child(dialog::section("General"))
             .child(Self::options_section([Self::options_line(
                 div()
@@ -906,6 +927,7 @@ mod tests {
             language: None,
             automatic: true,
             iterative: false,
+            as_displayed: false,
             iterations: TextBuffer::new("100"),
             change: TextBuffer::new("0.001"),
             autorecover: true,
