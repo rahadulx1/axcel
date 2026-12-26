@@ -7,7 +7,7 @@ use crate::{CellRef, CellValue, RichText, SheetId};
 
 /// The input that types `text` as text: with a `'` in front when it would
 /// otherwise read as a number, a date, a boolean, an error or a formula.
-pub(crate) fn text_input(text: &str) -> String {
+pub fn text_input(text: &str) -> String {
     match CellValue::parse_input(text) {
         Some(CellValue::Text(t)) if t == text && !text.starts_with('=') => text.to_owned(),
         None if text.is_empty() => String::new(),

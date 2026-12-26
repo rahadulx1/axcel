@@ -47,7 +47,6 @@ pub use book::{
 };
 pub use book::{PasswordHash, ProtectedRange, SPIN_COUNT, SheetProtection, WorkbookProtection};
 
-pub use book::ArgumentValue;
 pub use book::{AdvancedFilter, AdvancedFilterUndo};
 pub use book::{
     Aggregate, BaseItem, CalculatedItem, DataField, DateUnit, FieldGroup, FieldKind, FieldLayout,
@@ -60,6 +59,7 @@ pub use book::{
     Anchor, Drawing, DrawingId, DrawingKind, DrawingSnapshot, Drawings, EMU_PER_PIXEL, Follows,
     LoadedDrawing, Marker, Picture, PictureFormat,
 };
+pub use book::{ArgumentValue, text_input};
 pub use book::{
     AxisBound, EmptyAs, SPARKLINE_STYLES, Sparkline, SparklineColors, SparklineGroup,
     SparklineKind, SparklineRangeError, SparklineSnapshot, SparklineStyle, Sparklines, StyleColor,

@@ -431,6 +431,16 @@ impl GridState {
         self.protection_changed();
     }
 
+    /// Encrypts the file with `password` from the next save on; an empty
+    /// one takes the password away.
+    pub fn encrypt_with(&mut self, password: &str) {
+        if !self.commit() {
+            return;
+        }
+        self.book.set_open_password(Some(password));
+        self.protection_changed();
+    }
+
     pub fn unprotect_workbook(&mut self, password: &str) -> Result<(), &'static str> {
         let Some(p) = self.book.workbook_protection().cloned() else {
             return Ok(());
