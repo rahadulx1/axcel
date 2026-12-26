@@ -436,7 +436,7 @@ impl Book {
         // The copy the values are tried in: every formula computed as it
         // is asked for, and no data tables, so the others' results stand
         // as they are.
-        let mut scratch = self.clone();
+        let mut scratch = self.scratch();
         scratch.settings.automatic = true;
         scratch.calc.take_pending();
         for data in &mut scratch.sheets {

@@ -418,22 +418,59 @@ pub(super) fn wildcard_find(pattern: &str, text: &str, from: usize) -> Option<us
 /// `pattern` (with wildcards) matches, as a range of character positions.
 /// A `*` takes as much as it can, so the longest match at the earliest
 /// start wins, the way Find and Replace in other spreadsheets pick it.
+#[cfg(test)]
 pub(crate) fn wildcard_span(
     pattern: &str,
     text: &[char],
     from: usize,
 ) -> Option<std::ops::Range<usize>> {
-    let exact = glob(pattern);
-    let mut prefix = exact.clone();
-    prefix.push(Glob::Any);
-    (from..text.len())
-        .filter(|&i| glob_match(&prefix, &text[i..]))
-        .find_map(|i| {
-            (i + 1..=text.len())
-                .rev()
-                .find(|&end| glob_match(&exact, &text[i..end]))
-                .map(|end| i..end)
-        })
+    Wildcards::new(pattern).span(text, from)
+}
+
+/// A wildcard pattern read once, to look for in many texts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Wildcards {
+    exact: Vec<Glob>,
+    /// The pattern with anything after it.
+    prefix: Vec<Glob>,
+    literal: Option<String>,
+}
+
+impl Wildcards {
+    pub fn new(pattern: &str) -> Self {
+        let exact = glob(pattern);
+        let mut prefix = exact.clone();
+        prefix.push(Glob::Any);
+        let literal = exact
+            .iter()
+            .map(|g| match g {
+                Glob::Char(c) => Some(*c),
+                Glob::Any | Glob::One => None,
+            })
+            .collect();
+        Self {
+            exact,
+            prefix,
+            literal,
+        }
+    }
+
+    /// The text the pattern stands for, when no wildcard is in it.
+    pub fn literal(&self) -> Option<&str> {
+        self.literal.as_deref()
+    }
+
+    /// See [`wildcard_span`].
+    pub fn span(&self, text: &[char], from: usize) -> Option<std::ops::Range<usize>> {
+        (from..text.len())
+            .filter(|&i| glob_match(&self.prefix, &text[i..]))
+            .find_map(|i| {
+                (i + 1..=text.len())
+                    .rev()
+                    .find(|&end| glob_match(&self.exact, &text[i..end]))
+                    .map(|end| i..end)
+            })
+    }
 }
 
 #[cfg(test)]

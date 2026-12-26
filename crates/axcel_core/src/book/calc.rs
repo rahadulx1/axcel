@@ -66,6 +66,13 @@ fn calc_threads() -> usize {
     })
 }
 
+/// How many cells a formula reads in the time a simple one takes.
+const CELLS_AS_LONG: usize = 64;
+
+fn cells_in(range: CellRange) -> usize {
+    (range.rows() as usize).saturating_mul(range.cols() as usize)
+}
+
 /// How many times one recalculation puts off a formula that turned out to
 /// read cells not yet recalculated, before it settles for what it has.
 const MAX_DEFERRALS: u8 = 4;
@@ -91,7 +98,111 @@ impl Book {
             self.recalculate_manually(changed);
             return;
         }
-        self.recalculate_now(changed);
+        if let Some(most) = self.calc.put_off_over
+            && (!self.calc.due.is_empty() || self.takes_more_than(changed, most))
+        {
+            self.put_off(changed, most);
+            return;
+        }
+        if self.calc.due.is_empty() {
+            self.recalculate_now(changed);
+        } else {
+            let mut all = std::mem::take(&mut self.calc.due);
+            all.extend_from_slice(changed);
+            self.recalculate_now(&all);
+        }
+    }
+
+    /// From now on, a change that takes more than about `most` simple
+    /// formulas to follow computes only the cells changed, and leaves the
+    /// rest for [`Book::finish_calculation`], which can then run where
+    /// nobody waits for it. `None` has changes followed at once again.
+    pub fn put_off_large_calculations(&mut self, most: Option<usize>) {
+        self.calc.put_off_over = most;
+    }
+
+    /// A copy to try values in, which follows every change at once.
+    pub(super) fn scratch(&self) -> Self {
+        let mut scratch = self.clone();
+        scratch.calc.put_off_over = None;
+        scratch.calc.due.clear();
+        scratch.calc.due_tables.clear();
+        scratch
+    }
+
+    /// Whether a calculation was put off (see
+    /// [`Book::put_off_large_calculations`]), so that formulas may show
+    /// values from before the last change.
+    pub fn is_calculation_due(&self) -> bool {
+        !self.calc.due.is_empty()
+    }
+
+    /// Follows the changes whose calculation was put off.
+    pub fn finish_calculation(&mut self) {
+        let due = std::mem::take(&mut self.calc.due);
+        if !due.is_empty() {
+            self.calc.tables_written = std::mem::take(&mut self.calc.due_tables);
+            self.recalculate_now(&due);
+            self.calc.tables_written.clear();
+        }
+    }
+
+    /// Computes `changed` alone, unless that is a lot by itself, and notes
+    /// that what reads them is due.
+    fn put_off(&mut self, changed: &[Addr], most: usize) {
+        for &cell in changed {
+            if self.cost_of(cell) > most {
+                continue;
+            }
+            if let Some(f) = self.cell(cell).and_then(Cell::formula) {
+                let result = f.evaluate(self, cell.sheet, cell.at);
+                self.calc.record(cell, &result);
+                let shown = self.place(cell, result.value, result.spill);
+                self.set_result(cell, shown);
+            }
+        }
+        self.calc.due.extend_from_slice(changed);
+        let tables = self.calc.tables_written.clone();
+        self.calc.due_tables.extend(tables);
+    }
+
+    /// About how long the formula or data table in `cell` takes, a formula
+    /// that reads a few cells counting as one.
+    fn cost_of(&self, cell: Addr) -> usize {
+        let table = self
+            .data_table_standing(cell)
+            .map_or(0, |t| cells_in(t.range).saturating_mul(CELLS_AS_LONG));
+        let Some(formula) = self.cell(cell).and_then(Cell::formula) else {
+            return table;
+        };
+        let deps = formula.deps(cell.sheet);
+        let read: usize = deps
+            .iter()
+            .chain(self.calc.reads_of(cell))
+            .map(|(sheet, range)| cells_in(*range).min(self.len(*sheet)))
+            .fold(0, usize::saturating_add);
+        (1 + read / CELLS_AS_LONG).saturating_add(table)
+    }
+
+    /// Whether following `changed` takes more than about `most` simple
+    /// formulas. Finding out takes no longer than computing that many.
+    fn takes_more_than(&self, changed: &[Addr], most: usize) -> bool {
+        let mut seen: FastSet<Addr> = changed.iter().copied().collect();
+        seen.extend(self.calc.volatile());
+        let mut queue: Vec<Addr> = seen.iter().copied().collect();
+        let mut total = 0_usize;
+        while let Some(cell) = queue.pop() {
+            total = total.saturating_add(self.cost_of(cell));
+            if total > most {
+                return true;
+            }
+            for reader in self.readers_of(cell) {
+                if seen.insert(reader) {
+                    queue.push(reader);
+                }
+            }
+        }
+        false
     }
 
     /// [`Book::recalculate`] after cells were written. A data table one of
@@ -747,6 +858,13 @@ pub(super) struct Calc {
     /// The data tables, by first result cell, whose results the change
     /// being recalculated wrote over (see [`Book::recalculate_written`]).
     pub tables_written: Vec<Addr>,
+    /// Changes that take longer to follow than this many simple formulas
+    /// are left for later (see [`Book::put_off_large_calculations`]).
+    put_off_over: Option<usize>,
+    /// The cells changed whose readers are still to be calculated, and
+    /// what `tables_written` was for them.
+    due: Vec<Addr>,
+    due_tables: Vec<Addr>,
 }
 
 impl Calc {
@@ -963,6 +1081,38 @@ mod tests {
 
     fn show(book: &Book, s: SheetId, cell: &str) -> String {
         book.display(s, at(cell)).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_large_calculation_is_put_off_until_asked_for() {
+        let mut cells: Vec<(String, String)> = (1..=200)
+            .map(|r| (format!("B{r}"), format!("=$A$1+{r}")))
+            .collect();
+        cells.push(("A1".into(), "1".into()));
+        cells.push(("C1".into(), "=SUM(B:B)".into()));
+        let cells: Vec<(&str, &str)> = cells.iter().map(|(a, b)| (&**a, &**b)).collect();
+        let (mut b, s) = book(&cells);
+        b.put_off_large_calculations(Some(100));
+        b.set_input(s, at("D1"), "=A1*2").unwrap();
+        assert!(!b.is_calculation_due(), "one formula is no work");
+        b.set_input(s, at("A1"), "=2+3").unwrap();
+        assert!(b.is_calculation_due());
+        assert_eq!(show(&b, s, "A1"), "5", "the cell itself is computed");
+        assert_eq!(show(&b, s, "B1"), "2", "what reads it waits");
+        // Another change joins it.
+        b.set_input(s, at("E1"), "=B200").unwrap();
+        b.finish_calculation();
+        assert!(!b.is_calculation_due());
+        assert_eq!(show(&b, s, "B1"), "6");
+        assert_eq!(show(&b, s, "D1"), "10");
+        assert_eq!(show(&b, s, "E1"), "205");
+        assert_eq!(show(&b, s, "C1"), "21100");
+        // Left to itself again, a change also follows what was due.
+        b.set_input(s, at("A1"), "1").unwrap();
+        b.put_off_large_calculations(None);
+        b.set_input(s, at("F1"), "x").unwrap();
+        assert_eq!(show(&b, s, "C1"), "20300");
+        assert!(!b.is_calculation_due());
     }
 
     #[test]

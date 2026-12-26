@@ -305,6 +305,9 @@ enum SheetStep {
 }
 
 /// How many steps undo keeps, as other spreadsheets do.
+/// About how many simple formulas an entry computes at once; one more
+/// depends on leaves them to be computed in the background.
+const AT_ONCE: usize = 20_000;
 const MAX_UNDO: usize = 100;
 
 /// Reversing a change to one row's height or one column's width (the
@@ -379,21 +382,15 @@ impl Measured {
     }
 }
 
-/// How many separate runs of rows times cells on the sheet one Delete
-/// takes on: under ten seconds' work.
-const MAX_SPLIT_DELETE: usize = 100_000_000;
-
-const TOO_MANY_PARTS: &str = "The rows shown are in too many separate places to delete \
-    at once. Sort by the filtered column first, so that they are together, and try again.";
-
 /// Reversing an insertion or deletion of rows or columns.
 #[derive(Debug, Clone)]
 enum LinesStep {
     /// Put the book back as it was before the edit.
-    /// Several deletions, the last made first, are undone in turn.
+    /// Several deletions not made in one pass are undone in turn, the
+    /// last made first.
     Undo(Vec<LinesUndo>),
     /// Make the edit again.
-    Redo(Vec<(SheetId, LineEdit)>),
+    Redo(SheetId, Vec<LineEdit>),
 }
 
 /// Where the user is on a sheet: selection and scroll position.
@@ -837,7 +834,7 @@ impl GridState {
             return;
         }
         let formula = self.editor.as_ref().is_some_and(Editor::is_formula);
-        if !formula && !self.commit() {
+        if !formula && !self.commit_soon() {
             return;
         }
         if formula && let Some(e) = &mut self.editor {
@@ -2031,7 +2028,7 @@ impl GridState {
 
     /// Clicking a column header: select whole columns.
     pub fn select_columns(&mut self, col: u32, extend: bool) {
-        if !self.commit() {
+        if !self.commit_soon() {
             return;
         }
         if extend {
@@ -2047,7 +2044,7 @@ impl GridState {
 
     /// Clicking a row header: select whole rows.
     pub fn select_rows(&mut self, row: u32, extend: bool) {
-        if !self.commit() {
+        if !self.commit_soon() {
             return;
         }
         if extend {
@@ -2075,7 +2072,7 @@ impl GridState {
 
     /// Selects `cell` (all of it, if merged), or extends the selection to it.
     pub fn select(&mut self, cell: CellRef, extend: bool) {
-        if !self.commit() {
+        if !self.commit_soon() {
             self.refused(Resume::Select(cell, extend));
             return;
         }
@@ -2426,7 +2423,7 @@ impl GridState {
 
     /// Enter / Shift+Enter: commit, then move down / up.
     pub fn confirm(&mut self, forward: bool) {
-        if !self.commit() {
+        if !self.commit_soon() {
             self.refused(Resume::Confirm(forward));
             return;
         }
@@ -2449,7 +2446,7 @@ impl GridState {
 
     /// Tab / Shift+Tab: commit, then move right / left.
     pub fn tab(&mut self, forward: bool) {
-        if !self.commit() {
+        if !self.commit_soon() {
             self.refused(Resume::Tab(forward));
             return;
         }
@@ -2578,6 +2575,25 @@ impl GridState {
                 ));
                 self.scroll_into_view(self.active);
             }
+        }
+    }
+
+    /// [`GridState::commit`] for moving on from an entry: when very much
+    /// depends on the cell, only the cell itself is computed, and the rest
+    /// is due (see `Book::is_calculation_due`). A command that goes on to
+    /// read or move other cells commits with [`GridState::commit`].
+    fn commit_soon(&mut self) -> bool {
+        self.book.put_off_large_calculations(Some(AT_ONCE));
+        let done = self.commit();
+        self.book.put_off_large_calculations(None);
+        done
+    }
+
+    /// Computes what was put off as an entry was made.
+    pub fn finish_calculation(&mut self) {
+        if self.book.is_calculation_due() {
+            self.book.finish_calculation();
+            self.revision += 1;
         }
     }
 
@@ -2848,7 +2864,7 @@ impl GridState {
     /// covers the new lines.
     pub fn insert_lines(&mut self, axis: Axis) -> Result<(), LinesError> {
         let (start, count) = self.selected_lines(axis);
-        self.edit_lines(&[LineEdit::insert(axis, start, count)])
+        self.edit_lines(vec![LineEdit::insert(axis, start, count)])
     }
 
     /// Deletes the rows (or columns) the selection spans, as one undoable
@@ -2860,7 +2876,7 @@ impl GridState {
             Axis::Cols => Vec::new(),
         };
         if filtered.is_empty() {
-            return self.edit_lines(&[LineEdit::delete(axis, start, count)]);
+            return self.edit_lines(vec![LineEdit::delete(axis, start, count)]);
         }
         // Rows a filter hides stay, as in Excel. The lowest go first, so
         // the others are where they were.
@@ -2871,12 +2887,7 @@ impl GridState {
             .rev()
             .map(|part| LineEdit::delete(axis, part.start.row, part.rows()))
             .collect();
-        // Each deletion goes over the sheet.
-        if edits.len() > 1 && edits.len() * self.book.len(self.sheet) > MAX_SPLIT_DELETE {
-            self.refuse(TOO_MANY_PARTS);
-            return Ok(());
-        }
-        self.edit_lines(&edits)
+        self.edit_lines(edits)
     }
 
     /// The first row (or column) of the selection and how many it spans.
@@ -2889,26 +2900,13 @@ impl GridState {
     }
 
     /// Makes `edits` one after another, as one undoable step.
-    fn edit_lines(&mut self, edits: &[LineEdit]) -> Result<(), LinesError> {
+    fn edit_lines(&mut self, edits: Vec<LineEdit>) -> Result<(), LinesError> {
         if edits.is_empty() || !self.commit() || edits.iter().any(|e| self.refuse_deleting(e)) {
             return Ok(());
         }
         let view = self.view();
         let frozen = self.frozen();
-        let mut undo = Vec::with_capacity(edits.len());
-        for edit in edits {
-            match self.book.edit_lines(self.sheet, *edit) {
-                Ok(step) => undo.push(step),
-                Err(e) => {
-                    // All or nothing.
-                    for step in undo.into_iter().rev() {
-                        self.book.undo_lines(step);
-                    }
-                    return Err(e);
-                }
-            }
-        }
-        undo.reverse();
+        let undo = self.book.edit_lines_together(self.sheet, edits)?;
         self.revision += 1;
         self.follow_split(frozen);
         self.active = self.merge_anchor(self.active);
@@ -2965,20 +2963,13 @@ impl GridState {
     fn revert(&mut self, change: Change) -> Change {
         let sheet = change.view.sheet;
         let lines = change.lines.map(|step| match step {
-            LinesStep::Undo(undo) => LinesStep::Redo(
-                undo.into_iter()
-                    .map(|undo| self.book.undo_lines(undo))
-                    .collect(),
-            ),
+            LinesStep::Undo(undo) => {
+                let on = undo.first().map_or(sheet, LinesUndo::sheet);
+                LinesStep::Redo(on, self.book.undo_lines_together(undo))
+            }
             // The book is as it was when the edit first worked, so it works again.
-            LinesStep::Redo(edits) => {
-                let mut undo: Vec<LinesUndo> = edits
-                    .into_iter()
-                    .rev()
-                    .filter_map(|(sheet, edit)| self.book.edit_lines(sheet, edit).ok())
-                    .collect();
-                undo.reverse();
-                LinesStep::Undo(undo)
+            LinesStep::Redo(on, edits) => {
+                LinesStep::Undo(self.book.edit_lines_together(on, edits).unwrap_or_default())
             }
         });
         let data = change.data.and_then(|step| self.revert_data(step));

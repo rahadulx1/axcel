@@ -1,18 +1,18 @@
 //! Merged cells in xlsx: read from, and written to, each worksheet's
 //! `<mergeCells>`.
 
+use std::fmt::Write as _;
+
 use axcel_core::{Book, CellRange, SheetId};
-use rust_xlsxwriter::Worksheet;
 
 use crate::archive::Archive;
+use crate::cell_at;
 use crate::layout::elements;
 use crate::report::{LoadReport, NotUnderstood};
-use crate::{Error, cell_at};
 
 /// Merges the cells each worksheet merges (`<mergeCell ref>`); `sheets`
 /// gives each sheet's name, zip entry and id. Merges that overlap one
-/// already read, or that are too large or cannot be read, are left out and
-/// reported.
+/// already read, or that cannot be read, are left out and reported.
 pub(crate) fn read_merges(
     archive: &Archive,
     sheets: &[(&str, &str, SheetId)],
@@ -24,6 +24,7 @@ pub(crate) fn read_merges(
             continue;
         };
         let mut skipped = 0;
+        let mut merges = Vec::new();
         for merge in elements(&xml, "mergeCell") {
             let Some(text) = merge.get("ref") else {
                 continue;
@@ -34,38 +35,54 @@ pub(crate) fn read_merges(
                 cell_at(row as usize, col as usize)
             };
             match (corner(a), corner(b)) {
-                (Some(start), Some(end))
-                    if book.merge(sheet, CellRange::new(start, end)).is_ok() => {}
+                (Some(start), Some(end)) => merges.push(CellRange::new(start, end)),
                 _ => skipped += 1,
             }
         }
+        skipped += book.load_merges(sheet, merges);
         report.not_understood(NotUnderstood::Merges, Some(name), skipped);
     }
 }
 
-/// Writes the sheet's merged ranges. The writer fills them with blank
-/// cells, so this goes before the cells' own values and styles, which then
-/// replace those blanks.
-pub(crate) fn write_merges(
-    book: &Book,
-    sheet: SheetId,
-    worksheet: &mut Worksheet,
-) -> Result<(), Error> {
+/// A worksheet's XML with `<mergeCells>` for the sheet's merged ranges. The
+/// writer has a setting for them, but writes a blank cell for every cell
+/// they cover, which for a few merged columns is millions.
+pub(crate) fn with_merges(mut xml: String, book: &Book, sheet: SheetId) -> String {
     let mut merges = book.merges(sheet).to_vec();
-    merges.sort_unstable_by_key(|m| (m.start, m.end));
-    let blank = crate::styles::default_format(&book.default_font());
-    for m in merges {
-        // MAX_COLS is 16 384, so every column fits in a u16.
-        worksheet.merge_range(
-            m.start.row,
-            m.start.col as u16,
-            m.end.row,
-            m.end.col as u16,
-            "",
-            &blank,
-        )?;
+    if merges.is_empty() {
+        return xml;
     }
-    Ok(())
+    merges.sort_unstable_by_key(|m| (m.start, m.end));
+    let mut out = format!("<mergeCells count=\"{}\">", merges.len());
+    for m in &merges {
+        let _ = write!(out, "<mergeCell ref=\"{}:{}\"/>", m.start, m.end);
+    }
+    out.push_str("</mergeCells>");
+    let rows_end = xml
+        .rfind("</sheetData>")
+        .map(|i| i + "</sheetData>".len())
+        .or_else(|| xml.find("<sheetData/>").map(|i| i + "<sheetData/>".len()));
+    let Some(rows_end) = rows_end else {
+        return xml;
+    };
+    // The schema has a few things between the rows and the merged cells,
+    // each of which the writer writes on its own.
+    let mut at = rows_end;
+    for before in ["sheetProtection", "protectedRanges", "autoFilter"] {
+        if xml[at..].starts_with(&format!("<{before}")) {
+            let close = format!("</{before}>");
+            let own_end = xml[at..].find('>').map_or(xml.len(), |i| at + i + 1);
+            at = if xml[..own_end].ends_with("/>") {
+                own_end
+            } else {
+                xml[at..]
+                    .find(&close)
+                    .map_or(own_end, |i| at + i + close.len())
+            };
+        }
+    }
+    xml.insert_str(at, &out);
+    xml
 }
 
 #[cfg(test)]

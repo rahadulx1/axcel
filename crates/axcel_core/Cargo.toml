@@ -18,3 +18,7 @@ base64 = "0.22.1"
 getrandom = "0.2.17"
 md-5 = "0.10.6"
 sha2 = "0.10.9"
+
+[target."cfg(windows)".dependencies]
+# How much memory there is (`memory.rs`): already in the graph.
+windows-sys = { version = "0.61.2", features = ["Win32_System_SystemInformation"] }

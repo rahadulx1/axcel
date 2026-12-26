@@ -12,13 +12,6 @@ use axcel_core::{CellRange, CellRef, HAlign, MAX_COLS, MAX_ROWS, MergeError, Sty
 use super::styling::FormatLayers;
 use super::{Clip, GridState};
 
-/// Merge Across makes at most this many merged cells at once.
-const MAX_ACROSS_ROWS: u32 = 100_000;
-
-/// At most this many cells are stepped over when a selection is extended
-/// past merged cells.
-const MAX_EXTEND_STEPS: u32 = 100_000;
-
 /// The ways of merging the selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeKind {
@@ -151,35 +144,22 @@ impl GridState {
             return Ok(0);
         }
         let across = kind == MergeKind::Across;
-        let regions: Vec<CellRange> = if across {
-            if selection.cols() < 2 {
-                return Err(MergeError::SingleCell);
-            }
-            if selection.rows() > MAX_ACROSS_ROWS {
-                return Err(MergeError::TooLarge);
-            }
-            (selection.start.row..=selection.end.row)
-                .map(|row| {
-                    CellRange::new(
-                        CellRef::new(row, selection.start.col),
-                        CellRef::new(row, selection.end.col),
-                    )
-                })
-                .collect()
-        } else {
-            vec![selection]
-        };
+        if across && selection.cols() < 2 {
+            return Err(MergeError::SingleCell);
+        }
 
         let sheet = self.sheet;
         let previous = FormatLayers::capture(&self.book, sheet);
         let (edits, discarded) = self.book.merge_edits(sheet, selection, across);
         // Merged cells the selection takes in give way to the new ones.
         self.book.unmerge(sheet, selection);
-        for region in &regions {
-            if let Err(e) = self.book.merge(sheet, *region) {
-                previous.restore(&mut self.book, sheet);
-                return Err(e);
-            }
+        let merged = match across {
+            true => self.book.merge_across(sheet, selection),
+            false => self.book.merge(sheet, selection),
+        };
+        if let Err(e) = merged {
+            previous.restore(&mut self.book, sheet);
+            return Err(e);
         }
         if kind == MergeKind::Center {
             let center = StylePatch {
@@ -252,7 +232,7 @@ impl GridState {
                 before.start.row
             };
         }
-        for _ in 0..MAX_EXTEND_STEPS {
+        for _ in 0..MAX_ROWS {
             let next = self.step(extent, rows, cols);
             if next == extent {
                 break;

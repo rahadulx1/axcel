@@ -31,7 +31,16 @@ const MAX_ENTRIES: usize = 64;
 
 /// Most positions all indexes together hold, about 12 bytes each (16 for
 /// text once a search wants it in order).
-const MAX_POSITIONS: usize = 1 << 22;
+///
+/// So many, or as many as take a sixteenth of the computer's memory.
+const MIN_POSITIONS: usize = 1 << 22;
+
+/// Most positions all indexes together hold, and most numbers the kept
+/// groupings do.
+pub(super) fn most_positions() -> usize {
+    let share = crate::available_memory().unwrap_or(0) / 16 / 16;
+    MIN_POSITIONS.max(usize::try_from(share).unwrap_or(MIN_POSITIONS))
+}
 
 /// Indexes over ranges of cells, kept between evaluations.
 ///
@@ -192,7 +201,9 @@ impl LookupCache {
         // Building reads cells, which must not find the cache locked.
         // Threads that ask at the same moment each build one; the last
         // stored is kept, and all of them are right.
-        let built = build().filter(|i| i.len() <= MAX_POSITIONS).map(Arc::new);
+        let built = build()
+            .filter(|i| i.len() <= most_positions())
+            .map(Arc::new);
         let mut entries = self.lock();
         let len = built.as_ref().map_or(0, |i| i.len());
         let entry = entries.find(sheet, range)?;
@@ -225,7 +236,7 @@ impl Entries {
     /// Drops the least recently used entries until within the limits.
     fn evict(&mut self) {
         while self.list.len() > MAX_ENTRIES
-            || (self.positions > MAX_POSITIONS && self.list.len() > 1)
+            || (self.positions > most_positions() && self.list.len() > 1)
         {
             let Some(oldest) = self
                 .list

@@ -4,7 +4,7 @@
 //! (`state/autosum.rs`).
 
 use axcel_core::autosum::AutoSumFunction;
-use gpui::{Context, Div, KeyBinding, MenuItem, actions, prelude::*};
+use gpui::{Context, Div, KeyBinding, MenuItem, Window, actions, prelude::*};
 
 use super::{CONTEXT, Workbook};
 
@@ -41,25 +41,25 @@ pub(super) fn menu_items() -> Vec<MenuItem> {
 }
 
 impl Workbook {
-    fn auto_sum(&mut self, function: AutoSumFunction, cx: &mut Context<Self>) {
-        self.refusable(cx, |s| s.auto_sum(function));
+    fn auto_sum(&mut self, function: AutoSumFunction, window: &mut Window, cx: &mut Context<Self>) {
+        self.work_refusable("Calculating", window, cx, move |s| s.auto_sum(function));
     }
 
     pub(super) fn on_autosum_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(|this, _: &AutoSum, _, cx| {
-            this.auto_sum(AutoSumFunction::Sum, cx);
+        root.on_action(cx.listener(|this, _: &AutoSum, window, cx| {
+            this.auto_sum(AutoSumFunction::Sum, window, cx);
         }))
-        .on_action(cx.listener(|this, _: &AutoSumAverage, _, cx| {
-            this.auto_sum(AutoSumFunction::Average, cx);
+        .on_action(cx.listener(|this, _: &AutoSumAverage, window, cx| {
+            this.auto_sum(AutoSumFunction::Average, window, cx);
         }))
-        .on_action(cx.listener(|this, _: &AutoSumCount, _, cx| {
-            this.auto_sum(AutoSumFunction::Count, cx);
+        .on_action(cx.listener(|this, _: &AutoSumCount, window, cx| {
+            this.auto_sum(AutoSumFunction::Count, window, cx);
         }))
-        .on_action(cx.listener(|this, _: &AutoSumMax, _, cx| {
-            this.auto_sum(AutoSumFunction::Max, cx);
+        .on_action(cx.listener(|this, _: &AutoSumMax, window, cx| {
+            this.auto_sum(AutoSumFunction::Max, window, cx);
         }))
-        .on_action(cx.listener(|this, _: &AutoSumMin, _, cx| {
-            this.auto_sum(AutoSumFunction::Min, cx);
+        .on_action(cx.listener(|this, _: &AutoSumMin, window, cx| {
+            this.auto_sum(AutoSumFunction::Min, window, cx);
         }))
     }
 }

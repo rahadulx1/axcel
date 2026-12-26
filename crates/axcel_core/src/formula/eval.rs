@@ -42,7 +42,7 @@ mod thai;
 mod xml;
 mod xpath;
 
-pub(crate) use criteria::wildcard_span;
+pub(crate) use criteria::Wildcards;
 pub(crate) use database::RecordTest;
 pub use index::LookupCache;
 pub use pivot::{

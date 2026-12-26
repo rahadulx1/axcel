@@ -32,7 +32,7 @@ pub use eval::{
     CellSource, Evaluation, LookupCache, PivotBody, Spilled, evaluate, evaluate_cell,
     evaluate_copy, pivot_data_at, pivot_data_formula, pivot_data_place, pivot_data_place_by_names,
 };
-pub(crate) use eval::{RecordTest, wildcard_span};
+pub(crate) use eval::{RecordTest, Wildcards};
 pub use parse::{
     FormulaError, SheetLookup, adjust_references, adjust_series_references, canonical, eta_to_file,
     formula_error, has_relative_references, implicit_from_file, implicit_to_file,

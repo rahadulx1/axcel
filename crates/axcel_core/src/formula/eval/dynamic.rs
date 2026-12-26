@@ -128,12 +128,12 @@ impl Eval<'_> {
                 if rows < 1. || cols < 1. {
                     return Err(CellError::Calc);
                 }
-                if rows * cols > super::array::MAX_CELLS as f64 {
+                if !super::array::fits(rows as u64, cols as u64) {
                     return Err(CellError::Num);
                 }
                 let (rows, cols) = (rows as u32, cols as u32);
                 let array = Array::build(rows, cols, |r, c| {
-                    Value::number(start + step * f64::from(r * cols + c))
+                    Value::number(start + step * (f64::from(r) * f64::from(cols) + f64::from(c)))
                 })?;
                 Ok(array.into_value())
             }
@@ -148,7 +148,7 @@ impl Eval<'_> {
                 if low > high || (whole && low.ceil() > high.floor()) {
                     return Err(CellError::Value);
                 }
-                if rows * cols > super::array::MAX_CELLS as f64 {
+                if !super::array::fits(rows as u64, cols as u64) {
                     return Err(CellError::Num);
                 }
                 let array = Array::build(rows as u32, cols as u32, |_, _| {
@@ -423,7 +423,7 @@ impl Eval<'_> {
                 if rows < f64::from(area.rows()) || cols < f64::from(area.cols()) {
                     return Err(CellError::Value);
                 }
-                if rows * cols > super::array::MAX_CELLS as f64 {
+                if !super::array::fits(rows as u64, cols as u64) {
                     return Err(CellError::Num);
                 }
                 let pad = match args.get(3) {

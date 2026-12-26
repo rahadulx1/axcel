@@ -7,9 +7,10 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use crate::formula::{FormulaLocale, wildcard_span};
-use crate::{Book, CellRange, CellRef, CellValue, FormulaError, MAX_COLS, MAX_ROWS, SheetId};
+use crate::formula::{FormulaLocale, Wildcards};
+use crate::{Book, CellRange, CellRef, CellValue, FormulaError, MAX_COLS, SheetId};
 
 /// What text of a cell a search reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -69,11 +70,17 @@ pub struct Replacements {
     pub invalid: Vec<Found>,
 }
 
+/// How many rows a thread searches before it takes the next ones, and
+/// looks whether it is to stop.
+const ROWS_AT_A_TIME: u32 = 2048;
+/// Sheets of fewer cells than this are searched on one thread.
+const PARALLEL_MIN: usize = 20_000;
+
 /// A query compiled with its options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Search {
     /// The query, lower-cased unless matching case.
-    pattern: String,
+    pattern: Wildcards,
     options: SearchOptions,
 }
 
@@ -94,7 +101,10 @@ impl Search {
         } else {
             query.chars().map(fold).collect()
         };
-        Some(Self { pattern, options })
+        Some(Self {
+            pattern: Wildcards::new(&pattern),
+            options,
+        })
     }
 
     pub fn options(&self) -> SearchOptions {
@@ -113,7 +123,7 @@ impl Search {
     /// The first match in `chars` at or after `from`. Matching the whole
     /// cell, only a match covering all of it counts.
     fn span(&self, chars: &[char], from: usize) -> Option<Range<usize>> {
-        let span = wildcard_span(&self.pattern, chars, from)?;
+        let span = self.pattern.span(chars, from)?;
         if self.options.whole_cell && span != (0..chars.len()) {
             return None;
         }
@@ -122,7 +132,30 @@ impl Search {
 
     /// Whether `text` matches.
     pub fn is_match(&self, text: &str) -> bool {
+        // Nearly every search is for plain text in plain text.
+        if let Some(literal) = self.pattern.literal()
+            && literal.is_ascii()
+            && text.is_ascii()
+        {
+            return self.has_ascii(text.as_bytes(), literal.as_bytes());
+        }
         self.span(&self.chars(text), 0).is_some()
+    }
+
+    /// [`Search::is_match`] for ASCII without wildcards; `pattern` is
+    /// lower-cased unless matching case.
+    fn has_ascii(&self, text: &[u8], pattern: &[u8]) -> bool {
+        let same = |a: &[u8]| {
+            if self.options.match_case {
+                a == pattern
+            } else {
+                a.eq_ignore_ascii_case(pattern)
+            }
+        };
+        if self.options.whole_cell {
+            return !text.is_empty() && same(text);
+        }
+        !pattern.is_empty() && text.windows(pattern.len()).any(same)
     }
 
     /// `text` with every match replaced by `with`, taken literally, or
@@ -175,22 +208,87 @@ impl Search {
 
     /// Every matching cell, in the order a search visits them.
     pub fn find_all(&self, book: &Book, within: Within) -> Vec<Found> {
-        let everything =
-            CellRange::new(CellRef::new(0, 0), CellRef::new(MAX_ROWS - 1, MAX_COLS - 1));
-        let mut found: Vec<Found> = Self::sheets(book, within)
-            .into_iter()
-            .flat_map(|sheet| {
-                book.inputs_in(sheet, everything)
-                    .into_iter()
-                    .map(move |(at, _)| Found { sheet, at })
-            })
-            .filter(|f| {
-                self.cell_text(book, f.sheet, f.at)
-                    .is_some_and(|text| self.is_match(&text))
-            })
-            .collect();
-        found.sort_by_key(|f| self.key(book, *f));
-        found
+        self.find_all_until(book, within, &AtomicBool::new(false))
+            .unwrap_or_default()
+    }
+
+    /// [`Search::find_all`], given up once `stop` is set: `None` then.
+    /// A large sheet is searched on several threads.
+    pub fn find_all_until(
+        &self,
+        book: &Book,
+        within: Within,
+        stop: &AtomicBool,
+    ) -> Option<Vec<Found>> {
+        let mut found = Vec::new();
+        for sheet in Self::sheets(book, within) {
+            let from = found.len();
+            self.find_on(book, sheet, stop, &mut found);
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
+            if self.options.order == SearchOrder::ByColumns {
+                found[from..].sort_unstable_by_key(|f| (f.at.col, f.at.row));
+            }
+        }
+        Some(found)
+    }
+
+    /// Adds the matching cells of `sheet` to `found`, row by row.
+    fn find_on(&self, book: &Book, sheet: SheetId, stop: &AtomicBool, found: &mut Vec<Found>) {
+        let Some(used) = book.used_range(sheet) else {
+            return;
+        };
+        let rows = used.end.row + 1;
+        let next = AtomicU32::new(0);
+        let search = || {
+            let mut out: Vec<(u32, Vec<Found>)> = Vec::new();
+            while !stop.load(Ordering::Relaxed) {
+                // Counted in blocks, which cannot run past what fits.
+                let block = next.fetch_add(1, Ordering::Relaxed);
+                let Some(first) = block
+                    .checked_mul(ROWS_AT_A_TIME)
+                    .filter(|first| *first < rows)
+                else {
+                    break;
+                };
+                let last = (first + ROWS_AT_A_TIME).min(rows) - 1;
+                let range =
+                    CellRange::new(CellRef::new(first, 0), CellRef::new(last, MAX_COLS - 1));
+                let here: Vec<Found> = book
+                    .values_in(sheet, range)
+                    .filter(|(at, _)| {
+                        self.cell_text(book, sheet, *at)
+                            .is_some_and(|text| self.is_match(&text))
+                    })
+                    .map(|(at, _)| Found { sheet, at })
+                    .collect();
+                if !here.is_empty() {
+                    out.push((block, here));
+                }
+            }
+            out
+        };
+        let threads = if book.len(sheet) < PARALLEL_MIN {
+            1
+        } else {
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+        };
+        let mut blocks = std::thread::scope(|scope| {
+            let others: Vec<_> = (1..threads).map(|_| scope.spawn(search)).collect();
+            let mut blocks = search();
+            for other in others {
+                match other.join() {
+                    Ok(more) => blocks.extend(more),
+                    Err(panic) => std::panic::resume_unwind(panic),
+                }
+            }
+            blocks
+        });
+        blocks.sort_unstable_by_key(|(block, _)| *block);
+        for (_, here) in blocks {
+            found.extend(here);
+        }
     }
 
     /// Where `at` is in `matches` (from [`Search::find_all`]), if it is one.
@@ -294,6 +392,42 @@ fn localized(language: FormulaLocale, input: Cow<'_, str>) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_sheet_is_searched_in_order_on_several_threads() {
+        let mut book = Book::new();
+        let sheet = book.first_sheet();
+        let edits: Vec<_> = (0..PARALLEL_MIN as u32)
+            .flat_map(|row| {
+                let text = if row % 7 == 0 { "Grün Tee" } else { "Tea" };
+                [
+                    (sheet, CellRef::new(row, 0), text.to_owned()),
+                    (sheet, CellRef::new(row, 3), format!("=A{}&\"x\"", row + 1)),
+                ]
+            })
+            .collect();
+        book.apply(&edits);
+        let within = Within::Sheet(sheet);
+        let want: Vec<CellRef> = (0..PARALLEL_MIN as u32)
+            .filter(|row| row % 7 == 0)
+            .map(|row| CellRef::new(row, 0))
+            .collect();
+        let at = |found: Vec<Found>| found.into_iter().map(|f| f.at).collect::<Vec<_>>();
+        assert_eq!(at(search("GRÜN").find_all(&book, within)), want);
+        assert_eq!(
+            search("tea").find_all(&book, within).len(),
+            PARALLEL_MIN - want.len()
+        );
+        let down = with("t", |o| {
+            o.order = SearchOrder::ByColumns;
+            o.look_in = LookIn::Values;
+        });
+        let found = at(down.find_all(&book, within));
+        assert_eq!(found.len(), 2 * PARALLEL_MIN);
+        assert!(found.is_sorted_by_key(|at| (at.col, at.row)));
+        let stopped = search("t").find_all_until(&book, within, &AtomicBool::new(true));
+        assert_eq!(stopped, None);
+    }
 
     fn at(s: &str) -> CellRef {
         s.parse().unwrap()

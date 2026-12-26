@@ -116,7 +116,7 @@ pub use flash_fill::FlashFillError;
 pub use goal_seek::{GoalSeekError, GoalSought, goal_seek};
 pub use insert_cells::{Inserted, ShiftCells, ShiftError};
 pub use links::{Hyperlink, LinkSnapshot, LinkTarget};
-pub use merges::{MAX_MERGE_CELLS, MergeError};
+pub use merges::MergeError;
 pub use names::{DefinedName, NameError};
 pub use notes::{
     BoxCorner, CommentMeta, Mention, NO_PROVIDER, Note, NoteBox, NoteSnapshot, Person, Reply,
@@ -1070,6 +1070,7 @@ impl Book {
     /// its cells and the formulas that read it as they were, so
     /// [`Book::restore_sheet`] can put it back.
     pub fn take_sheet(&mut self, sheet: SheetId) -> Result<RemovedSheet, SheetError> {
+        self.finish_calculation();
         let index = self.sheet_index(sheet).ok_or(SheetError::NoSuchSheet)?;
         let visible = self.sheets[index].visibility == SheetVisibility::Visible;
         if self.sheets.len() == 1 || (visible && self.visible_sheet_ids().len() == 1) {
@@ -1143,6 +1144,7 @@ impl Book {
     /// them. Does nothing if the sheet is already in the book; a sheet
     /// whose name was taken meanwhile gets the next free `SheetN`.
     pub fn restore_sheet(&mut self, removed: RemovedSheet) {
+        self.finish_calculation();
         let RemovedSheet {
             index,
             mut data,
@@ -1183,6 +1185,7 @@ impl Book {
     /// where the original's read the original, as Excel's copies do; what
     /// they read on other sheets stays.
     pub fn duplicate_sheet(&mut self, sheet: SheetId) -> Result<SheetId, SheetError> {
+        self.finish_calculation();
         let index = self.sheet_index(sheet).ok_or(SheetError::NoSuchSheet)?;
         let mut data = self.sheets[index].clone();
         let base = data.name.clone();
@@ -2240,6 +2243,44 @@ impl Book {
         self.edit_runs(sheet, vec![edit])
     }
 
+    /// Makes `edits` one after another, or none of them: in one pass over
+    /// the sheet when they are of rows and in order, however many they are.
+    /// Returns what [`Book::undo_lines_together`] takes, the last first.
+    pub fn edit_lines_together(
+        &mut self,
+        sheet: SheetId,
+        edits: Vec<LineEdit>,
+    ) -> Result<Vec<LinesUndo>, LinesError> {
+        let passes = match self.takes_runs(sheet, &edits) {
+            true => vec![edits],
+            false => edits.into_iter().map(|e| vec![e]).collect(),
+        };
+        let mut undo = Vec::with_capacity(passes.len());
+        for pass in passes {
+            match self.edit_runs(sheet, pass) {
+                Ok(step) => undo.push(step),
+                Err(e) => {
+                    undo.reverse();
+                    self.undo_lines_together(undo);
+                    return Err(e);
+                }
+            }
+        }
+        undo.reverse();
+        Ok(undo)
+    }
+
+    /// Reverses a [`Book::edit_lines_together`], returning the edits it
+    /// made, in the order it made them.
+    pub fn undo_lines_together(&mut self, undo: Vec<LinesUndo>) -> Vec<LineEdit> {
+        let mut passes: Vec<Vec<LineEdit>> = undo
+            .into_iter()
+            .map(|step| self.undo_runs(step).1)
+            .collect();
+        passes.reverse();
+        passes.concat()
+    }
+
     /// Whether [`Book::edit_runs`] makes `edits` in one pass: rows, in an
     /// order [`LineRuns`] takes, with no data table to refuse one halfway.
     fn takes_runs(&self, sheet: SheetId, edits: &[LineEdit]) -> bool {
@@ -2252,6 +2293,7 @@ impl Book {
     /// over the cells and formulas once: one edit, or several that
     /// [`Book::takes_runs`].
     fn edit_runs(&mut self, sheet: SheetId, edits: Vec<LineEdit>) -> Result<LinesUndo, LinesError> {
+        self.finish_calculation();
         let grid = self.grid(sheet).ok_or(LinesError::NoSuchSheet)?;
         for edit in &edits {
             if !edit.is_valid() {
@@ -2342,6 +2384,7 @@ impl Book {
 
     /// Reverses a [`Book::edit_runs`].
     fn undo_runs(&mut self, undo: LinesUndo) -> (SheetId, Vec<LineEdit>) {
+        self.finish_calculation();
         let LinesUndo {
             sheet,
             edits,

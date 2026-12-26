@@ -342,7 +342,7 @@ impl Book {
             Some(Content::Value(CellValue::Number(n))) => *n,
             Some(_) => return Err(GoalSeekError::ChangingCellNotValue),
         };
-        let mut scratch = self.clone();
+        let mut scratch = self.scratch();
         scratch.settings.automatic = true;
         scratch.settings.tables_on_request = false;
         let mut f = |x: f64| {

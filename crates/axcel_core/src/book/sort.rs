@@ -307,6 +307,7 @@ impl Book {
         outlined: bool,
         rules: bool,
     ) -> SortUndo {
+        self.finish_calculation();
         let mut moved: Vec<u32> = dest.keys().copied().collect();
         moved.sort_unstable();
         let empty = Grid::default();
@@ -537,6 +538,7 @@ impl Book {
     /// Reverses a [`Book::sort`]. Returns the sheet, range and keys that
     /// redo it.
     pub fn undo_sort(&mut self, undo: SortUndo) -> (SheetId, CellRange, Vec<SortKey>) {
+        self.finish_calculation();
         let SortUndo {
             sheet,
             range,

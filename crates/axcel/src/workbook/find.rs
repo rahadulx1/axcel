@@ -1,11 +1,15 @@
 //! Find and Replace: Excel's dialog of two tabs, searching the book,
 //! stepping through matches, listing them all, and replacing.
 
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use axcel_core::formula::FormulaLocale;
-use axcel_core::{Found, LookIn, Search, SearchOptions, SearchOrder, TextBuffer};
+use axcel_core::{Found, LookIn, Search, SearchOptions, SearchOrder, TextBuffer, Within};
 use gpui::{
-    App, Context, Div, FocusHandle, MouseButton, MouseDownEvent, SharedString, Stateful, Window,
-    div, prelude::*, px,
+    App, Context, Div, FocusHandle, MouseButton, MouseDownEvent, ScrollStrategy, SharedString,
+    Stateful, Task, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
 use super::dialog_field::{column, row};
@@ -42,13 +46,44 @@ pub(super) enum Field {
     Replacement,
 }
 
+/// From how many matches on Find All's list makes only the rows in view.
+const MANY_RESULTS: usize = 200;
+/// The most cells a book has for its matches to be counted as it is drawn.
+const COUNTED_AT_ONCE: usize = 20_000;
+
+/// What matches are looked for, and in what.
+#[derive(Clone, PartialEq)]
+struct Sought {
+    search: Search,
+    within: Within,
+    revision: u64,
+}
+
 /// The matches last found, and what they were found for.
 struct Matches {
-    search: Search,
-    all_sheets: bool,
-    revision: u64,
-    sheet: axcel_core::SheetId,
-    found: Vec<Found>,
+    sought: Sought,
+    found: Arc<Vec<Found>>,
+}
+
+/// Matches being looked for in the background, until this is dropped.
+struct Counting {
+    sought: Sought,
+    stop: Arc<AtomicBool>,
+    _task: Task<()>,
+}
+
+impl Drop for Counting {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What Find All listed.
+struct Results {
+    found: Arc<Vec<Found>>,
+    /// The row chosen.
+    picked: usize,
+    scroll: UniformListScrollHandle,
 }
 
 pub(super) struct FindDialog {
@@ -66,8 +101,8 @@ pub(super) struct FindDialog {
     all_sheets: bool,
     /// Kept between frames for the match count.
     matches: Option<Matches>,
-    /// What Find All listed, and the row chosen in it.
-    results: Option<(Vec<Found>, usize)>,
+    counting: Option<Counting>,
+    results: Option<Results>,
 }
 
 impl FindDialog {
@@ -83,6 +118,7 @@ impl FindDialog {
             options: SearchOptions::default(),
             all_sheets: false,
             matches: None,
+            counting: None,
             results: None,
         }
     }
@@ -151,6 +187,7 @@ impl Workbook {
     fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find.open = false;
         self.find.results = None;
+        self.find.counting = None;
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -171,46 +208,103 @@ impl Workbook {
             self.open_find(self.find.replacing, window, cx);
             return;
         };
+        if let Some(found) = self.found_already(&search) {
+            let to = self.state.find_step_among(&search, &found, forward);
+            self.stepped(to, cx);
+            return;
+        }
         let within = self.state.search_scope(self.find.all_sheets);
-        self.notice = match self.state.find_step(&search, within, forward) {
+        self.work(
+            "Searching",
+            window,
+            cx,
+            move |s| s.find_step(&search, within, forward),
+            |this, to, _, cx| this.stepped(to, cx),
+        );
+    }
+
+    /// Says so when stepping to a match found none.
+    fn stepped(&mut self, to: Option<Found>, cx: &mut Context<Self>) {
+        self.notice = match to {
             Some(_) => None,
             None if self.state.error().is_some() => None,
-            None => Some(Notice::info(format!(
-                "No matches for \u{201c}{}\u{201d}",
-                self.query_text()
-            ))),
+            None => Some(self.no_matches()),
         };
+        // Going there may have entered what was being typed.
+        self.calculate_what_is_due(cx);
         cx.notify();
+    }
+
+    fn no_matches(&self) -> Notice {
+        Notice::info(format!(
+            "No matches for \u{201c}{}\u{201d}",
+            self.query_text()
+        ))
+    }
+
+    /// What `search` is to look in now.
+    fn sought(&self, search: &Search) -> Sought {
+        Sought {
+            search: search.clone(),
+            within: self.state.search_scope(self.find.all_sheets),
+            revision: self.state.revision(),
+        }
+    }
+
+    /// The matches of `search`, if they were counted already.
+    fn found_already(&self, search: &Search) -> Option<Arc<Vec<Found>>> {
+        // An entry in progress is about to change them.
+        if self.state.editor().is_some() {
+            return None;
+        }
+        let matches = self.find.matches.as_ref()?;
+        (matches.sought == self.sought(search)).then(|| matches.found.clone())
     }
 
     /// Find All: lists every match under the dialog's buttons, as Excel
     /// does, and goes to the first.
-    fn find_all(&mut self, cx: &mut Context<Self>) {
+    fn find_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(search) = self.find.search(self.state.formula_locale()) else {
             return;
         };
+        if let Some(found) = self.found_already(&search) {
+            self.found_all(found, cx);
+            return;
+        }
         let within = self.state.search_scope(self.find.all_sheets);
-        let found = search.find_all(&self.state.book, within);
+        self.work(
+            "Searching",
+            window,
+            cx,
+            move |s| Arc::new(search.find_all(&s.book, within)),
+            |this, found, _, cx| this.found_all(found, cx),
+        );
+    }
+
+    fn found_all(&mut self, found: Arc<Vec<Found>>, cx: &mut Context<Self>) {
         if let Some(first) = found.first().copied() {
             self.state.go_to(first);
             self.notice = None;
         } else {
-            self.notice = Some(Notice::info(format!(
-                "No matches for \u{201c}{}\u{201d}",
-                self.query_text()
-            )));
+            self.notice = Some(self.no_matches());
         }
-        self.find.results = Some((found, 0));
+        self.find.results = Some(Results {
+            found,
+            picked: 0,
+            scroll: UniformListScrollHandle::new(),
+        });
+        self.calculate_what_is_due(cx);
         cx.notify();
     }
 
     /// Chooses a row of Find All's list and goes to its cell.
     fn pick_found(&mut self, at: usize, cx: &mut Context<Self>) {
-        let Some((found, picked)) = &mut self.find.results else {
+        let Some(results) = &mut self.find.results else {
             return;
         };
-        if let Some(to) = found.get(at).copied() {
-            *picked = at;
+        if let Some(to) = results.found.get(at).copied() {
+            results.picked = at;
+            results.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
             self.state.go_to(to);
         }
         cx.notify();
@@ -225,22 +319,29 @@ impl Workbook {
         if self.is_modal() {
             return;
         }
-        let looked_for = search.clone();
         let run = move |s: &mut GridState| {
-            if all {
+            let done = if all {
                 s.replace_all(&search, within, &with)
             } else {
                 s.replace_current(&search, within, &with)
-            }
+            };
+            // Nothing replaced: was there anything to find?
+            let any = done != Replaced::default() || !search.find_all(&s.book, within).is_empty();
+            (done, any)
         };
-        self.work("Replacing", window, cx, run, move |this, done, _, cx| {
-            this.replaced(all, &looked_for, done, cx);
-        });
+        self.work(
+            "Replacing",
+            window,
+            cx,
+            run,
+            move |this, (done, any), _, cx| {
+                this.replaced(all, done, any, cx);
+            },
+        );
     }
 
-    /// Says what a replacement did.
-    fn replaced(&mut self, all: bool, search: &Search, done: Replaced, cx: &mut Context<Self>) {
-        let within = self.state.search_scope(self.find.all_sheets);
+    /// Says what a replacement did; `any` is whether there was a match.
+    fn replaced(&mut self, all: bool, done: Replaced, any: bool, cx: &mut Context<Self>) {
         self.find.results = None;
         let Replaced { cells, invalid } = done;
         let plural = |n: usize| if n == 1 { "" } else { "s" };
@@ -256,16 +357,7 @@ impl Workbook {
                 "Replaced {n} cell{}; {skipped}",
                 plural(n)
             ))),
-            (0, None) => {
-                let here = self.state.here();
-                let any = search.find_next(&self.state.book, within, here, true);
-                any.is_none().then(|| {
-                    Notice::info(format!(
-                        "No matches for \u{201c}{}\u{201d}",
-                        self.query_text()
-                    ))
-                })
-            }
+            (0, None) => (!any).then(|| self.no_matches()),
             (n, None) if all => Some(Notice::info(format!("Replaced {n} cell{}", plural(n)))),
             (_, None) => None,
         };
@@ -286,27 +378,25 @@ impl Workbook {
             )
     }
 
-    /// "3 of 12": where the active cell is among the matches.
-    fn match_count(&mut self) -> String {
+    /// "3 of 12": where the active cell is among the matches. In a large
+    /// book they are counted in the background, and this says so until
+    /// they are.
+    fn match_count(&mut self, cx: &mut Context<Self>) -> String {
         let Some(search) = self.find.search(self.state.formula_locale()) else {
+            self.find.counting = None;
             return String::new();
         };
-        let (revision, sheet) = (self.state.revision(), self.state.sheet());
-        let all_sheets = self.find.all_sheets;
-        let stale = self.find.matches.as_ref().is_none_or(|m| {
-            m.search != search
-                || m.all_sheets != all_sheets
-                || m.revision != revision
-                || (!all_sheets && m.sheet != sheet)
-        });
-        if stale {
-            let found = search.find_all(&self.state.book, self.state.search_scope(all_sheets));
+        let sought = self.sought(&search);
+        let fresh = |m: &Matches| m.sought == sought;
+        if !self.find.matches.as_ref().is_some_and(fresh) {
+            if self.state.cells_held() > COUNTED_AT_ONCE {
+                self.count_matches(sought, cx);
+                return "Searching\u{2026}".to_owned();
+            }
+            let found = search.find_all(&self.state.book, sought.within);
             self.find.matches = Some(Matches {
-                search,
-                all_sheets,
-                revision,
-                sheet,
-                found,
+                sought,
+                found: Arc::new(found),
             });
         }
         let Some(m) = &self.find.matches else {
@@ -315,13 +405,49 @@ impl Workbook {
         let here = self.state.here();
         match (
             m.found.len(),
-            m.search.position(&self.state.book, &m.found, here),
+            m.sought.search.position(&self.state.book, &m.found, here),
         ) {
             (0, _) => "No matches".to_owned(),
             (n, Some(i)) => format!("{} of {n}", i + 1),
             (1, None) => "1 match".to_owned(),
             (n, None) => format!("{n} matches"),
         }
+    }
+
+    /// Looks for the matches in the background, unless that is under way,
+    /// giving up any search for others.
+    fn count_matches(&mut self, sought: Sought, cx: &mut Context<Self>) {
+        if self.is_working()
+            || self
+                .find
+                .counting
+                .as_ref()
+                .is_some_and(|c| c.sought == sought)
+        {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let (book, what, stopped) = (self.state.book.clone(), sought.clone(), stop.clone());
+        let search = cx.background_executor().spawn(async move {
+            let found = what.search.find_all_until(&book, what.within, &stopped)?;
+            Some(Matches {
+                sought: what,
+                found: Arc::new(found),
+            })
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let Some(matches) = search.await else { return };
+            let _ = this.update(cx, |wb, cx| {
+                wb.find.matches = Some(matches);
+                wb.find.counting = None;
+                cx.notify();
+            });
+        });
+        self.find.counting = Some(Counting {
+            sought,
+            stop,
+            _task: task,
+        });
     }
 
     // ---- Rendering -------------------------------------------------------
@@ -338,7 +464,7 @@ impl Workbook {
         if !self.find.open {
             return None;
         }
-        let count = self.match_count();
+        let count = self.match_count(cx);
         Some(dialog::scope(|| self.find_dialog(count, window, cx)))
     }
 
@@ -429,7 +555,9 @@ impl Workbook {
                 }),
             ])
         });
-        let find_all = button("F&ind All", cx, |this, _, cx| this.find_all(cx));
+        let find_all = button("F&ind All", cx, |this, window, cx| {
+            this.find_all(window, cx)
+        });
         let find_next = if can {
             dialog::default_button("&Find Next", cx, |this, window, cx| {
                 this.find_step(true, window, cx);
@@ -448,7 +576,7 @@ impl Workbook {
         let results = d
             .results
             .as_ref()
-            .map(|(found, picked)| self.find_results(found, *picked, cx));
+            .map(|results| self.find_results(results, cx));
         // Where the active cell is among the matches: axcel's own, under
         // the buttons where Excel's status line stands.
         let status = div()
@@ -586,16 +714,42 @@ impl Workbook {
 
     /// The list Find All fills: each match's sheet, cell and value, and
     /// how many there are. Choosing a row goes to its cell.
-    fn find_results(&self, found: &[Found], picked: usize, cx: &mut Context<Self>) -> Div {
-        let book = &self.state.book;
-        let rows = found.iter().enumerate().map(|(i, f)| {
-            let value = book.display(f.sheet, f.at).unwrap_or_default();
-            let name = format!("{}!{}  {value}", book.sheet_name(f.sheet), f.at);
-            widgets::row(i, name, i == picked, i == picked, cx, move |this, _, cx| {
-                this.pick_found(i, cx);
-            })
-        });
-        let list = widgets::list_box("Found", RESULTS_H).children(rows);
+    fn find_results(&self, results: &Results, cx: &mut Context<Self>) -> Div {
+        let (found, picked) = (&results.found, results.picked);
+        let option = |i: usize, cx: &mut Context<Self>| {
+            widgets::row(
+                i,
+                self.found_name(found[i]),
+                i == picked,
+                i == picked,
+                cx,
+                move |this, _, cx| this.pick_found(i, cx),
+            )
+        };
+        let list = if found.len() <= MANY_RESULTS {
+            widgets::list_box("Found", RESULTS_H).children((0..found.len()).map(|i| option(i, cx)))
+        } else {
+            // The rows in view are made as they are drawn. The keyboard and
+            // screen readers have the chosen one and those beside it, which
+            // take no room.
+            dialog::new_set();
+            let near = picked.saturating_sub(1)..(picked + 2).min(found.len());
+            let keyed = div()
+                .h_0()
+                .overflow_hidden()
+                .children(near.map(|i| option(i, cx)));
+            let rows = uniform_list(
+                "found-rows",
+                found.len(),
+                cx.processor(|this, range: Range<usize>, _, cx| this.found_rows(range, cx)),
+            )
+            .track_scroll(&results.scroll)
+            .size_full();
+            controls::list_box(dialog::list("Found"))
+                .h(px(RESULTS_H))
+                .child(keyed)
+                .child(rows)
+        };
         let count = match found.len() {
             1 => "1 cell found".to_owned(),
             n => format!("{n} cells found"),
@@ -605,6 +759,35 @@ impl Workbook {
             .gap_1()
             .child(list)
             .child(div().type_caption().child(SharedString::from(count)))
+    }
+
+    /// A match's sheet, cell and value.
+    fn found_name(&self, found: Found) -> String {
+        let book = &self.state.book;
+        let value = book.display(found.sheet, found.at).unwrap_or_default();
+        format!("{}!{}  {value}", book.sheet_name(found.sheet), found.at)
+    }
+
+    /// The rows `range` of a long list of matches.
+    fn found_rows(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let Some(results) = &self.find.results else {
+            return Vec::new();
+        };
+        range
+            .filter_map(|i| Some((i, *results.found.get(i)?)))
+            .map(|(i, found)| {
+                let row = div().id(("found", i));
+                controls::list_row(row, i == results.picked, false)
+                    .child(SharedString::from(self.found_name(found)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.pick_found(i, cx);
+                        }),
+                    )
+            })
+            .collect()
     }
 
     pub(super) fn row(label: &'static str) -> Div {
@@ -686,6 +869,50 @@ mod tests {
         });
         vcx.run_until_parked();
         (wb, vcx)
+    }
+
+    #[gpui::test]
+    fn a_large_sheet_is_searched_in_the_background(cx: &mut TestAppContext) {
+        let (wb, vcx) = open(cx, false);
+        wb.update(vcx, |wb, cx| {
+            let sheet = wb.state.sheet();
+            let edits: Vec<_> = (0..60_000)
+                .map(|row| (sheet, CellRef::new(row, 0), format!("pear {row}")))
+                .collect();
+            let mut book = Book::new();
+            book.apply(&edits);
+            wb.state = GridState::new(book);
+            wb.find.query = TextBuffer::new("PEAR 1");
+            cx.notify();
+        });
+        // Drawn before the count is known, and again once it is.
+        vcx.update(|window, cx| wb.update(cx, |wb, cx| wb.find_all(window, cx)));
+        wb.read_with(vcx, |wb, _| {
+            assert!(wb.is_working() && wb.find.results.is_none())
+        });
+        vcx.run_until_parked();
+        let count = 1 + 10 + 100 + 1000 + 10_000;
+        wb.update(vcx, |wb, cx| {
+            assert_eq!(wb.find.results.as_ref().unwrap().found.len(), count);
+            assert_eq!(wb.match_count(cx), format!("1 of {count}"));
+            wb.pick_found(count - 1, cx);
+            assert_eq!(wb.state.active(), CellRef::new(19_999, 0));
+        });
+        vcx.run_until_parked();
+        assert!(has(Role::ListBoxOption, "Sheet1!A20000  pear 19999"));
+        // With the matches known, stepping is at once.
+        vcx.update(|window, cx| wb.update(cx, |wb, cx| wb.find_step(true, window, cx)));
+        wb.read_with(vcx, |wb, _| {
+            assert!(!wb.is_working());
+            assert_eq!(wb.state.active(), CellRef::new(1, 0));
+        });
+        // A new query is counted while the window goes on.
+        wb.update(vcx, |wb, cx| {
+            wb.find.query = TextBuffer::new("nothing");
+            assert_eq!(wb.match_count(cx), "Searching\u{2026}");
+        });
+        vcx.run_until_parked();
+        wb.update(vcx, |wb, cx| assert_eq!(wb.match_count(cx), "No matches"));
     }
 
     fn of(role: Role, name: &str) -> Access {

@@ -3,16 +3,12 @@
 //! cells are left empty, so formulas reading them see blanks, as in other
 //! spreadsheets.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use super::sort::SortError;
-use super::{Book, Grid, area};
+use super::{Book, Grid};
 use crate::{CellRange, CellRef, LineEdit, SheetId};
-
-/// Merges larger than this are refused (and skipped when loading): a few
-/// whole columns, enough for any heading, while keeping files writable.
-pub const MAX_MERGE_CELLS: u64 = 1 << 22;
 
 /// Why cells could not be merged, or why an edit would break a merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,8 +17,6 @@ pub enum MergeError {
     SingleCell,
     /// The range covers part of a merged cell.
     PartOfMerge,
-    /// The range is more cells than a merge may cover.
-    TooLarge,
     /// The cells an edit reads or writes are merged in different sizes.
     DifferentSizes,
     NoSuchSheet,
@@ -33,7 +27,6 @@ impl fmt::Display for MergeError {
         f.write_str(match self {
             Self::SingleCell => "Select more than one cell to merge",
             Self::PartOfMerge => "Can't change part of a merged cell",
-            Self::TooLarge => "Can't merge that many cells",
             Self::DifferentSizes => "To do this, all the merged cells need to be the same size",
             Self::NoSuchSheet => "That sheet no longer exists",
         })
@@ -112,9 +105,6 @@ impl Book {
         if range.is_single() {
             return Err(MergeError::SingleCell);
         }
-        if area(&range) > MAX_MERGE_CELLS {
-            return Err(MergeError::TooLarge);
-        }
         let grid = self.grid_mut(sheet).ok_or(MergeError::NoSuchSheet)?;
         if grid
             .merges
@@ -127,6 +117,53 @@ impl Book {
         grid.merges.push(range);
         self.respill(sheet, range);
         Ok(())
+    }
+
+    /// Merges each row of `range` into one cell, as [`Book::merge`] would
+    /// one after another, in one pass over the sheet's merged ranges.
+    pub fn merge_across(&mut self, sheet: SheetId, range: CellRange) -> Result<(), MergeError> {
+        if range.cols() < 2 {
+            return Err(MergeError::SingleCell);
+        }
+        let row = |row| {
+            CellRange::new(
+                CellRef::new(row, range.start.col),
+                CellRef::new(row, range.end.col),
+            )
+        };
+        let grid = self.grid_mut(sheet).ok_or(MergeError::NoSuchSheet)?;
+        let fits = |m: &CellRange| !intersects(m, &range) || encloses(&row(m.start.row), m);
+        if !grid.merges.iter().all(fits) {
+            return Err(MergeError::PartOfMerge);
+        }
+        grid.merges.retain(|m| !intersects(m, &range));
+        grid.merges
+            .extend((range.start.row..=range.end.row).map(row));
+        self.respill(sheet, range);
+        Ok(())
+    }
+
+    /// Merges what a file has merged. Of ranges that overlap, the ones
+    /// [`Book::merge`] would refuse after those before them are left out;
+    /// returns how many.
+    pub fn load_merges(&mut self, sheet: SheetId, merges: Vec<CellRange>) -> usize {
+        let apart = merges.iter().all(|m| !m.is_single()) && !any_overlap(&merges);
+        match self.grid_mut(sheet) {
+            // As in any file a spreadsheet wrote.
+            Some(grid) if apart && grid.merges.is_empty() => {
+                grid.merges = merges.clone().into();
+                if self.calc.spills.anchor_count() > 0 {
+                    for m in merges {
+                        self.respill(sheet, m);
+                    }
+                }
+                0
+            }
+            _ => merges
+                .into_iter()
+                .filter(|m| self.merge(sheet, *m).is_err())
+                .count(),
+        }
     }
 
     /// Unmerges every merged range that shares a cell with `range`, and
@@ -231,6 +268,28 @@ impl Book {
     }
 }
 
+/// Whether any two of `ranges` share a cell, found going down the rows with
+/// the columns taken so far.
+fn any_overlap(ranges: &[CellRange]) -> bool {
+    let mut sorted: Vec<&CellRange> = ranges.iter().collect();
+    sorted.sort_unstable_by_key(|r| r.start);
+    // By first column, the last column and row of the ranges above.
+    let mut taken: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+    for r in sorted {
+        // Those over before this row make way.
+        while let Some((&col, &(last_col, last_row))) = taken.range(..=r.end.col).next_back()
+            && last_col >= r.start.col
+        {
+            if last_row >= r.start.row {
+                return true;
+            }
+            taken.remove(&col);
+        }
+        taken.insert(r.start.col, (r.end.col, r.end.row));
+    }
+    false
+}
+
 /// Moves a sheet's merged ranges for inserted or deleted rows or columns:
 /// lines inserted inside a merge widen it, deleting some of its lines
 /// shrinks it, and a merge shrunk to one cell (or deleted) is gone.
@@ -294,13 +353,43 @@ mod tests {
         book.merge(S, range("A1:E5")).unwrap();
         assert_eq!(merges(&book), ["A1:E5"]);
         let column = CellRange::new(at("A1"), CellRef::new(MAX_ROWS - 1, 4));
-        assert_eq!(book.merge(S, column), Err(MergeError::TooLarge));
+        // As large as the sheet lets it be.
+        book.merge(S, column).unwrap();
+        assert_eq!(
+            book.merge_at(S, CellRef::new(MAX_ROWS - 1, 2)),
+            Some(column)
+        );
+        book.set_merges(S, vec![range("A1:E5")]);
 
         assert_eq!(book.unmerge(S, range("C3")), 1);
         assert!(book.merges(S).is_empty());
         assert_eq!(book.unmerge(S, range("C3")), 0);
         book.set_merges(S, vec![range("A1:A2"), range("B1")]);
         assert_eq!(merges(&book), ["A1:A2"], "single cells are not merges");
+    }
+
+    #[test]
+    fn merging_across_and_loading_many_are_one_pass() {
+        let mut book = Book::new();
+        book.merge(S, range("B2:C2")).unwrap();
+        book.merge(S, range("F1:G9")).unwrap();
+        book.merge_across(S, range("A1:C3")).unwrap();
+        assert_eq!(merges(&book), ["A1:C1", "A2:C2", "A3:C3", "F1:G9"]);
+        let partly = book.merge_across(S, range("E1:F3"));
+        assert_eq!(partly, Err(MergeError::PartOfMerge));
+        let all = CellRange::new(at("I1"), CellRef::new(MAX_ROWS - 1, 9));
+        book.merge_across(S, all).unwrap();
+        assert_eq!(book.merges(S).len(), 4 + MAX_ROWS as usize);
+        let mut again = Book::new();
+        assert_eq!(again.load_merges(S, book.merges(S).to_vec()), 0);
+        assert_eq!(again.merges(S).len(), book.merges(S).len());
+
+        // Overlapping ones as if they were merged in turn.
+        let mut book = Book::new();
+        let odd = ["A1:B2", "B2:C3", "D1", "A5:B5", "A5:C6"].map(range);
+        assert!(any_overlap(&odd[..2]) && !any_overlap(&[odd[0], odd[3]]));
+        assert_eq!(book.load_merges(S, odd.to_vec()), 2);
+        assert_eq!(merges(&book), ["A1:B2", "A5:C6"]);
     }
 
     #[test]
