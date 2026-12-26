@@ -499,8 +499,7 @@ impl Workbook {
         if let Some(options) = self.text_files.options_for(&path) {
             return self.load_text_file(path, options, None, window, cx);
         }
-        self.loading = Some(path.clone());
-        cx.notify();
+        self.begin_loading(path.clone(), cx);
         let read = cx.background_executor().spawn({
             let path = path.clone();
             async move { std::fs::read(&path) }
@@ -561,7 +560,7 @@ impl Workbook {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.loading = Some(path.clone());
+        let progress = self.begin_loading(path.clone(), cx);
         self.notice = Some(Notice::info(format!(
             "Opening {}\u{2026}",
             file_name(&path)
@@ -579,11 +578,8 @@ impl Workbook {
             let path = path.clone();
             async move {
                 match text {
-                    None => match &password {
-                        Some(password) => axcel_io::load_with_password(&path, password),
-                        None => axcel_io::load(&path),
-                    }
-                    .map(|l| (l, false)),
+                    None => axcel_io::load_reporting(&path, password.as_deref(), &progress)
+                        .map(|l| (l, false)),
                     Some((options, bytes)) => {
                         let bytes = match bytes {
                             Some(bytes) => bytes,

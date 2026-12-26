@@ -478,7 +478,8 @@ impl Workbook {
                     .gap(px(ITEM_GAP))
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .child(self.state.mode_label())
+                    // Not "Ready" while a file is read: the notice says so.
+                    .children(self.loading.is_none().then(|| self.state.mode_label()))
                     .children(self.calculate_hint())
                     .children(self.circular_hint().map(|h| {
                         div()

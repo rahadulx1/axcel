@@ -25,6 +25,7 @@ mod package;
 mod panes;
 mod pdf;
 mod print;
+mod progress;
 mod protection;
 mod report;
 mod rich;
@@ -52,6 +53,7 @@ use axcel_core::{
     MAX_COLS, MAX_ROWS, NumberFormat, SheetId, SheetVisibility, formula,
 };
 pub use compare::{Comparison, Mismatch, TOLERANCE, compare_cached, compare_with};
+pub use progress::{LoadStage, Progress};
 pub use report::{LoadReport, NotUnderstood, Unsupported, Warning};
 
 #[derive(Debug)]
@@ -209,7 +211,27 @@ pub struct Loaded {
 /// what the file holds that the book does not, and what was not
 /// understood; it is empty for a file axcel holds in full.
 pub fn load(path: &Path) -> Result<Loaded, Error> {
+    load_reporting(path, None, &Progress::default())
+}
+
+/// Like [`load`], or with a `password` like [`load_with_password`], saying
+/// through `progress` how far it has come. Only xlsx and xlsm files say.
+pub fn load_reporting(
+    path: &Path,
+    password: Option<&str>,
+    progress: &Progress,
+) -> Result<Loaded, Error> {
     let format = Format::from_path(path)?;
+    if let Some(password) = password
+        && matches!(format, Format::Xlsx | Format::Xlsm)
+        && is_encrypted(path)?
+    {
+        let package = crypto::decrypt(&std::fs::read(path)?, password)?;
+        let archive = Archive::from_bytes(package)?.reporting(progress);
+        let mut loaded = read_archive(archive)?;
+        loaded.book.set_open_password(Some(password));
+        return Ok(loaded);
+    }
     // An encrypted workbook is a compound file whatever its extension.
     if format != Format::Csv && is_encrypted(path)? {
         return Err(Error::Encrypted);
@@ -219,7 +241,7 @@ pub fn load(path: &Path) -> Result<Loaded, Error> {
             let bytes = std::fs::read(path)?;
             load_delimited(path, &bytes, &delimited::ImportOptions::detect(&bytes))
         }
-        Format::Xlsx | Format::Xlsm => read_package(path),
+        Format::Xlsx | Format::Xlsm => read_package(path, progress),
         Format::Xls | Format::Xlsb | Format::Ods => {
             let mut loaded = read_other(path)?;
             loaded.report.read_only(&extension_of(path));
@@ -231,14 +253,7 @@ pub fn load(path: &Path) -> Result<Loaded, Error> {
 /// Like [`load`], for a workbook encrypted with `password`. The book keeps
 /// it, so that saving encrypts the file again.
 pub fn load_with_password(path: &Path, password: &str) -> Result<Loaded, Error> {
-    let format = Format::from_path(path)?;
-    if !matches!(format, Format::Xlsx | Format::Xlsm) || !is_encrypted(path)? {
-        return load(path);
-    }
-    let package = crypto::decrypt(&std::fs::read(path)?, password)?;
-    let mut loaded = read_archive(archive::Archive::from_bytes(package)?)?;
-    loaded.book.set_open_password(Some(password));
-    Ok(loaded)
+    load_reporting(path, Some(password), &Progress::default())
 }
 
 /// Reads a delimited file's `bytes` with the import prompt's `options`
@@ -861,7 +876,7 @@ impl Arrays {
 /// pass each, then layout, styles, names, validation, conditional formats,
 /// links, notes and the rest from the other parts. The file is read once
 /// and each part inflated at most once.
-fn read_package(path: &Path) -> Result<Loaded, Error> {
+fn read_package(path: &Path, progress: &Progress) -> Result<Loaded, Error> {
     let archive = match Archive::open(path) {
         Ok(archive) => archive,
         // Not a zip archive: an old workbook, or not a workbook at all.
@@ -874,7 +889,7 @@ fn read_package(path: &Path) -> Result<Loaded, Error> {
         }
         Err(e) => return Err(e),
     };
-    read_archive(archive)
+    read_archive(archive.reporting(progress))
 }
 
 /// Reads the workbook an opened package holds.
@@ -1023,6 +1038,7 @@ fn read_archive(archive: Archive) -> Result<Loaded, Error> {
         archive.check()?;
     }
     later.extend(formulas);
+    archive.progress().calculating();
     book.load_inputs(later);
     report.kept_formulas(kept_count);
     // After the cells, so a manual-calculation file still computes once.
