@@ -177,7 +177,7 @@ impl GridState {
         let input = if rich.is_plain() {
             CellInput::Typed(text.to_owned())
         } else {
-            CellInput::Rich(rich)
+            CellInput::Rich(Box::new(rich))
         };
         Some((input, patch))
     }

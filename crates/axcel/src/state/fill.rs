@@ -14,13 +14,14 @@ use std::collections::HashMap;
 use axcel_core::fill::{Filled, Seed, Series, number_input};
 use axcel_core::formula::shift_references;
 use axcel_core::{
-    CellRange, CellRef, CellStyle, CellValue, DateSystem, MAX_COLS, MAX_ROWS, NumberFormat,
-    SheetId, StylePatch,
+    CellInput, CellRange, CellRef, CellStyle, CellValue, DateSystem, MAX_COLS, MAX_ROWS,
+    NumberFormat, SheetId, StylePatch,
 };
 
 use super::links::LinkStep;
+use super::room::{NO_ROOM, has_room_for};
 use super::styling::FormatLayers;
-use super::{Change, GridState, MAX_TILED_EDITS};
+use super::{Change, GridState};
 
 /// A fill from `source` into `dest`, which lies beside it along the fill
 /// direction and spans the same rows (or columns) across it.
@@ -85,6 +86,10 @@ fn typed_as(format: &NumberFormat, n: f64, system: DateSystem) -> Option<String>
     }
 }
 
+fn holds_formula(book: &axcel_core::Book, sheet: SheetId, at: CellRef) -> bool {
+    book.input(sheet, at).is_some_and(|i| i.starts_with('='))
+}
+
 impl GridState {
     /// Fill Down: copies the selection's top row into the rest of it, or
     /// with a single row selected, the row above into it.
@@ -118,10 +123,10 @@ impl GridState {
         if back {
             return self.fill_selection_back(sel, vertical);
         }
-        let (start, end, max) = if vertical {
-            (sel.start.row, sel.end.row, MAX_ROWS)
+        let (start, end) = if vertical {
+            (sel.start.row, sel.end.row)
         } else {
-            (sel.start.col, sel.end.col, MAX_COLS)
+            (sel.start.col, sel.end.col)
         };
         let span = |a: u32, b: u32| {
             if vertical {
@@ -136,19 +141,6 @@ impl GridState {
             }
             (span(start - 1, start - 1), sel)
         } else {
-            // Whole rows or columns fill only as far as the sheet has data.
-            let end = if end == max - 1 {
-                let used = self
-                    .book
-                    .used_range(self.sheet)
-                    .map_or(0, |u| if vertical { u.end.row } else { u.end.col });
-                used.min(end)
-            } else {
-                end
-            };
-            if end <= start {
-                return;
-            }
             (span(start, start), span(start + 1, end))
         };
         self.fill(Fill {
@@ -440,22 +432,29 @@ impl GridState {
                 (!empty || formatted).then_some((across, cells, seeds))
             })
             .collect();
-        if lanes.len() as u64 * dest_len > MAX_TILED_EDITS {
-            self.refuse("The selection is too large to fill at once");
+        let cells = lanes.len() as u64 * dest_len;
+        let formulas = lanes
+            .iter()
+            .filter(|(_, cells, _)| cells.iter().any(|&at| holds_formula(book, sheet, at)))
+            .count() as u64
+            * dest_len;
+        if !has_room_for(cells - formulas, formulas) {
+            self.refuse(NO_ROOM);
             return;
         }
 
         // Clear what is there first, as pasting does, so empty source
         // cells empty their targets.
-        let mut edits: Vec<(SheetId, CellRef, String)> = book
+        let mut edits: Vec<(SheetId, CellRef, CellInput)> = book
             .inputs_in(sheet, fill.dest)
             .into_iter()
             .filter(|(at, _)| !hidden(at.row))
-            .map(|(at, _)| (sheet, at, String::new()))
+            .map(|(at, _)| (sheet, at, CellInput::Typed(String::new())))
             .collect();
+        edits.reserve_exact(cells as usize);
         // Copies of cells holding rich text, which keep their runs, and of
         // kept formulas, which stay kept.
-        let mut rich: Vec<(SheetId, CellRef, axcel_core::CellInput)> = Vec::new();
+        let mut rich: Vec<(SheetId, CellRef, CellInput)> = Vec::new();
         // Runs of one format along a lane, as (first, last, lane, format).
         let mut runs: Vec<(u32, u32, u32, NumberFormat)> = Vec::new();
         // Runs of one source style along a lane that change their targets,
@@ -505,7 +504,7 @@ impl GridState {
                         let kept = book.kept_formula(sheet, from).expect("checked");
                         let rows = i64::from(to.row) - i64::from(from.row);
                         let cols = i64::from(to.col) - i64::from(from.col);
-                        let copy = axcel_core::CellInput::Kept(kept.copied(rows, cols));
+                        let copy = CellInput::Kept(Box::new(kept.copied(rows, cols)));
                         rich.push((sheet, to, copy));
                         None
                     }
@@ -519,11 +518,7 @@ impl GridState {
                             }
                             None => {
                                 if let Some(runs) = book.rich_text(sheet, from) {
-                                    rich.push((
-                                        sheet,
-                                        to,
-                                        axcel_core::CellInput::Rich(runs.clone()),
-                                    ));
+                                    rich.push((sheet, to, CellInput::Rich(Box::new(runs.clone()))));
                                 }
                                 input.into_owned()
                             }
@@ -541,7 +536,7 @@ impl GridState {
                     }),
                 };
                 if let Some(input) = input {
-                    edits.push((sheet, to, input));
+                    edits.push((sheet, to, CellInput::Typed(input)));
                 }
                 // An unformatted source resets a formatted target to General.
                 let format = format.or_else(|| {
@@ -601,7 +596,8 @@ impl GridState {
             self.book
                 .set_style(sheet, range, StylePatch::from_style(style));
         }
-        let mut inverse = self.book.apply(&edits);
+        let mut inverse = self.book.apply_inputs(&edits);
+        drop(edits);
         if !rich.is_empty() {
             let mut first = self.book.apply_inputs(&rich);
             first.append(&mut inverse);
@@ -677,7 +673,7 @@ mod tests {
         };
         let sheet = s.sheet();
         s.book
-            .apply_inputs(&[(sheet, at("B1"), axcel_core::CellInput::Kept(kept))]);
+            .apply_inputs(&[(sheet, at("B1"), CellInput::Kept(Box::new(kept)))]);
         select(&mut s, "B1:B3");
         s.fill_down();
         // Excel for Windows fills `=VLOOKUP(A2,[ext.xlsx]Sheet1!$A:$C,2,0)`.
@@ -715,14 +711,6 @@ mod tests {
             inputs(&s, &["B1", "C1", "B2", "C2"]),
             ["=B2", "=C2", "5", "5"]
         );
-    }
-
-    #[test]
-    fn whole_columns_fill_down_as_far_as_the_data() {
-        let mut s = state(&[("A1", "7"), ("B5", "x")]);
-        s.select_columns(0, false);
-        s.fill_down();
-        assert_eq!(inputs(&s, &["A5", "A6"]), ["7", ""]);
     }
 
     #[test]
@@ -1016,5 +1004,38 @@ mod tests {
         s.select(at("E1"), false);
         s.fill_to(CellRange::new(at("E1"), at("E2")));
         assert_eq!(s.input(at("E2")).as_deref(), Some("High"));
+    }
+
+    #[test]
+    fn whole_columns_fill_to_the_last_row_as_in_excel() {
+        let mut s = state(&[("A1", "7"), ("B1", "=A1*2"), ("D1", "x")]);
+        s.select_columns(0, false);
+        s.select_columns(1, true);
+        s.fill_down();
+        let last = [CellRef::new(MAX_ROWS - 1, 0), CellRef::new(MAX_ROWS - 1, 1)];
+        assert_eq!(s.input(last[0]).as_deref(), Some("7"));
+        assert_eq!(s.input(last[1]).as_deref(), Some("=A1048576*2"));
+        assert_eq!(s.value(last[1]), Some(&CellValue::Number(14.)));
+        assert_eq!(s.cells_held(), 2 * MAX_ROWS as usize + 1);
+        s.undo();
+        assert_eq!(s.cells_held(), 3);
+    }
+
+    #[test]
+    fn a_fill_there_is_no_memory_for_says_so_and_changes_nothing() {
+        let mut s = state(&[("A1", "7"), ("B1", "8")]);
+        s.select_columns(0, false);
+        s.select_columns(1, true);
+        crate::state::room::MEMORY.set(Some(1 << 20));
+        s.fill_down();
+        crate::state::room::MEMORY.set(None);
+        assert_eq!(s.take_refusal().as_deref(), Some(NO_ROOM));
+        assert_eq!(s.cells_held(), 2);
+        // One column of values is always tried.
+        s.select_columns(0, false);
+        crate::state::room::MEMORY.set(Some(1 << 20));
+        s.fill_down();
+        crate::state::room::MEMORY.set(None);
+        assert_eq!(s.cells_held(), MAX_ROWS as usize + 1);
     }
 }

@@ -71,6 +71,7 @@ pub mod pivot_fields;
 mod pivots;
 mod protection;
 mod rich;
+mod room;
 mod shift;
 mod sparklines;
 mod tables;
@@ -132,10 +133,6 @@ pub const MIN_ZOOM: f32 = 0.25;
 pub const MAX_ZOOM: f32 = 4.;
 /// A width no line of text reaches, for measuring text that does not wrap.
 pub const UNWRAPPED_WIDTH: f32 = 1e6;
-
-/// The most cells a fill writes: a few whole columns. Pastes that would
-/// write more paste once instead of tiling.
-const MAX_TILED_EDITS: u64 = 5_000_000;
 
 /// One undoable step.
 #[derive(Debug, Clone)]
@@ -3332,7 +3329,7 @@ mod tests {
             dynamic: false,
         };
         s.book
-            .apply_inputs(&[(s.sheet, at("A1"), CellInput::Kept(kept.clone()))]);
+            .apply_inputs(&[(s.sheet, at("A1"), CellInput::Kept(Box::new(kept.clone())))]);
         assert_eq!(s.kept_formula(at("A1")), Some(&kept));
         assert_eq!(s.display(at("A1")).as_deref(), Some("9"));
 

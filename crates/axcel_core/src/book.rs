@@ -279,11 +279,12 @@ pub struct KeptFormula {
 
 /// What to put in a cell: text as the user would type it, or a formula
 /// kept from a file. What [`Book::apply`] returns to undo an edit, since a
-/// kept formula cannot be typed back.
+/// kept formula cannot be typed back. Undoing a fill keeps millions of these,
+/// so what is large and rare is boxed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellInput {
     Typed(String),
-    Kept(KeptFormula),
+    Kept(Box<KeptFormula>),
     /// A formula (with its `=`) entered over a block of `rows` by `cols`
     /// cells with Ctrl+Shift+Enter, the cell being the block's top left.
     Array {
@@ -292,7 +293,7 @@ pub enum CellInput {
         cols: u32,
     },
     /// Text in formatting runs.
-    Rich(crate::RichText),
+    Rich(Box<crate::RichText>),
     /// A number that its text would not give back: one with more digits
     /// than typing keeps, or with a format the text does not imply (what
     /// Goal Seek leaves in a cell typed as `5%`).
@@ -475,7 +476,7 @@ impl Cell {
     /// The input that puts this cell back.
     fn to_input(&self) -> CellInput {
         match &self.content {
-            Content::Kept(k) => CellInput::Kept((**k).clone()),
+            Content::Kept(k) => CellInput::Kept(Box::new((**k).clone())),
             Content::Formula(f) if f.fixed.is_some() => {
                 let (rows, cols) = f.fixed.expect("checked");
                 CellInput::Array {
@@ -484,7 +485,7 @@ impl Cell {
                     cols,
                 }
             }
-            Content::Rich(r) => CellInput::Rich(r.text.clone()),
+            Content::Rich(r) => CellInput::Rich(Box::new(r.text.clone())),
             Content::Value(CellValue::Number(n)) if !self.text_gives_back(*n) => {
                 CellInput::Number {
                     value: *n,
@@ -1108,7 +1109,7 @@ impl Book {
         readers.extend(
             self.rename_sheet_in_kept(&old, None)
                 .into_iter()
-                .map(|(addr, kept)| (addr, CellInput::Kept(kept))),
+                .map(|(addr, kept)| (addr, CellInput::Kept(Box::new(kept)))),
         );
         let charts = self.delete_sheet_in_charts(&old);
 
@@ -1736,7 +1737,7 @@ impl Book {
             CellInput::Typed(input) => self.write_input(addr, input),
             CellInput::Kept(kept) => {
                 let input = format!("={}", kept.formula);
-                let content = Some((Content::Kept(Box::new(kept.clone())), None));
+                let content = Some((Content::Kept(kept.clone()), None));
                 self.write(addr, &input, content);
             }
             CellInput::Rich(rich) => {
@@ -3776,12 +3777,12 @@ mod tests {
     }
 
     fn kept(formula: &str, value: CellValue) -> CellInput {
-        CellInput::Kept(KeptFormula {
+        CellInput::Kept(Box::new(KeptFormula {
             formula: formula.to_owned(),
             value,
             array: None,
             dynamic: false,
-        })
+        }))
     }
 
     #[test]
@@ -3889,7 +3890,7 @@ mod tests {
                 at("A1"),
                 kept("SUM(Sheet1!A2:Sheet1!B3)", CellValue::Number(3.)),
             ),
-            (S, at("D5"), CellInput::Kept(block.clone())),
+            (S, at("D5"), CellInput::Kept(Box::new(block.clone()))),
         ]);
         let before = everything(&book);
         // A row inserted at 2: Excel makes `SUM(A3:B4:C5)` and leaves the

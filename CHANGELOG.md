@@ -77,8 +77,15 @@ The times are for a workbook of 1.4 million cells on an Apple M2.
 - Clearing takes 0.7 seconds where it took 3.6, pasting values 1.1 where it
   took 3.4, moving cells by cut and paste 3.3 where it took 5.5, and undoing a
   paste 0.7 where it took 2.9.
-- A fill can write five million cells, not one million, so a whole column can
-  be filled. A larger one says that it is too large, where it did nothing.
+- Fills, pastes, links and Ctrl+Enter have no limit of their own any more,
+  where they stopped at a million cells: as in Excel, only the sheet (1,048,576
+  rows by 16,384 columns) and the computer's memory limit them. One there is no
+  memory for says so and changes nothing, where a fill did nothing and a paste
+  pasted once.
+- Fill Down and Fill Right on whole columns and rows go to the end of the
+  sheet, as in Excel, not only as far as it is used.
+- Writing many values takes about a third of the memory and half the time:
+  recalculation passes over values nothing reads.
 
 ### Fixed
 

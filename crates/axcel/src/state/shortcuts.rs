@@ -9,8 +9,9 @@ use axcel_core::{Axis, CellRef, MAX_COLS, MAX_ROWS, NumberFormat, SheetId, Style
 
 use super::links::LinkStep;
 use super::notes::NoteStep;
+use super::room::{NO_ROOM, has_room_for};
 use super::styling::FormatLayers;
-use super::{EditKind, GridState, MAX_TILED_EDITS};
+use super::{EditKind, GridState};
 
 impl GridState {
     /// Ctrl+Enter: writes the entry being typed into every selected cell
@@ -32,8 +33,14 @@ impl GridState {
             return;
         }
         let selection = self.selection();
-        if u64::from(selection.rows()) * u64::from(selection.cols()) > MAX_TILED_EDITS {
-            self.error = Some("The selection is too large to fill at once".to_owned());
+        let cells = u64::from(selection.rows()) * u64::from(selection.cols());
+        let room = if text.starts_with('=') {
+            has_room_for(0, cells)
+        } else {
+            has_room_for(cells, 0)
+        };
+        if !room {
+            self.error = Some(NO_ROOM.to_owned());
             return;
         }
         if !self.passes_validation(&text) {
