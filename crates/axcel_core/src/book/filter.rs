@@ -499,6 +499,7 @@ pub enum FilterScope {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FilterSnapshot {
     filter: Option<AutoFilter>,
+    advanced: Option<super::AdvancedFilter>,
     hidden_rows: BTreeSet<u32>,
 }
 
@@ -966,6 +967,7 @@ impl Book {
         let grid = self.grid(sheet);
         FilterSnapshot {
             filter: grid.and_then(|g| g.filter.clone()),
+            advanced: grid.and_then(|g| g.advanced_filter),
             hidden_rows: grid.map(|g| g.hidden_rows.clone()).unwrap_or_default(),
         }
     }
@@ -973,6 +975,7 @@ impl Book {
     pub fn restore_filter(&mut self, sheet: SheetId, snapshot: FilterSnapshot) {
         if let Some(grid) = self.grid_mut(sheet) {
             grid.filter = snapshot.filter;
+            grid.advanced_filter = snapshot.advanced;
             grid.hidden_rows = snapshot.hidden_rows;
         }
         self.hidden_rows_changed();

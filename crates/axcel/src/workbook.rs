@@ -294,6 +294,7 @@ pub(super) fn text_width(window: &Window, text: &str) -> f32 {
 
 mod a11y;
 mod a11y_shell;
+mod advanced_filter;
 mod autosum;
 mod backstage;
 mod border_lines;
@@ -3450,6 +3451,7 @@ impl Workbook {
         let root = Self::on_function_actions(root, cx);
         let root = Self::on_special_actions(root, cx);
         let root = Self::on_what_if_actions(root, cx);
+        let root = Self::on_filter_actions(root, cx);
         let root = Self::on_evaluate_actions(root, cx);
         let root = Self::on_tracing_actions(root, cx);
         let root = Self::on_error_actions(root, cx);
@@ -3718,6 +3720,7 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
         KeyBinding::new(leak(format!("{m}-x")), Cut, ctx),
         KeyBinding::new(leak(format!("{m}-v")), Paste, ctx),
         KeyBinding::new(leak(format!("{m}-d")), FillDown, ctx),
+        KeyBinding::new(leak(format!("{m}-e")), advanced_filter::FlashFill, ctx),
         KeyBinding::new(leak(format!("{m}-r")), FillRight, ctx),
         KeyBinding::new(leak(format!("{m}-n")), NewWindow, ctx),
         KeyBinding::new(leak(format!("{m}-o")), Open, ctx),
@@ -3868,6 +3871,7 @@ pub fn menus() -> Vec<gpui::Menu> {
                 MenuItem::action("Fill Up", series_dialog::FillUp),
                 MenuItem::action("Fill Left", series_dialog::FillLeft),
                 MenuItem::action("Fill Series…", series_dialog::FillSeries),
+                MenuItem::action("Flash Fill", advanced_filter::FlashFill),
                 MenuItem::submenu(Menu {
                     disabled: false,
                     name: "AutoSum".into(),
@@ -3984,6 +3988,9 @@ pub fn menus() -> Vec<gpui::Menu> {
             .chain(vec![
                 MenuItem::separator(),
                 MenuItem::action("Filter", ToggleFilter),
+                MenuItem::action("Clear Filter", advanced_filter::ClearFilter),
+                MenuItem::action("Reapply Filter", advanced_filter::ReapplyFilter),
+                MenuItem::action("Advanced Filter…", advanced_filter::AdvancedFilter),
             ])
             .chain(validation::menu_items())
             .collect(),

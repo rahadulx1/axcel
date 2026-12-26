@@ -1215,6 +1215,11 @@ fn read_archive(archive: Archive) -> Result<Loaded, Error> {
             "column widths, number formats, styles, hidden rows and columns, and filters",
         ),
     }
+    // After the formats, which say how numbers are rounded. Excel rounded
+    // the typed ones when the option was turned on.
+    if names::read_precision_as_displayed(&archive) {
+        book.set_precision_as_displayed(true);
+    }
     if let Some(index) = names::read_active_tab(&archive)
         && let Some(&sheet) = sheets.get(index)
     {
@@ -1793,7 +1798,8 @@ fn write_xlsx(
         })
         .collect();
     let bytes = package::with_name_details(&bytes, &details)?;
-    let bytes = package::with_calc_settings(&bytes, book.calc_settings())?;
+    let bytes =
+        package::with_calc_settings(&bytes, book.calc_settings(), book.precision_as_displayed())?;
     // The writer has no hyperlinks for cells that hold a number or a
     // formula, nor for ranges, so they are all written into the package.
     let links: Vec<&[(axcel_core::CellRange, axcel_core::Hyperlink)]> = book

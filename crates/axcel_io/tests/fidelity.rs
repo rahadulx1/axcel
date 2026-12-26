@@ -627,6 +627,33 @@ fn calculation_options_round_trip() {
 }
 
 #[test]
+fn precision_as_displayed_is_read_and_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("precision.xlsx");
+    let mut book = axcel_core::Book::new();
+    let s = book.first_sheet();
+    let tenths = || Some(axcel_core::NumberFormat::new("0.0"));
+    for (cell, input) in [("A1", "1"), ("A2", "=A1/3"), ("A3", "=A2*3")] {
+        book.set_cell_format(s, at(cell), tenths());
+        book.set_input(s, at(cell), input).unwrap();
+    }
+    assert_eq!(book.get(s, at("A3")), Some(&CellValue::Number(1.)));
+    book.set_precision_as_displayed(true);
+    assert_eq!(book.get(s, at("A3")), Some(&CellValue::Number(0.9)));
+    axcel_io::save(&book, s, &saved).unwrap();
+    assert!(xml(&saved, "xl/workbook.xml").contains("fullPrecision=\"0\""));
+
+    let mut again = axcel_io::load(&saved).unwrap().book;
+    assert!(again.precision_as_displayed());
+    assert_eq!(again.get(s, at("A3")), Some(&CellValue::Number(0.9)));
+    // Turned off, the file no longer says it.
+    again.set_precision_as_displayed(false);
+    assert_eq!(again.get(s, at("A3")), Some(&CellValue::Number(1.)));
+    axcel_io::save(&again, s, &saved).unwrap();
+    assert!(!xml(&saved, "xl/workbook.xml").contains("fullPrecision"));
+}
+
+#[test]
 fn let_parameters_carry_their_file_prefix() {
     let dir = tempfile::tempdir().unwrap();
     let mut book = axcel_core::Book::new();

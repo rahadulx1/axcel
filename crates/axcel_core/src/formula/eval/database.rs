@@ -10,6 +10,38 @@ use super::index::fewest;
 use super::{Arg, Eval, Result, Value};
 use crate::{CellError, CellRange, CellRef, CellValue, SheetId};
 
+/// The condition a cell of a criteria range sets.
+fn condition(cell: &CellValue) -> Result<Criterion> {
+    Ok(match cell {
+        CellValue::Number(n) => Criterion::equal_number(*n),
+        CellValue::Bool(b) => Criterion::equal_bool(*b),
+        CellValue::Error(e) => return Err(*e),
+        CellValue::Text(t) => {
+            let bare = !t.starts_with(['<', '>', '=']) && !has_wildcards(t);
+            // Bare text matches the start of a cell's text.
+            if bare && !t.is_empty() {
+                Criterion::parse(&format!("{t}*"))
+            } else {
+                Criterion::parse(t)
+            }
+        }
+    })
+}
+
+/// A condition of a criteria range on one column, for the advanced
+/// filter. One that is an error lets nothing through.
+pub(crate) struct RecordTest(Option<Criterion>);
+
+impl RecordTest {
+    pub(crate) fn of(cell: &CellValue) -> Self {
+        Self(condition(cell).ok())
+    }
+
+    pub(crate) fn passes(&self, value: Option<&CellValue>) -> bool {
+        self.0.as_ref().is_some_and(|c| c.matches(value))
+    }
+}
+
 impl Eval<'_> {
     /// The headings of a range's first row, lower-cased, by column offset.
     fn headings(&self, sheet: SheetId, range: CellRange) -> Vec<String> {
@@ -107,20 +139,7 @@ impl Eval<'_> {
                     // not read here.
                     continue;
                 };
-                let criterion = match cell {
-                    CellValue::Number(n) => Criterion::equal_number(*n),
-                    CellValue::Bool(b) => Criterion::equal_bool(*b),
-                    CellValue::Error(e) => return Err(*e),
-                    CellValue::Text(t) => {
-                        let bare = !t.starts_with(['<', '>', '=']) && !has_wildcards(t);
-                        // Bare text matches the start of a cell's text.
-                        if bare && !t.is_empty() {
-                            Criterion::parse(&format!("{t}*"))
-                        } else {
-                            Criterion::parse(t)
-                        }
-                    }
-                };
+                let criterion = condition(cell)?;
                 tests.push((col as u32, criterion));
             }
             rows_of_tests.push(tests);

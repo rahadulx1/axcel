@@ -72,7 +72,7 @@ impl std::error::Error for DuplicatesError {}
 
 /// What a cell is compared by.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Key {
+pub(super) enum Key {
     Empty,
     /// A number's bits and the text it shows.
     Number(u64, String),
@@ -189,7 +189,7 @@ impl Book {
         })
     }
 
-    fn duplicate_key(&self, sheet: SheetId, at: CellRef) -> Key {
+    pub(super) fn duplicate_key(&self, sheet: SheetId, at: CellRef) -> Key {
         match self.get(sheet, at) {
             None => Key::Empty,
             Some(CellValue::Number(n)) => {

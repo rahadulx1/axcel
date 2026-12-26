@@ -79,6 +79,12 @@ The first release of Axcel. Times are single runs on an Apple M2 with 8 GB.
 - A number format's text section applies to text (`"ID "@`, `;;;`), and the
   built-in fraction formats show fractions.
 - A table can be named without brackets: `=ROWS(Sales)`.
+- Data > Advanced filters a list by a range of criteria, computed ones too,
+  in place or copied somewhere else, unique records only if asked. Clear and
+  Reapply work.
+- Flash Fill (Ctrl+E) fills a column from the examples typed in it.
+- Options > Advanced > Set precision as displayed. A file's own setting is
+  read, so such a workbook calculates as it does in Excel.
 
 ### Changed
 

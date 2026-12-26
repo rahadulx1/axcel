@@ -32,6 +32,7 @@ mod trace;
 pub use styles::StyleEdit;
 
 mod advanced_filter;
+mod advanced_run;
 mod arguments;
 mod auto_outline;
 mod batch;
@@ -54,6 +55,7 @@ mod derived;
 mod drawings;
 mod duplicates;
 mod filter;
+mod flash_fill;
 mod goal_seek;
 mod hidden;
 mod insert_cells;
@@ -87,6 +89,7 @@ mod validation;
 mod views;
 
 pub use advanced_filter::{AdvancedFilter, AdvancedFilterUndo};
+pub use advanced_run::AdvancedFilterError;
 pub use arguments::ArgumentValue;
 pub use batch::{BatchError, BatchUndo, SheetEdit};
 pub use calc::CalcSettings;
@@ -108,6 +111,7 @@ pub use filter::{
     AutoFilter, ColumnFilter, Condition, Criteria, DynamicKind, FilterBounds, FilterColors,
     FilterOp, FilterScope, FilterSnapshot, SortState,
 };
+pub use flash_fill::FlashFillError;
 pub use goal_seek::{GoalSeekError, GoalSought, goal_seek};
 pub use insert_cells::{Inserted, ShiftCells, ShiftError};
 pub use links::{Hyperlink, LinkSnapshot, LinkTarget};

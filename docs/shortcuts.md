@@ -71,11 +71,11 @@ These are axcel's shortcuts on Windows and Linux; macOS differences are listed [
 | Focus name box | <kbd>Alt</kbd>+<kbd>F3</kbd> |
 | Focus ribbon | <kbd>F10</kbd>, <kbd>Alt</kbd> |
 
-## axcel
+## Axcel
 
 | Command | Shortcut |
 | --- | --- |
-| Quit axcel | <kbd>Ctrl</kbd>+<kbd>Q</kbd> |
+| Quit Axcel | <kbd>Ctrl</kbd>+<kbd>Q</kbd> |
 
 ## File
 
@@ -99,6 +99,7 @@ These are axcel's shortcuts on Windows and Linux; macOS differences are listed [
 | Cut | <kbd>Ctrl</kbd>+<kbd>X</kbd> |
 | Paste | <kbd>Ctrl</kbd>+<kbd>V</kbd> |
 | Fill Down | <kbd>Ctrl</kbd>+<kbd>D</kbd> |
+| Flash Fill | <kbd>Ctrl</kbd>+<kbd>E</kbd> |
 | Fill Right | <kbd>Ctrl</kbd>+<kbd>R</kbd> |
 | Find | <kbd>Ctrl</kbd>+<kbd>F</kbd> |
 | Find Next | <kbd>Ctrl</kbd>+<kbd>G</kbd> |

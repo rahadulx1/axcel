@@ -30,6 +30,8 @@ fn full_facts() -> Facts {
             Context::Sparkline,
         ],
         drawing: true,
+        filter_clears: true,
+        filter_reapplies: true,
         table: Some(Default::default()),
         sparkline: Some(crate::ribbon::facts::SparklineFacts {
             kind: axcel_core::SparklineKind::Line,

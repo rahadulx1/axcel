@@ -43,6 +43,7 @@ mod xml;
 mod xpath;
 
 pub(crate) use criteria::wildcard_span;
+pub(crate) use database::RecordTest;
 pub use index::LookupCache;
 pub use pivot::{
     PivotBody, pivot_data_at, pivot_data_formula, pivot_data_place, pivot_data_place_by_names,

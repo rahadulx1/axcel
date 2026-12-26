@@ -4,9 +4,9 @@
 //! of the list are hidden by it (`filterMode`), which is what lets Excel
 //! clear the filter.
 //!
-//! axcel does not run advanced filters. It keeps this state, moves the
-//! list with inserted and deleted rows and columns, and can clear the
-//! filter as Excel's Clear does. A sheet with an AutoFilter has none: the
+//! `advanced_run.rs` runs one. Here the state is kept, the list moved
+//! with inserted and deleted rows and columns, and the filter cleared as
+//! Excel's Clear does. A sheet with an AutoFilter has none: the
 //! AutoFilter's range is the filter database then.
 
 use std::collections::BTreeSet;
