@@ -229,7 +229,7 @@ impl Book {
                 rows.extend([r.start.row, r.end.row + 1]);
             }
         }
-        let cells = grid.cell_styles.iter().map(|(at, _)| at);
+        let cells = grid.cell_styles.keys();
         for at in cells.chain(grid.cell_formats.keys()) {
             if range.contains(*at) {
                 rows.extend([at.row, at.row + 1]);
