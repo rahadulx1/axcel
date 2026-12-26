@@ -34,6 +34,7 @@ Settings > Privacy & Security. On Windows, choose More info > Run anyway.
 - Charts, PivotTables, tables, sparklines, conditional formatting, data
   validation, filters, subtotals, Goal Seek
 - `.xlsx`, `.xlsm`, `.csv` and `.tsv`, and `.xls`, `.xlsb` and `.ods` to read
+- Advanced Filter, Flash Fill, Text to Columns, Remove Duplicates, data tables
 - Workbooks encrypted with a password, which stay encrypted
 - What it does not model, such as VBA projects, is kept in the file
 - Saves that are checked on disk before they replace your file, and recovery
@@ -47,10 +48,10 @@ One run each on an Apple M2 with 8 GB of memory:
 
 | | 10 million values | 1 million formulas, 2 million values |
 | --- | --- | --- |
-| Open | 3.7 s | 4.7 s |
-| Recalculate everything | | 0.34 s |
-| Insert a row in the middle | 0.15 s | 0.8 s |
-| Save | 8.3 s | 8.3 s |
+| Open | 4.0 s | 4.5 s |
+| Recalculate everything | | 0.35 s |
+| Insert a row in the middle | 0.17 s | 0.75 s |
+| Save | 8.2 s | 8.2 s |
 | Memory once open | 620 MB | 940 MB |
 
 ## Building
