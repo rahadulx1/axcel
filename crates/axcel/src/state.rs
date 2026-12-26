@@ -2424,8 +2424,13 @@ impl GridState {
     }
 
     /// Alt+Backspace (Ctrl elsewhere) while editing: deletes the word
-    /// before the caret. Does nothing outside an edit.
+    /// before the caret. Outside an edit it scrolls back to the active
+    /// cell, as in Excel.
     pub fn delete_word_back(&mut self) {
+        if self.editor.is_none() {
+            self.scroll_into_view(self.active);
+            return;
+        }
         self.edit_text(TextBuffer::delete_word_back);
     }
 

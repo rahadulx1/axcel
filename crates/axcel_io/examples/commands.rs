@@ -14,9 +14,10 @@ use axcel_core::{CellRange, CellRef, MAX_ROWS};
 #[allow(dead_code, unused_imports, clippy::all)]
 #[path = "../../axcel/src"]
 mod app {
+    pub mod allocator;
     pub mod state;
 }
-use app::state;
+use app::{allocator, state};
 use state::{Clip, GridState, PasteSpecial};
 
 /// As the app has it (`crates/axcel/src/main.rs`).

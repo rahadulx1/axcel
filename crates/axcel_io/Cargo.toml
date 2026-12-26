@@ -33,6 +33,7 @@ divan = "0.1.21"
 [target.'cfg(any(windows, target_os = "macos"))'.dev-dependencies]
 # The app's allocator, so that the `stress` example measures what it does.
 mimalloc.workspace = true
+libmimalloc-sys = { version = "0.1.49", default-features = false, features = ["extended"] }
 
 [[bench]]
 name = "engine"

@@ -6,7 +6,8 @@
 //!
 //! [`Book::plan_shift_cells`]: axcel_core::Book::plan_shift_cells
 
-use axcel_core::{Axis, CellRange, Inserted, ShiftCells};
+use axcel_core::paint::{PaintConditional, PaintOptions};
+use axcel_core::{Axis, CellRange, CellRef, Inserted, ShiftCells};
 
 use super::data::DataStep;
 use super::drawings::DrawingStep;
@@ -160,9 +161,37 @@ impl GridState {
         if let Some(tables) = tables {
             self.book.set_tables(tables);
         }
+        // Inserted cells look as those above or to the left do, as in
+        // Excel.
+        let before = match edit.axis {
+            _ if !insert => None,
+            Axis::Rows => band.start.row.checked_sub(1).map(|row| {
+                CellRange::new(
+                    CellRef::new(row, band.start.col),
+                    CellRef::new(row, band.end.col),
+                )
+            }),
+            Axis::Cols => band.start.col.checked_sub(1).map(|col| {
+                CellRange::new(
+                    CellRef::new(band.start.row, col),
+                    CellRef::new(band.end.row, col),
+                )
+            }),
+        };
+        let look = before.map(|cells| self.book.copied_formats(sheet, cells));
         let mut moved = Ok(());
         if let Some((block, to)) = block {
             moved = self.move_block(block, to);
+        }
+        if let (Some(look), Ok(())) = (look, &moved) {
+            let formats = PaintOptions {
+                merges: false,
+                conditional: PaintConditional::Leave,
+                ..PaintOptions::ALL
+            };
+            // Without merged cells to paint nothing is refused but for
+            // want of memory, and then they stay plain.
+            let _ = self.book.paint_copied(&look, sheet, band, formats);
         }
         if let Some(rules) = conditional {
             self.book.set_conditional_rules(sheet, rules);
@@ -207,7 +236,7 @@ impl GridState {
 
 #[cfg(test)]
 mod tests {
-    use axcel_core::{Book, CellRef, SheetProtection, ShiftError};
+    use axcel_core::{Book, NumberFormat, SheetProtection, ShiftError, StylePatch};
 
     use super::*;
 
@@ -229,6 +258,77 @@ mod tests {
         let mut r = ranges.to_vec();
         r.sort_by_key(|r| (r.start.row, r.start.col, r.end.row, r.end.col));
         r
+    }
+
+    /// Inserted rows, columns and cells look as those before them, whatever
+    /// way their format was given, and undo and redo take them along.
+    #[test]
+    fn what_is_inserted_takes_the_look_of_what_is_before_it() {
+        let bold = StylePatch {
+            bold: Some(true),
+            ..StylePatch::default()
+        };
+        let look = |s: &GridState, cell: &str| {
+            let format = s.book.format_at(s.sheet, at(cell));
+            let format = format.map(|f| f.code().to_owned()).unwrap_or_default();
+            (s.book.style_at(s.sheet, at(cell)).bold, format)
+        };
+        let money = (true, "0.00".to_owned());
+        let plain = (false, String::new());
+        for stored in [false, true] {
+            let mut book = Book::new();
+            let sheet = book.first_sheet();
+            for cell in ["B2", "B3", "C2"] {
+                book.set_input(sheet, at(cell), "5").unwrap();
+            }
+            if stored {
+                let style = axcel_core::CellStyle {
+                    bold: true,
+                    ..axcel_core::CellStyle::default()
+                };
+                book.set_cell_style(sheet, at("B2"), Some(style));
+                book.set_cell_format(sheet, at("B2"), Some(NumberFormat::new("0.00")));
+            } else {
+                book.set_style(sheet, range("B2", "B2"), bold);
+                book.set_format(sheet, range("B2", "B2"), NumberFormat::new("0.00"));
+            }
+            book.set_row_height(sheet, 1, Some(axcel_core::RowHeight::custom(30.)));
+            let mut s = GridState::new(book);
+            // Two rows under row 2.
+            s.select(at("A3"), false);
+            s.select(at("A4"), true);
+            s.insert_lines(Axis::Rows).unwrap();
+            for _ in 0..2 {
+                for cell in ["B3", "B4"] {
+                    assert_eq!(look(&s, cell), money, "{cell} {stored}");
+                }
+                assert_eq!(s.book.row_points(sheet, 3), 30.);
+                assert_eq!(look(&s, "B5"), plain, "the row that moved");
+                assert_eq!(look(&s, "C3"), plain);
+                s.undo();
+                assert_eq!(look(&s, "B3"), plain);
+                assert_ne!(s.book.row_points(sheet, 2), 30.);
+                s.redo();
+            }
+            s.undo();
+            // A column after B, one before the first, and cells.
+            s.select(at("C1"), false);
+            s.insert_lines(Axis::Cols).unwrap();
+            assert_eq!(look(&s, "C2"), money);
+            assert_eq!(look(&s, "D2"), plain);
+            s.undo();
+            s.select(at("A1"), false);
+            s.insert_lines(Axis::Rows).unwrap();
+            assert_eq!(look(&s, "B1"), plain);
+            s.undo();
+            s.select(at("B3"), false);
+            s.shift_cells(true, Axis::Rows).unwrap();
+            assert_eq!((look(&s, "B3"), look(&s, "B4")), (money.clone(), plain.clone()));
+            s.undo();
+            assert_eq!(look(&s, "B3"), plain);
+            s.redo();
+            assert_eq!(look(&s, "B3"), money);
+        }
     }
 
     /// Every sheet's cells (inputs and what they show), the tables, names,
