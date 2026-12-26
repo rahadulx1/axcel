@@ -384,7 +384,18 @@ mod tests {
             window.focus(&focus, cx);
         });
         let asked = |vcx: &mut gpui::VisualTestContext| {
-            vcx.run_until_parked();
+            // A slow check stops to go on in a moment, as on a busy
+            // machine, and the test's clock only moves when told to.
+            loop {
+                vcx.run_until_parked();
+                let looking = wb.read_with(vcx, |wb, _| {
+                    matches!(&wb.forms.dialog, Some(Form::Spelling(d)) if d.found.is_none())
+                });
+                if !looking {
+                    break;
+                }
+                vcx.executor().advance_clock(Duration::from_millis(1));
+            }
             wb.read_with(vcx, |wb, _| match &wb.forms.dialog {
                 Some(Form::Spelling(d)) => d.found.as_ref().map(|f| f.word.clone()),
                 _ => None,
