@@ -7,7 +7,8 @@
 
 use super::parse::{TextTemplate, parse_with, shift_references_checked};
 use super::{Expr, SheetLookup};
-use crate::{CellError, CellRange, CellRef, MAX_COLS, MAX_ROWS, SheetId};
+use crate::lines::LinesMap;
+use crate::{Axis, CellError, CellRange, CellRef, MAX_COLS, MAX_ROWS, SheetId};
 
 /// A formula's text and tree, with what moves in them when it is copied.
 /// Not `Clone`: its `places` point into its own tree.
@@ -33,6 +34,9 @@ pub struct SharedTree {
     /// defined names, table references or runs of sheets, which depend
     /// on the book and not only on the formula's text.
     reads_more: bool,
+    /// Whether `reads` tells every reference in the text: none is to
+    /// another book or inside an array constant.
+    reads_all: bool,
 }
 
 /// A reference in a shared tree that copies move: its node's address,
@@ -166,6 +170,49 @@ impl Read {
 }
 
 impl SharedTree {
+    /// The distance from this tree's formula that a copy `(rows, cols)`
+    /// away on `sheet` has once `moves` moves lines of `edited`, itself
+    /// among them by `by` lines, when its text is then that of a copy that
+    /// far away: when all it reads moves as it does or, if absolute, stays,
+    /// and moving the lines back gives the text it has now.
+    /// `None` when its text has to be worked out.
+    pub(crate) fn slides(
+        &self,
+        (rows, cols): (i32, i32),
+        sheet: SheetId,
+        edited: SheetId,
+        moves: &impl LinesMap,
+        by: i32,
+    ) -> Option<(i32, i32)> {
+        if self.reads_more || !self.reads_all {
+            return None;
+        }
+        let axis = moves.axis();
+        let to = match axis {
+            Axis::Rows => (rows.checked_add(by)?, cols),
+            Axis::Cols => (rows, cols.checked_add(by)?),
+        };
+        let fits = self.reads.iter().all(|read| {
+            let Some(from) = read.at(rows.into(), cols.into()) else {
+                return false;
+            };
+            let after = match read.sheet.unwrap_or(sheet) == edited {
+                true => moves.range(from).filter(|after| {
+                    // An end that goes takes the range's next line for its
+                    // own, which the text left does not tell: undoing the
+                    // edit needs the formula as it was.
+                    *after == from
+                        && (axis.of(from.start), axis.of(from.end)) == (0, axis.size() - 1)
+                        || moves.cell(from.start) == Some(after.start)
+                            && moves.cell(from.end) == Some(after.end)
+                }),
+                false => Some(from),
+            };
+            after.is_some() && after == read.at(to.0.into(), to.1.into())
+        });
+        fits.then_some(to)
+    }
+
     /// The tree of formula text (without its `=`), ready to be shared by
     /// its copies, or `None` when it cannot be. Defined names, LET and
     /// LAMBDA names and table references are the same in every copy, as
@@ -212,7 +259,8 @@ impl SharedTree {
 
     fn build(text: &str, expr: Box<Expr>, moves: Box<[bool]>) -> Self {
         let mut reads = Vec::new();
-        collect_reads(&expr, &moves, &mut 0, true, &mut reads);
+        let mut reads_all = true;
+        collect_reads(&expr, &moves, &mut 0, true, &mut reads, &mut reads_all);
         let mut places = Vec::new();
         collect_places(&expr, &moves, &mut 0, &mut places);
         places.sort_unstable_by_key(|p| p.node);
@@ -227,6 +275,7 @@ impl SharedTree {
             reads: reads.into(),
             places: places.into(),
             reads_more,
+            reads_all,
         }
     }
 
@@ -403,8 +452,16 @@ fn coordinates(expr: &Expr) -> Vec<u32> {
 
 /// Adds the references of the tree `Expr::references` finds, `moves`
 /// being indexed as [`visit`] meets the numbers (`next` counting them).
-/// Array constants are visited but read nothing, as there.
-fn collect_reads(expr: &Expr, moves: &[bool], next: &mut usize, reads: bool, out: &mut Vec<Read>) {
+/// Array constants are visited but read nothing, as there. `all` is unset
+/// by a reference left out.
+fn collect_reads(
+    expr: &Expr,
+    moves: &[bool],
+    next: &mut usize,
+    reads: bool,
+    out: &mut Vec<Read>,
+    all: &mut bool,
+) {
     // A reference's numbers, and the sheets it is read on.
     let mut add = |range: CellRange, single: bool, sheets: &[Option<SheetId>]| {
         let i = *next;
@@ -422,6 +479,7 @@ fn collect_reads(expr: &Expr, moves: &[bool], next: &mut usize, reads: bool, out
                 moves: flags,
             }));
         }
+        *all &= reads && !sheets.is_empty();
     };
     match expr {
         Expr::Ref(at) => add(CellRange::single(*at), true, &[None]),
@@ -431,25 +489,25 @@ fn collect_reads(expr: &Expr, moves: &[bool], next: &mut usize, reads: bool, out
         Expr::SheetSpan(a, b, r) => add(*r, false, &[Some(*a), Some(*b)]),
         // What other books hold is read from their cached values.
         Expr::External(e) => add(e.range, false, &[]),
-        Expr::Unary(_, e) => collect_reads(e, moves, next, reads, out),
+        Expr::Unary(_, e) => collect_reads(e, moves, next, reads, out, all),
         Expr::Binary(_, l, r) | Expr::Intersect(l, r) | Expr::RangeOf(l, r) => {
-            collect_reads(l, moves, next, reads, out);
-            collect_reads(r, moves, next, reads, out);
+            collect_reads(l, moves, next, reads, out, all);
+            collect_reads(r, moves, next, reads, out, all);
         }
         Expr::Call(_, args) | Expr::Union(args) => {
             for a in args.iter() {
-                collect_reads(a, moves, next, reads, out);
+                collect_reads(a, moves, next, reads, out, all);
             }
         }
         Expr::Apply(callee, args) => {
-            collect_reads(callee, moves, next, reads, out);
+            collect_reads(callee, moves, next, reads, out, all);
             for a in args {
-                collect_reads(a, moves, next, reads, out);
+                collect_reads(a, moves, next, reads, out, all);
             }
         }
         Expr::Array(rows) => {
             for e in rows.iter().flatten() {
-                collect_reads(e, moves, next, false, out);
+                collect_reads(e, moves, next, false, out, all);
             }
         }
         Expr::Number(_)

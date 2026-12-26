@@ -82,8 +82,9 @@ impl Book {
             return None;
         }
         let old = cell.clone();
-        cell.text = format!("={}", kept.formula);
+        let text = format!("={}", kept.formula);
         cell.content = Content::Kept(Box::new(kept));
+        cell.set_text(&text);
         Some(old)
     }
 
