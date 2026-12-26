@@ -65,6 +65,16 @@ and their files can rely on.
 
 ## [Unreleased]
 
+### Added
+
+- While a large file is read, a panel over the grid says so, with how much is
+  read and for how long, where an empty grid looked like an empty file.
+
+### Changed
+
+- Opening large files, sorting, inserting rows and copying large ranges do
+  less work.
+
 ## [0.3.1] - 2026-12-26
 
 Faster with large workbooks. The times are for one of 3 million cells and

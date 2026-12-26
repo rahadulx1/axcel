@@ -70,6 +70,9 @@ that a formula axcel cannot evaluate can be put back exactly by undo.
 and returns a `Loaded { book, report }`. The `LoadReport`
 (`crates/axcel_io/src/report.rs`) lists what the file holds that the book
 does not model and what was not understood, so the user is told once.
+`load_reporting` also says through a `Progress` how much of the package is
+inflated, and when the formulas are being computed; `workbook/loading.rs`
+shows it over the grid while the file is read.
 
 - **xlsx/xlsm** are read by axcel's own code over the zip package
   (`archive.rs`): `cells.rs` streams each worksheet's XML in one pass,
