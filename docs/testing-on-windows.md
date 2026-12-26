@@ -48,7 +48,8 @@ $file = Join-Path ([Environment]::GetFolderPath('Desktop')) 'axcel-test.csv'
 [IO.File]::WriteAllLines($file, [string[]](@('ID,Region,Email,Quantity,Price') + $rows))
 ```
 
-Open it in Axcel with **Ctrl+O**.
+Open it in Axcel with **Ctrl+O**. A Text Import window shows a preview: choose
+**Load**.
 
 ## 4. What to try
 
