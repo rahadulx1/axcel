@@ -1743,7 +1743,7 @@ impl GridState {
 
     /// The height to store for a row whose wrapped text needs `content`
     /// pixels: none when the default height holds it.
-    fn fitted_setting(&self, default: f32, content: Option<f32>) -> Option<RowHeight> {
+    pub(super) fn fitted_setting(&self, default: f32, content: Option<f32>) -> Option<RowHeight> {
         let height = content?.round();
         (height > default).then(|| RowHeight::fitted(self.pixels_to_points(height)))
     }

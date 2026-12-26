@@ -22,6 +22,8 @@ Shortcuts use Cmd where the tables show Ctrl, with these exceptions:
 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F9</kbd> (calculate all), \
 <kbd>Ctrl</kbd>+<kbd>F3</kbd> (name manager) and \
 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F5</kbd> (refresh all pivot tables).
+- The Ctrl keys of the tables work too, but for Ctrl with an arrow or Space, \
+which the system keeps, and <kbd>Ctrl</kbd>+<kbd>Q</kbd>.
 - Paste Special is <kbd>Cmd</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> or \
 <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd>.
 - Replace is <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>, since \

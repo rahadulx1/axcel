@@ -539,7 +539,7 @@ pub(super) fn styled_text<E: Styled>(mut el: E, style: &CellStyle) -> E {
         el = el.line_through();
     }
     match (style.font_color, ground_color(style)) {
-        (Some(c), _) => el = el.text_color(color(c)),
+        (Some(c), _) => el = el.text_color(text_color(c, style)),
         // Automatic text on a fill of the file's own stays readable
         // whatever the window's colours: dark on light fills, light on
         // dark ones.
@@ -556,6 +556,24 @@ pub(super) fn ground_color(style: &CellStyle) -> Option<Color> {
         Some(gradient) => Some(gradient.gradient().color_at(0.5)),
         None => style.shown_fill(),
     }
+}
+
+/// The document's text colour `c` in a cell of `style`: as it is, but
+/// lightened where it lies on a dark sheet it would not read on.
+pub(super) fn text_color(c: Color, style: &CellStyle) -> Rgba {
+    if ground_color(style).is_some() {
+        return color(c);
+    }
+    sheet_color(c, 4.5)
+}
+
+/// The document's colour `c` for a line on the sheet, such as a border.
+pub(super) fn line_color(c: Color) -> Rgba {
+    sheet_color(c, 3.)
+}
+
+fn sheet_color(c: Color, ratio: f64) -> Rgba {
+    gpui::rgba(super::theme::on_dark_sheet((c.to_rgb() << 8) | 0xff, ratio))
 }
 
 /// Dark or light text for `fill`, by its luminance.

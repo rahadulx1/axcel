@@ -129,7 +129,9 @@ pub(super) fn side_line(border: Border, side: Side, x: f32, (w, h): (f32, f32)) 
         Side::Top => (x - 1., -1., w + 1., t),
         Side::Bottom => (x - 1., h - t, w + 1., t),
     };
-    let color = border.color.map_or(colors::auto_border(), styling::color);
+    let color = border
+        .color
+        .map_or(colors::auto_border(), styling::line_color);
     let place = |el: gpui::Div| {
         let el = el.absolute().left(px(left)).top(px(top));
         el.w(px(width)).h(px(height))
@@ -178,7 +180,7 @@ impl Workbook {
                 let color = d
                     .border
                     .color
-                    .map_or_else(colors::auto_border, styling::color);
+                    .map_or_else(colors::auto_border, styling::line_color);
                 lines.push(
                     canvas(
                         |_, _, _| (),

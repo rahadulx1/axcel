@@ -100,6 +100,9 @@ pub(super) struct FilterMenu {
     criteria: Option<String>,
     pane: Pane,
     search: TextBuffer,
+    /// The ticks as they were before a search ticked what it found, put
+    /// back when the box is emptied.
+    before_search: Option<Vec<bool>>,
     field: FilterField,
     first_op: CustomOp,
     first: TextBuffer,
@@ -156,8 +159,59 @@ impl FilterMenu {
         }
     }
 
-    /// The filter the ticks describe, `None` when everything shows.
+    fn searching(&self) -> bool {
+        !self.search.text().trim().is_empty()
+    }
+
+    /// Whether the search box is what is typed into and no longer says
+    /// `before`.
+    pub(super) fn search_changed(&self, before: &str) -> bool {
+        self.field == FilterField::Search && self.search.text() != before
+    }
+
+    /// The search box's text changed: as in Excel, what it finds is
+    /// ticked, and emptying it brings back the ticks from before.
+    pub(super) fn searched(&mut self) {
+        if self.searching() {
+            if self.before_search.is_none() {
+                self.before_search = Some(self.checked.clone());
+            }
+            for i in self.shown() {
+                self.checked[i] = true;
+            }
+        } else if let Some(before) = self.before_search.take() {
+            self.checked = before;
+        }
+    }
+
+    /// Whether the list has a tick for OK to filter by.
+    fn any_checked(&self) -> bool {
+        if self.searching() {
+            self.shown().into_iter().any(|i| self.checked[i])
+        } else {
+            self.checked.iter().any(|c| *c) || self.blanks == Some(true)
+        }
+    }
+
+    /// The filter the ticks describe, `None` when everything shows. After
+    /// a search only what it found counts.
     fn filter(&self) -> Option<ColumnFilter> {
+        if self.searching() {
+            let shown = self.shown();
+            let every = shown.len() == self.values.len()
+                && self.blanks.is_none()
+                && self.checked.iter().all(|c| *c);
+            return (!every).then(|| ColumnFilter {
+                values: shown
+                    .into_iter()
+                    .filter(|&i| self.checked[i])
+                    .map(|i| self.values[i].clone())
+                    .collect(),
+                blanks: false,
+                criteria: None,
+                bounds: None,
+            });
+        }
         let every = self.checked.iter().all(|c| *c) && self.blanks.unwrap_or(true);
         (!every).then(|| ColumnFilter {
             values: self
@@ -671,6 +725,7 @@ impl FilterMenu {
 
     fn list_label(&self, row: ListRow) -> SharedString {
         match row {
+            ListRow::All if self.searching() => "(Select All Search Results)".into(),
             ListRow::All => "(Select All)".into(),
             ListRow::Value(i) => self.values[i].clone().into(),
             ListRow::Blanks => "(Blanks)".into(),
@@ -1062,6 +1117,7 @@ impl Workbook {
             criteria,
             pane: Pane::Values,
             search: TextBuffer::default(),
+            before_search: None,
             field: FilterField::Search,
             first_op: CustomOp::Equals,
             first: TextBuffer::default(),
@@ -1117,6 +1173,10 @@ impl Workbook {
         };
         let criteria = match menu.pane {
             Pane::Values => {
+                // Excel's OK waits for a tick.
+                if !menu.any_checked() {
+                    return;
+                }
                 let filter = menu.filter();
                 self.apply_column_filter(filter, window, cx);
                 return;
@@ -2035,6 +2095,7 @@ mod tests {
             criteria: None,
             pane: Pane::Custom,
             search: TextBuffer::default(),
+            before_search: None,
             field: FilterField::First,
             first_op: CustomOp::GreaterOrEqual,
             first: TextBuffer::new(first.to_owned()),
@@ -2439,8 +2500,8 @@ mod tests {
             });
             assert!(!open);
             assert_eq!(
-                hidden, 1,
-                "pear is hidden; fig, which the search left out, keeps its tick"
+                hidden, 2,
+                "pear is hidden, and so is fig, which the search left out"
             );
         }
 
@@ -2541,5 +2602,156 @@ mod tests {
             });
             assert_eq!(hidden, 2, "the top one of three");
         }
+    }
+
+    /// Presses and releases the mouse at `(x, y)`, as a real click does.
+    fn click(vcx: &mut gpui::VisualTestContext, x: f32, y: f32) {
+        vcx.simulate_click(gpui::point(px(x), px(y)), gpui::Modifiers::default());
+        vcx.run_until_parked();
+    }
+
+    /// Turns the filter on with `selected` selected, then filters column
+    /// G by its arrow with the mouse alone: opens the flyout, clears the
+    /// first value's box and presses OK. Returns the filter's columns,
+    /// whether the flyout opened and which rows are hidden.
+    fn filter_by_mouse(
+        cx: &mut gpui::TestAppContext,
+        select: impl FnOnce(&mut crate::state::GridState),
+    ) -> ((u32, u32), bool, Vec<u32>) {
+        let mut book = axcel_core::Book::new();
+        let sheet = book.first_sheet();
+        for col in 0..10u32 {
+            for row in 0..6u32 {
+                let text = match row {
+                    0 => format!("Head {col}"),
+                    _ => format!("v{}", row % 2),
+                };
+                book.set_input(sheet, CellRef::new(row, col), &text)
+                    .unwrap();
+            }
+        }
+        cx.update(|cx| cx.bind_keys(crate::workbook::key_bindings()));
+        let (wb, vcx) = cx.add_window_view(|_, cx| Workbook::new(book, None, None, cx));
+        vcx.simulate_resize(gpui::size(px(1400.), px(900.)));
+        wb.update_in(vcx, |wb, window, cx| {
+            window.focus(&wb.focus.clone(), cx);
+            select(&mut wb.state);
+        });
+        vcx.dispatch_action(crate::workbook::ToggleFilter);
+        vcx.run_until_parked();
+        let (cols, x, header_y, top) = wb.read_with(vcx, |wb, _| {
+            let f = wb.state.auto_filter().expect("no filter");
+            let left = wb.grid_left() + wb.state.header_width();
+            let top = wb.grid_top() + wb.state.header_height();
+            (
+                (f.range.start.col, f.range.end.col),
+                left + wb.state.col_offset(6),
+                top + wb.state.row_height(0) / 2.,
+                top + wb.row_y(1),
+            )
+        });
+        let right = x + wb.read_with(vcx, |wb, _| wb.state.col_width(6));
+        click(vcx, right - 8., header_y);
+        let opened = wb.read_with(vcx, |wb, _| {
+            wb.filter_menu.as_ref().is_some_and(|m| m.col == 6)
+        });
+        let rows_h = MenuRow::Conditions.top() + flyout::ITEM_H + flyout::SEPARATOR_H;
+        let list = top + rows_h + 4. + SEARCH_H + 4.;
+        click(vcx, x + INSET_X + 12., list + ROW_H * 1.5 + 2.);
+        let list_h = LIST_H.min(900. - top - rows_h - REST_H);
+        click(
+            vcx,
+            x + MENU_W - INSET_R - 110.,
+            top + rows_h + list_h + REST_H - 50.,
+        );
+        wb.read_with(vcx, |wb, _| {
+            assert!(wb.filter_menu.is_none(), "OK did not close the flyout");
+            let hidden = (0..8).filter(|r| wb.state.is_row_hidden(*r)).collect();
+            (cols, opened, hidden)
+        })
+    }
+
+    #[gpui::test]
+    fn the_mouse_filters_from_one_cell(cx: &mut gpui::TestAppContext) {
+        let got = filter_by_mouse(cx, |s| s.select(CellRef::new(2, 6), false));
+        assert_eq!(got, ((0, 9), true, vec![1, 3, 5]));
+    }
+
+    #[gpui::test]
+    fn the_mouse_filters_from_the_heading_zoomed(cx: &mut gpui::TestAppContext) {
+        let got = filter_by_mouse(cx, |s| {
+            s.set_zoom(1.3);
+            s.select(CellRef::new(0, 6), false);
+        });
+        assert_eq!(got, ((0, 9), true, vec![1, 3, 5]));
+    }
+
+    #[gpui::test]
+    fn the_mouse_filters_from_a_whole_column(cx: &mut gpui::TestAppContext) {
+        // As in Excel, only the column selected gets an arrow.
+        let got = filter_by_mouse(cx, |s| s.select_columns(6, false));
+        assert_eq!(got, ((6, 6), true, vec![1, 3, 5]));
+    }
+
+    #[gpui::test]
+    fn the_mouse_filters_from_select_all(cx: &mut gpui::TestAppContext) {
+        let got = filter_by_mouse(cx, |s| s.select_all());
+        assert_eq!(got, ((0, 9), true, vec![1, 3, 5]));
+    }
+
+    #[gpui::test]
+    fn the_mouse_filters_from_the_selected_headings(cx: &mut gpui::TestAppContext) {
+        let got = filter_by_mouse(cx, |s| {
+            s.select(CellRef::new(0, 5), false);
+            s.select(CellRef::new(0, 7), true);
+        });
+        assert_eq!(got, ((5, 7), true, vec![1, 3, 5]));
+    }
+
+    #[gpui::test]
+    fn the_mouse_filters_from_the_whole_heading_row(cx: &mut gpui::TestAppContext) {
+        let got = filter_by_mouse(cx, |s| s.select_rows(0, false));
+        assert_eq!(got, ((0, 9), true, vec![1, 3, 5]));
+    }
+
+    #[gpui::test]
+    fn searching_then_ok_keeps_only_the_matches(cx: &mut gpui::TestAppContext) {
+        let mut book = axcel_core::Book::new();
+        let sheet = book.first_sheet();
+        for (row, text) in ["Name", "May Lee", "Gary Shaw", "May Webb", "Tom May", "Ann"]
+            .into_iter()
+            .enumerate()
+        {
+            let at = CellRef::new(row as u32, 0);
+            book.set_input(sheet, at, text).unwrap();
+        }
+        cx.update(|cx| cx.bind_keys(crate::workbook::key_bindings()));
+        let (wb, vcx) = cx.add_window_view(|_, cx| Workbook::new(book, None, None, cx));
+        wb.update_in(vcx, |wb, window, cx| window.focus(&wb.focus.clone(), cx));
+        vcx.dispatch_action(crate::workbook::ToggleFilter);
+        let open = |vcx: &mut gpui::VisualTestContext| {
+            wb.update_in(vcx, |wb, window, cx| {
+                wb.open_filter_menu(FilterScope::Sheet, 0, window, cx)
+            });
+            vcx.run_until_parked();
+        };
+        let hidden = |vcx: &mut gpui::VisualTestContext| {
+            wb.read_with(vcx, |wb, _| {
+                (0..8)
+                    .filter(|r| wb.state.is_row_hidden(*r))
+                    .collect::<Vec<u32>>()
+            })
+        };
+        open(vcx);
+        vcx.simulate_input("may");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        assert_eq!(hidden(vcx), [2, 5]);
+        // A second search replaces the first.
+        open(vcx);
+        vcx.simulate_input("ann");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        assert_eq!(hidden(vcx), [1, 2, 3, 4]);
     }
 }

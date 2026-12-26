@@ -30,6 +30,9 @@ pub(super) enum Outline {
     /// bound the range and one device pixel outside them on every side
     /// (`docs/design.md`, 3.7).
     Frame,
+    /// [`Outline::Dashed`] with its dashes this many steps on: what was
+    /// copied, whose dashes walk round it.
+    Marching(u8),
     /// A dashed line where the selection's border would lie: the outline
     /// of what was copied, of a reference being pointed at, and of where
     /// a drag would fill or drop.
@@ -69,7 +72,7 @@ pub(super) fn outline_box(
         // The gridline before the range is the device pixel before its
         // edge and the one after it its own last pixel; the border takes
         // those and one more outside each.
-        Outline::Frame | Outline::Dashed | Outline::Reference(_) => {
+        Outline::Frame | Outline::Dashed | Outline::Marching(_) | Outline::Reference(_) => {
             let border = SELECTION_BORDER * hairline;
             (
                 [
@@ -82,6 +85,52 @@ pub(super) fn outline_box(
             )
         }
     }
+}
+
+/// How long a dash of the marching outline is, and the gap after it.
+const ANT: f32 = 4.;
+/// The steps, of a pixel each, after which the dashes lie as they did.
+pub(super) const ANT_STEPS: u8 = (2. * ANT) as u8;
+
+/// The dashes round a box `w` by `h`, going clockwise from its top left
+/// corner and `phase` pixels on, as left, top, width and height; a dash
+/// at a corner is bent round it.
+fn ant_dashes((w, h): (f32, f32), border: f32, phase: f32) -> Vec<[f32; 4]> {
+    let mut out = Vec::new();
+    let mut before = 0.;
+    for (side, len) in [w, h, w, h].into_iter().enumerate() {
+        // The first dash that reaches this side.
+        let mut at = ((before - phase) / (2. * ANT)).floor() * 2. * ANT + phase;
+        while at < before + len {
+            let (from, to) = ((at - before).max(0.), (at + ANT - before).min(len));
+            if to > from {
+                let long = to - from;
+                out.push(match side {
+                    0 => [from, 0., long, border],
+                    1 => [w - border, from, border, long],
+                    2 => [w - to, h - border, long, border],
+                    _ => [0., h - to, border, long],
+                });
+            }
+            at += 2. * ANT;
+        }
+        before += len;
+    }
+    out
+}
+
+fn marching_dashes(size: (f32, f32), border: f32, phase: f32, color: Rgba) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |b, (), window, _| {
+            for [x, y, w, h] in ant_dashes(size, border, phase) {
+                let at = gpui::point(b.origin.x + px(x), b.origin.y + px(y));
+                let dash = gpui::Bounds::new(at, gpui::size(px(w), px(h)));
+                window.paint_quad(gpui::fill(dash, color));
+            }
+        },
+    )
+    .size_full()
 }
 
 /// The View menu.
@@ -103,6 +152,7 @@ pub(super) fn view_menu() -> gpui::Menu {
         .chain([
             MenuItem::separator(),
             MenuItem::action("Gridlines", ToggleGridlines),
+            super::settings::dark_cells_item(),
             MenuItem::action("Show Formulas", ToggleFormulas),
             MenuItem::separator(),
             MenuItem::action("Collapse the Ribbon", super::ribbon_view::ToggleRibbon),
@@ -282,9 +332,10 @@ impl Workbook {
                         .overflow_hidden()
                         // Dashes show against the sheet's colour, also
                         // where they lie on the selection's border.
-                        .when(outline == Outline::Dashed, |d| {
-                            d.child(frame().border_color(super::colors::cell_bg()))
-                        })
+                        .when(
+                            matches!(outline, Outline::Dashed | Outline::Marching(_)),
+                            |d| d.child(frame().border_color(super::colors::cell_bg())),
+                        )
                         .when(outline == Outline::Spill, |d| {
                             d.children(super::sheet_look::spill_shadow([
                                 x + over,
@@ -307,11 +358,20 @@ impl Workbook {
                                 ))
                             },
                         )
-                        .child(
-                            frame()
+                        .child(match outline {
+                            Outline::Marching(step) => {
+                                let phase = f32::from(step);
+                                frame().border_0().child(marching_dashes(
+                                    (width, height),
+                                    border,
+                                    phase,
+                                    color,
+                                ))
+                            }
+                            _ => frame()
                                 .when(outline == Outline::Dashed, |d| d.border_dashed())
                                 .border_color(color),
-                        )
+                        })
                         .when(matches!(outline, Outline::Reference(_)), |d| {
                             d.children(reference_corners(
                                 color,
@@ -364,6 +424,7 @@ fn reference_corners(color: Rgba, [x, y, w, h]: [f32; 4], border: f32, hairline:
 
 #[cfg(test)]
 mod tests {
+    use super::{ANT_STEPS, ant_dashes};
     use super::{Outline, outline_box, pane_part};
 
     #[test]
@@ -421,5 +482,22 @@ mod tests {
             None,
             "no pane"
         );
+    }
+
+    #[test]
+    fn the_dashes_walk_round_a_box_and_come_back() {
+        let size = (50., 21.);
+        let length = |dashes: &[[f32; 4]]| -> f32 { dashes.iter().map(|d| d[2].max(d[3])).sum() };
+        for step in 0..ANT_STEPS {
+            let dashes = ant_dashes(size, 2., f32::from(step));
+            assert!(dashes.iter().all(|[x, y, w, h]| {
+                *x >= 0. && *y >= 0. && x + w <= size.0 && y + h <= size.1
+            }));
+            // About half the way round is dash.
+            assert!((length(&dashes) - 71.).abs() < 16., "{step}");
+        }
+        let (first, next) = (ant_dashes(size, 2., 0.), ant_dashes(size, 2., 1.));
+        assert_ne!(first, next);
+        assert_eq!(first, ant_dashes(size, 2., f32::from(ANT_STEPS)));
     }
 }

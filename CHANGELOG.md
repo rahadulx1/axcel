@@ -85,6 +85,16 @@ The first release of Axcel. Times are single runs on an Apple M2 with 8 GB.
 - Flash Fill (Ctrl+E) fills a column from the examples typed in it.
 - Options > Advanced > Set precision as displayed. A file's own setting is
   read, so such a workbook calculates as it does in Excel.
+- The sheet is dark in the dark theme. Colours a file gives its text and
+  borders are lightened on screen where they would not read; the file and
+  its fills keep theirs. View > Dark Cells in Black Theme turns it off
+  (`dark-cells = off` in `settings.txt`).
+- AutoFit Column Width and AutoFit Row Height. After Select All, or with
+  several columns or rows selected, a double-click on the edge of a heading
+  fits them all.
+- The outline of copied cells moves while Axcel is the active window, unless
+  the system asks for less motion.
+- On macOS the shortcuts work with Ctrl as well as Cmd, as in Excel for Mac.
 
 ### Changed
 
@@ -98,6 +108,13 @@ The first release of Axcel. Times are single runs on an Apple M2 with 8 GB.
 - A new file has the permissions other programs' files have, not a private
   file's.
 - New name, icon and identity. Axcel installs beside ZCEL, not over it.
+
+### Fixed
+
+- Typing in a filter's search box and pressing OK filters by what it found.
+  It did nothing before.
+- Fitting a column measures text in its own font and leaves room for the
+  filter's button.
 
 ## [0.2.0] - 2026-12-15
 

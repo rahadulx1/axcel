@@ -187,6 +187,7 @@ These are axcel's shortcuts on Windows and Linux; macOS differences are listed [
 Shortcuts use Cmd where the tables show Ctrl, with these exceptions:
 
 - Ctrl stays Ctrl for <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> (array formula), <kbd>Ctrl</kbd>+<kbd>Page Up</kbd> and <kbd>Ctrl</kbd>+<kbd>Page Down</kbd> (previous and next sheet), <kbd>Ctrl</kbd>+<kbd>`</kbd> (show formulas), <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F9</kbd> (calculate all), <kbd>Ctrl</kbd>+<kbd>F3</kbd> (name manager) and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F5</kbd> (refresh all pivot tables).
+- The Ctrl keys of the tables work too, but for Ctrl with an arrow or Space, which the system keeps, and <kbd>Ctrl</kbd>+<kbd>Q</kbd>.
 - Paste Special is <kbd>Cmd</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> or <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd>.
 - Replace is <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>, since <kbd>Cmd</kbd>+<kbd>H</kbd> hides the app.
 - Strikethrough is <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>, as in Excel for Mac, instead of <kbd>Ctrl</kbd>+<kbd>5</kbd>.

@@ -35,9 +35,10 @@ fn sheet_rgb(colour: u32) -> Rgba {
     rgb(colour)
 }
 
-/// Excel's colour `excel` on the sheet, or in a contrast theme `instead`.
+/// Excel's colour `excel` on the sheet, or in a contrast theme or on a
+/// dark sheet `instead`.
 fn on_sheet(excel: u32, instead: fn() -> Rgba) -> Rgba {
-    if theme::current().contrast {
+    if theme::current().contrast || theme::current().dark_cells {
         instead()
     } else {
         sheet_rgb(excel)
@@ -67,7 +68,12 @@ pub(super) fn trace_sheet_fill() -> Rgba {
 /// The colour of the `index`th reference of a formula: its border on the
 /// sheet and its text in the entry.
 pub(super) fn ref_color(index: usize) -> Rgba {
-    on_sheet(REF_COLORS[index % REF_COLORS.len()], colors::brand_fg)
+    let excel = REF_COLORS[index % REF_COLORS.len()];
+    if theme::current().contrast {
+        colors::brand_fg()
+    } else {
+        gpui::rgba(theme::on_dark_sheet((excel << 8) | 0xff, 4.5))
+    }
 }
 
 /// The tint laid over the `index`th reference's range; none in a
@@ -91,7 +97,7 @@ pub(super) fn spill_line() -> Rgba {
 /// fading out, as Excel shades round a spill range; none in a contrast
 /// theme.
 pub(super) fn spill_shadow([x, y, w, h]: [f32; 4]) -> Vec<Div> {
-    if theme::current().contrast {
+    if theme::current().contrast || theme::current().dark_cells {
         return Vec::new();
     }
     let grey = sheet_rgb(0xE8E8E8);
@@ -140,8 +146,8 @@ pub(super) enum Dropdown {
 /// down, and a grey arrow (or a funnel) in the middle.
 pub(super) fn dropdown_button(side: f32, look: Dropdown) -> Div {
     let hairline = styling::hairline();
-    let contrast = theme::current().contrast;
-    let fill = if contrast {
+    let plain = theme::current().contrast || theme::current().dark_cells;
+    let fill = if plain {
         colors::bg1().into()
     } else {
         gpui::linear_gradient(

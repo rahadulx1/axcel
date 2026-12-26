@@ -736,8 +736,10 @@ worksheet functions axcel computes, see [functions.md](functions.md).
 - **Waiting on GPUI.** Pinch to zoom, file-type filters in the Open
   dialog and the macOS proxy icon are not available.
 - **Themes.** Office Theme offers Excel's Use system setting, White and
-  Black; Colorful and Dark Gray are not offered, and the dark-cells
-  option of Excel's Black theme is not there, so the sheet stays white.
+  Black; Colorful and Dark Gray are not offered. The sheet is dark in
+  the dark theme unless View > Dark Cells in Black Theme is off; its
+  colours are axcel's, and charts keep the background their file gives
+  them. A filter's search has no "Add current selection to filter".
 - **Contrast themes.** Only Windows' contrast themes are followed, read
   from the registry; nobody has turned one on to compare axcel with
   Excel (the mapping is `docs/design.md` section 7, and

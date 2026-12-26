@@ -1,6 +1,6 @@
 //! Preferences kept between runs, in `settings.txt` in the configuration
 //! directory: one `key = value` per line. The Options dialog
-//! (`options.rs`) shows most of them. There are six:
+//! (`options.rs`) shows most of them. There are seven:
 //!
 //! - the language formulas are shown and typed in (Formulas > Formula
 //!   Language), `formula-language = de-DE`, or `auto` to follow the
@@ -11,6 +11,8 @@
 //!   `light` (Excel's White) or `dark` (Excel's Black).
 //!   `AXCEL_APPEARANCE=light|dark|system|contrast` overrides it at startup
 //!   the same way, `contrast` drawing Windows' Night sky contrast theme;
+//! - whether the sheet is dark too in the dark theme (View > Dark Cells),
+//!   `dark-cells = on` or `off`;
 //! - how much of the ribbon stays in the window (Ribbon Display
 //!   Options), `ribbon = always`, `tabs-only` or `full-screen`;
 //! - AutoRecover (Options > Save), `autorecover = on` or `off` and
@@ -42,6 +44,13 @@ pub struct SetOfficeTheme {
 }
 
 const OFFICE_THEME: &str = "office-theme";
+
+/// Turns dark cells in the dark theme on or off.
+#[derive(Clone, PartialEq, Debug, Default, Action)]
+#[action(namespace = axcel)]
+pub struct ToggleDarkCells;
+
+const DARK_CELLS: &str = "dark-cells";
 
 /// Sets the formula language: a tag such as `de-DE`, or `None` to follow
 /// the system's.
@@ -352,6 +361,37 @@ pub fn set_office_theme(theme: Choice, cx: &mut App) {
     // Deferred: the window whose menu made the pick is being updated
     // now, and could not have its own menu bar rebuilt until it is done.
     cx.defer(super::refresh_menus);
+}
+
+/// Whether the sheet is dark in the dark theme, picked in this run.
+static DARK_CELLS_SESSION: Mutex<Option<bool>> = Mutex::new(None);
+
+/// Whether a settings file keeps the sheet dark in the dark theme, as it
+/// is unless `dark-cells = off` says otherwise.
+fn dark_cells_in(settings: Vec<(String, String)>) -> bool {
+    let set = settings.into_iter().rev().find(|(k, _)| k == DARK_CELLS);
+    set.is_none_or(|(_, v)| !v.eq_ignore_ascii_case("off"))
+}
+
+pub fn dark_cells() -> bool {
+    static SAVED: OnceLock<bool> = OnceLock::new();
+    let session = *DARK_CELLS_SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    session.unwrap_or_else(|| *SAVED.get_or_init(|| dark_cells_in(read_settings(settings_file()))))
+}
+
+/// Keeps and shows the other choice of dark cells, in every window.
+pub fn toggle_dark_cells(cx: &mut App) {
+    let on = !dark_cells();
+    write_setting(settings_file(), DARK_CELLS, if on { "on" } else { "off" });
+    *DARK_CELLS_SESSION.lock().unwrap_or_else(|e| e.into_inner()) = Some(on);
+    cx.refresh_windows();
+    cx.defer(super::refresh_menus);
+}
+
+/// The item that turns dark cells on and off, marked while on.
+pub fn dark_cells_item() -> MenuItem {
+    let mark = if dark_cells() { "✓ " } else { "" };
+    MenuItem::action(format!("{mark}Dark Cells in Black Theme"), ToggleDarkCells)
 }
 
 /// File > Office Theme: Excel's "Use system setting", White and Black,
