@@ -17,10 +17,9 @@ use crate::{
     NamedStyle, NumberFormat, SheetId, StylePatch,
 };
 
-/// The most cells of a source read one by one, and the most pieces one
-/// of its blocks is repeated in.
-const MAX_CELLS: u64 = 1_000_000;
-const MAX_PIECES: usize = 100_000;
+/// What one block painted takes while it is laid and after, with its copy
+/// for undo, in bytes: near enough to refuse what there is no memory for.
+const PIECE: u64 = 3 * size_of::<(CellRange, StylePatch)>() as u64;
 
 /// The cells painted when formats picked up from `source` are painted on
 /// the selection `target`: a block of the source's size from a single
@@ -48,7 +47,7 @@ fn spans(source: (u32, u32), part: (u32, u32), dest: (u32, u32), join: bool) -> 
     let n = u64::from(source.1 - source.0) + 1;
     let mut out = Vec::new();
     let mut start = u64::from(dest.0) + u64::from(part.0 - source.0);
-    while start <= u64::from(dest.1) && out.len() < MAX_PIECES {
+    while start <= u64::from(dest.1) {
         let end = (start + u64::from(part.1 - part.0)).min(u64::from(dest.1));
         out.push((start as u32, end as u32));
         start += n;
@@ -78,11 +77,8 @@ fn pieces(source: CellRange, dest: CellRange, part: CellRange, join: bool) -> Ve
         join,
     );
     let mut out = Vec::with_capacity(rows.len() * cols.len());
-    'all: for (r0, r1) in &rows {
+    for (r0, r1) in &rows {
         for (c0, c1) in &cols {
-            if out.len() >= MAX_PIECES {
-                break 'all;
-            }
             out.push(CellRange::new(
                 CellRef::new(*r0, *c0),
                 CellRef::new(*r1, *c1),
@@ -90,6 +86,16 @@ fn pieces(source: CellRange, dest: CellRange, part: CellRange, join: bool) -> Ve
         }
     }
     out
+}
+
+/// How many [`images`] the cells `part` have, or a few more.
+fn images_count(source: CellRange, dest: CellRange, part: CellRange) -> u64 {
+    let along = |n: u32, whole: bool, over: u32| match whole {
+        true => 1,
+        false => u64::from(over.div_ceil(n)),
+    };
+    along(source.rows(), part.rows() == source.rows(), dest.rows())
+        * along(source.cols(), part.cols() == source.cols(), dest.cols())
 }
 
 /// The source line each line of `dest` takes its size from, when the
@@ -253,20 +259,21 @@ impl Book {
     /// the rest.
     fn format_blocks(&self, sheet: SheetId, source: CellRange) -> Vec<Block> {
         let extent = self.formatted_extent(sheet);
-        let mut read = CellRange::new(
+        let read = CellRange::new(
             source.start,
             CellRef::new(
                 source.end.row.min(extent.row.max(source.start.row) + 1),
                 source.end.col.min(extent.col.max(source.start.col) + 1),
             ),
         );
-        while u64::from(read.rows()) * u64::from(read.cols()) > MAX_CELLS && read.rows() > 1 {
-            read.end.row = read.start.row + read.rows() / 2;
-        }
         let mut done: Vec<Block> = Vec::new();
         // Blocks still growing downwards: those of the row above.
         let mut open: Vec<Block> = Vec::new();
-        for row in read.start.row..=read.end.row {
+        // Only the rows that may differ from the one above are read.
+        for row in self.rows_of_new_looks(sheet, read) {
+            for block in &mut open {
+                block.range.end.row = row - 1;
+            }
             let mut runs: Vec<Block> = Vec::new();
             for col in read.start.col..=read.end.col {
                 let at = CellRef::new(row, col);
@@ -283,25 +290,26 @@ impl Book {
                     }),
                 }
             }
-            let mut next = Vec::with_capacity(runs.len());
-            for run in runs {
-                let above = open.iter().position(|b| {
+            // Both are in the order of the columns.
+            let mut above = std::mem::take(&mut open).into_iter().peekable();
+            for mut run in runs {
+                while let Some(b) = above.next_if(|b| b.range.start.col < run.range.start.col) {
+                    done.push(b);
+                }
+                if let Some(b) = above.next_if(|b| {
                     b.range.start.col == run.range.start.col
                         && b.range.end.col == run.range.end.col
                         && b.style == run.style
                         && b.format == run.format
-                });
-                match above {
-                    Some(i) => {
-                        let mut block = open.swap_remove(i);
-                        block.range.end.row = row;
-                        next.push(block);
-                    }
-                    None => next.push(run),
+                }) {
+                    run.range.start.row = b.range.start.row;
                 }
+                open.push(run);
             }
-            done.append(&mut open);
-            open = next;
+            done.extend(above);
+        }
+        for block in &mut open {
+            block.range.end.row = read.end.row;
         }
         done.append(&mut open);
         // The last line read stands for the lines after it.
@@ -376,6 +384,19 @@ impl Book {
             return Err(MergeError::NoSuchSheet);
         }
         let source = copied.source;
+        let pieces_of = |r: &CellRange| images_count(source, dest, *r);
+        let count = copied
+            .blocks
+            .iter()
+            .map(|b| pieces_of(&b.range))
+            .sum::<u64>()
+            + copied.merges.iter().map(pieces_of).sum::<u64>();
+        // The system is asked only about what may be too much.
+        if count > 1 << 20
+            && crate::available_memory().is_some_and(|left| count.saturating_mul(PIECE) > left)
+        {
+            return Err(MergeError::NoMemory);
+        }
         let mut merges: Vec<CellRange> = Vec::new();
         if options.merges {
             for m in self.merges(to) {
@@ -396,17 +417,24 @@ impl Book {
             self.set_style(to, dest, patch(StylePatch::clear()));
         }
         self.set_format(to, dest, NumberFormat::general());
+        // Nothing in `dest` is left to hide, and no two blocks share a cell.
+        let (mut styles, mut formats) = (Vec::new(), Vec::new());
         for block in &copied.blocks {
-            let plain = block.style.is_default();
-            for range in images(source, dest, block.range) {
-                if options.styles && !plain {
-                    self.set_style(to, range, patch(StylePatch::from_style(block.style)));
-                }
-                if let Some(format) = &block.format {
-                    self.set_format(to, range, format.clone());
-                }
+            let style = patch(StylePatch::from_style(block.style));
+            let styled = options.styles && !block.style.is_default() && !style.is_empty();
+            if !styled && block.format.is_none() {
+                continue;
+            }
+            let ranges = images(source, dest, block.range);
+            if let Some(format) = &block.format {
+                formats.extend(ranges.iter().map(|r| (*r, format.clone())));
+            }
+            if styled {
+                styles.extend(ranges.into_iter().map(|r| (r, style)));
             }
         }
+        self.lay_styles_apart(to, styles);
+        self.lay_formats_apart(to, formats);
         if options.merges {
             for m in &copied.merges {
                 for image in pieces(source, dest, *m, false) {
@@ -588,5 +616,72 @@ mod tests {
         assert!(book.style_layers(s).len() < 20);
         let sizes: Vec<(u32, u32)> = line_sources((0, 1), (5, 9)).collect();
         assert_eq!(sizes, [(5, 0), (6, 1), (7, 0), (8, 1), (9, 0)]);
+    }
+
+    /// Once the first million cells were read and a hundred thousand
+    /// blocks laid, and the rest left as it was without a word.
+    #[test]
+    fn formats_are_painted_however_many_blocks_they_make() {
+        let (mut book, s) = book();
+        let dest = CellRange::columns(3, 4);
+        book.paint_formats(s, range("A1:B2"), s, dest).unwrap();
+        assert_eq!(look(&book, s, "D1048575:E1048576"), "B IF N -");
+        // A source of many cells is read to its end.
+        book.set_style(
+            s,
+            range("H900000"),
+            StylePatch {
+                bold: Some(true),
+                ..StylePatch::default()
+            },
+        );
+        let source = range("G1:Z1000000");
+        let copied = book.copied_formats(s, source);
+        assert!(copied.blocks.len() < 8, "{:?}", copied.blocks);
+        let to = range("AG1:AZ1000000");
+        book.paint_formats(s, source, s, to).unwrap();
+        assert_eq!(look(&book, s, "AG900000:AI900001"), "- B - - - -");
+    }
+
+    /// Blocks read by the rows that differ are those read row by row.
+    #[test]
+    fn every_cell_is_in_the_block_of_its_looks() {
+        let (mut book, s) = book();
+        let mut seed = 7u32;
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % n
+        };
+        for i in 0..60 {
+            let a = CellRef::new(next(40), next(8));
+            let b = CellRef::new(a.row + next(6), a.col + next(3));
+            let mut p = StylePatch::default();
+            p.bold = Some(next(2) == 0);
+            match i % 3 {
+                0 => drop(book.set_style(s, CellRange::new(a, b), p)),
+                1 => book.set_format(s, CellRange::new(a, b), NumberFormat::new("0.0")),
+                _ => {
+                    let style = CellStyle {
+                        italic: true,
+                        ..CellStyle::default()
+                    };
+                    book.set_cell_style(s, a, Some(style));
+                    book.set_row_style(s, a.row + 60, Some(style));
+                }
+            }
+        }
+        for source in ["A1:J120", "B3:F47", "A1:XFD1048576", "C5"] {
+            let source = range(source);
+            let blocks = book.format_blocks(s, source);
+            for row in source.start.row..=source.end.row.min(130) {
+                for col in source.start.col..=source.end.col.min(12) {
+                    let at = CellRef::new(row, col);
+                    let of: Vec<_> = blocks.iter().filter(|b| b.range.contains(at)).collect();
+                    assert_eq!(of.len(), 1, "{at}");
+                    assert_eq!(of[0].style, book.style_at(s, at), "{at}");
+                    assert_eq!(of[0].format.as_ref(), book.format_at(s, at), "{at}");
+                }
+            }
+        }
     }
 }

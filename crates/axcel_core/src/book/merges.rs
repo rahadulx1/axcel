@@ -20,6 +20,8 @@ pub enum MergeError {
     /// The cells an edit reads or writes are merged in different sizes.
     DifferentSizes,
     NoSuchSheet,
+    /// The formats repeated over the cells would not fit in memory.
+    NoMemory,
 }
 
 impl fmt::Display for MergeError {
@@ -29,6 +31,9 @@ impl fmt::Display for MergeError {
             Self::PartOfMerge => "Can't change part of a merged cell",
             Self::DifferentSizes => "To do this, all the merged cells need to be the same size",
             Self::NoSuchSheet => "That sheet no longer exists",
+            Self::NoMemory => {
+                "There isn't enough memory to do that. Choose fewer cells and try again"
+            }
         })
     }
 }
