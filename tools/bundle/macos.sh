@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds axcel.app: a release build of the axcel binary, wrapped in a macOS
+# Builds Axcel.app: a release build of the axcel binary, wrapped in a macOS
 # application bundle with its Info.plist (document types, so Finder offers
 # axcel under "Open With") and icon, then signed.
 #
 #   tools/bundle/macos.sh [--zip] [--dmg] [--universal] [--no-build]
 #
-# The bundle lands in <target>/release/bundle/axcel.app; --zip and --dmg
+# The bundle lands in <target>/release/bundle/Axcel.app; --zip and --dmg
 # also pack it next to the bundle as axcel-<version>-macos-<arch>.zip/.dmg.
 # --universal builds for both Apple silicon and Intel (both rustup
 # targets must be installed) and joins them with lipo; <arch> is then
@@ -47,11 +47,16 @@ cd "$root"
 
 target=$(cargo metadata --no-deps --format-version 1 | plutil -extract target_directory raw -o - -)
 arch=$(uname -m)
+# Shaders are compiled ahead of time by Xcode's metal compiler. Without it
+# (the command line tools alone lack it) macOS compiles them at launch.
+features=""
+xcrun --find metal > /dev/null 2>&1 || features="--features gpui_platform/runtime_shaders"
 if [ "$universal" = 1 ]; then
     triples="aarch64-apple-darwin x86_64-apple-darwin"
     if [ "$build" = 1 ]; then
         for triple in $triples; do
-            cargo build --release --locked -p axcel --target "$triple"
+            # shellcheck disable=SC2086 # features are split on purpose
+            cargo build --release --locked -p axcel $features --target "$triple"
         done
     fi
     slices=""
@@ -67,7 +72,8 @@ if [ "$universal" = 1 ]; then
     arch=universal
 else
     if [ "$build" = 1 ]; then
-        cargo build --release --locked -p axcel
+        # shellcheck disable=SC2086 # features are split on purpose
+        cargo build --release --locked -p axcel $features
     fi
     binary="$target/release/axcel"
     [ -x "$binary" ] || { echo "macos.sh: no release binary at $binary" >&2; exit 1; }
@@ -82,7 +88,7 @@ min_os=$(vtool -show-build "$binary" 2>/dev/null | awk '/minos/ { print $2; exit
 min_os=${min_os:-11.0}
 
 out="$target/release/bundle"
-app="$out/axcel.app"
+app="$out/Axcel.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/axcel"
@@ -154,9 +160,9 @@ imported_type() {
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>axcel</string>
+	<string>Axcel</string>
 	<key>CFBundleDisplayName</key>
-	<string>axcel</string>
+	<string>Axcel</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -219,6 +225,14 @@ if [ "$zip" = 1 ]; then
 fi
 if [ "$dmg" = 1 ]; then
     rm -f "$out/$name.dmg"
-    hdiutil create -quiet -volname axcel -srcfolder "$app" -format UDZO "$out/$name.dmg"
+    # The disk image shows the app beside a link to Applications, to drag
+    # it onto.
+    stage="$out/dmg"
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    ditto "$app" "$stage/Axcel.app"
+    ln -s /Applications "$stage/Applications"
+    hdiutil create -quiet -volname Axcel -srcfolder "$stage" -format UDZO "$out/$name.dmg"
+    rm -rf "$stage"
     echo "packed $out/$name.dmg"
 fi

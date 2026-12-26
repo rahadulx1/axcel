@@ -1,11 +1,11 @@
 # /// script
 # dependencies = ["pillow"]
 # ///
-"""Draws axcel's placeholder app icon: a rounded square holding a sheet grid.
+"""Draws Axcel's app icon: a rounded square holding a sheet with an A on it.
 
 Run with `uv run tools/bundle/make_icon.py [out.png]`; the result is
 committed as assets/icon/axcel-1024.png, which tools/bundle/macos.sh turns
-into an .icns. Replace both when real artwork exists.
+into an .icns; then run make_ico.py and make_hicolor.py.
 """
 
 import sys
@@ -16,12 +16,13 @@ SIZE = 1024
 SCALE = 4  # draw large, then downsample, for smooth edges
 S = SIZE * SCALE
 
-TOP = (52, 120, 214)  # body gradient, top to bottom
-BOTTOM = (28, 72, 160)
+TOP = (124, 92, 246)  # body gradient, top to bottom
+BOTTOM = (56, 40, 158)
 CARD = (250, 251, 253, 255)
-HEADER = (220, 230, 245, 255)
-LINE = (186, 200, 222, 255)
-SELECT = (28, 72, 160, 255)
+HEADER = (232, 227, 252, 255)
+LINE = (208, 202, 236, 255)
+LETTER = (76, 52, 196, 255)
+BAR = (255, 138, 76, 255)
 
 
 def px(v: float) -> int:
@@ -74,8 +75,14 @@ def main() -> None:
     for j in range(rows):
         y = y0 + head_h + j * rh
         d.line((px(x0), px(y), px(x1), px(y)), fill=LINE, width=lw)
-    sx, sy = x0 + head_w + cw, y0 + head_h + rh
-    d.rectangle((px(sx), px(sy), px(sx + cw), px(sy + rh)), outline=SELECT, width=px(14))
+    # The A: two legs, and a crossbar the shape of a selected cell.
+    foot, top, half, w = 718, 306, 178, 78
+    cx = (x0 + x1) / 2
+    for side in (-1, 1):
+        legs = [(cx - side * w / 2, top), (cx + side * w / 2, top)]
+        legs += [(cx + side * (half + w / 2), foot), (cx + side * (half - w / 2), foot)]
+        d.polygon([(px(x), px(y)) for x, y in legs], fill=LETTER)
+    d.rounded_rectangle((px(cx - 104), px(560), px(cx + 104), px(626)), px(14), fill=BAR)
 
     card = rounded_mask((x0, y0, x1, y1), 36)
     img.paste(sheet, (0, 0), ImageChops.multiply(card, sheet.getchannel("A")))
