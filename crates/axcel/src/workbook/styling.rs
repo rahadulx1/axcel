@@ -367,11 +367,9 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(primary("<"), DecreaseFontSize, ctx),
         KeyBinding::new(primary("shift-,"), DecreaseFontSize, ctx),
     ];
-    // Strikethrough is Cmd+Shift+X in Excel for Mac and Ctrl+5 elsewhere.
-    if cfg!(target_os = "macos") {
+    // Excel for Mac's key, beside Ctrl+5 (`excel_keys.rs`).
+    if super::mac_keys() {
         bindings.push(KeyBinding::new("cmd-shift-x", ToggleStrikethrough, ctx));
-    } else {
-        bindings.push(KeyBinding::new("ctrl-5", ToggleStrikethrough, ctx));
     }
     bindings
 }

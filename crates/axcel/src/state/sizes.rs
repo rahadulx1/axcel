@@ -178,7 +178,7 @@ impl GridState {
         let setting = Some(RowHeight::custom(points));
         let view = self.view();
         let mut steps = Vec::new();
-        let whole = rows == [0..MAX_ROWS];
+        let whole = rows.first() == Some(&(0..MAX_ROWS));
         let before: Vec<(u32, Option<RowHeight>)> = if whole {
             self.book
                 .row_heights(self.sheet)
@@ -321,7 +321,7 @@ impl GridState {
     /// default height goes too.
     pub fn fit_selected_row_heights(&mut self, heights: &[(u32, Option<f32>)]) {
         let view = self.view();
-        let default = (self.selected_ranges(Axis::Rows) == [0..MAX_ROWS])
+        let default = (self.selected_ranges(Axis::Rows).first() == Some(&(0..MAX_ROWS)))
             .then(|| self.book.custom_default_row_height(self.sheet))
             .filter(Option::is_some);
         if default.is_some() {

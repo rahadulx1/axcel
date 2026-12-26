@@ -721,7 +721,7 @@ impl GridState {
         if self.editor.is_none()
             && own.is_some_and(|own| !own.1 && self.clip.as_ref().is_some_and(|c| c.id == own.0))
         {
-            self.did(super::repeat::Repeat::Paste(special.clone()));
+            self.did(super::repeat::Repeat::Paste(*special));
         }
         Ok(())
     }

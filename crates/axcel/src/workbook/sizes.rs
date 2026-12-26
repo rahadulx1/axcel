@@ -694,6 +694,8 @@ mod tests {
     fn a_double_click_after_select_all_fits_every_column(cx: &mut gpui::TestAppContext) {
         let (wb, vcx) = uneven(cx);
         let before = widths(&wb, vcx);
+        // Once for the data, once more for the sheet.
+        vcx.dispatch_action(crate::workbook::SelectAll);
         vcx.dispatch_action(crate::workbook::SelectAll);
         vcx.run_until_parked();
         // The edge between the headers of A and B.

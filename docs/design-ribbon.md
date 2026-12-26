@@ -63,10 +63,10 @@ pixels UI Automation reports, divided by 1.75.
   have are composed from Fluent icons or drawn by us, in
   `assets/icons/axcel/`. No Excel icon is used.
 - **Counts.** Excel's ribbon as measured has 350 controls on the seven
-  main tabs and the seven contextual tabs axcel will show. 130 map to an
-  existing axcel command, 195 are missing, and 25 are out of scope. Of the
-  130, 11 need a small new action that runs what a dialog already does
-  (piece R2). Of the 195 missing, 95 are shown disabled and 100 are left
+  main tabs and the seven contextual tabs axcel will show. 135 map to an
+  existing axcel command, 190 are missing, and 25 are out of scope. Of the
+  135, 11 need a small new action that runs what a dialog already does
+  (piece R2). Of the 190 missing, 91 are shown disabled and 99 are left
   out with their groups.
 
 ## What axcel has
@@ -1215,8 +1215,6 @@ its icon.
 | Formulas | Function Library | Recently Used | compose: book + clock |
 | Formulas | Function Library | Logical | compose: book + question |
 | Formulas | Function Library | Text | compose: book + text_font |
-| Formulas | Defined Names | Use in Formula | compose: tag + math_formula |
-| Formulas | Defined Names | Create from Selection... | compose: tag + table |
 | Formulas | Formula Auditing | Trace Precedents | draw our own |
 | Formulas | Formula Auditing | Trace Dependents | draw our own |
 | Formulas | Formula Auditing | Remove Arrows | draw our own |
@@ -1345,8 +1343,8 @@ group by group, as Excel draws them at 2,000 px. Columns:
   when a toggle draws the filled variant while on, "accent" for the
   colour bar, or what to do when Fluent has none (see "Icons").
 
-Counts over the 350 controls: 130 run a axcel command (11 of them through
-an action of R2), 195 are missing (95 shown disabled, 100 left out with
+Counts over the 350 controls: 135 run a axcel command (11 of them through
+an action of R2), 190 are missing (91 shown disabled, 99 left out with
 their groups), and 25 are out of scope.
 
 Groups, tabs and controls axcel leaves out entirely, and why: Draw (ink),
@@ -1397,17 +1395,17 @@ KeyTip H.
 | 27 |  | Merge & Center | split | small | H, M | `merges::MergeAndCenter`; menu `merges::menu_items()` | yes | `table_cells_merge` 16 |
 | 28 |  | Format Cell Alignment | launcher | small | H, F A | `FormatCellsOn { page: Alignment }` | yes | `launcher` (ours, 16) |
 | 29 | Number | Number Format | combo | small | H, N | `FormatGeneral` ... `FormatTime` (toolbar's list); More Number Formats: `FormatCells` | yes | none (field) |
-| 30 |  | Accounting Number Format | split | small | H, A N | missing | disabled | `money` 16 |
+| 30 |  | Accounting Number Format | split | small | H, A N | `excel_keys::AccountingStyle`; menu: Accounting, More Accounting Formats | yes | `money` 16 |
 | 31 |  | Percent Style | button | small | H, P | `FormatPercent` | yes | `text_percent` 16 |
-| 32 |  | Comma Style | button | small | H, K | missing | disabled | `comma` 20→16 |
+| 32 |  | Comma Style | button | small | H, K | `excel_keys::CommaStyle` | yes | `comma` 20→16 |
 | 33 |  | Increase Decimal | button | small | H, 0 | `IncreaseDecimal` | yes | `decimal_arrow_right` 20→16 |
 | 34 |  | Decrease Decimal | button | small | H, 9 | `DecreaseDecimal` | yes | `decimal_arrow_left` 20→16 |
 | 35 |  | Format Cell Number | launcher | small | H, F M | `format_cells::FormatCells` | yes | `launcher` (ours, 16) |
 | 36 | Styles | Conditional Formatting | dropdown | large | H, L | menu `Conditional Formatting` of `conditional::menu_items()` | yes | compose: table + data_bar_horizontal |
 | 37 |  | Format as Table | dropdown | large | H, T | `tables::InsertTable` (gallery of `tables.rs` table styles) | yes | `table` 32/16 |
 | 38 |  | Cell Styles | gallery | inline | H, J | `cell_styles::CellStyles` | yes | `color` 32/16, when folded to a button |
-| 39 | Cells | Insert | split | large | H, I | `InsertLines`; menu: Insert Cells (`InsertLines`), Insert Sheet Rows (`InsertRows`), Insert Sheet Columns (`InsertColumns`), Insert Sheet (`InsertSheet`) | yes | `table_cell_add` 24→32/16 |
-| 40 |  | Delete | split | large | H, D | `DeleteLines`; menu: Delete Cells (`DeleteLines`), Delete Sheet Rows (`DeleteRows`), Delete Sheet Columns (`DeleteColumns`), Delete Sheet (`DeleteSheet`) | yes | `table_cell_cross` 24→32/16 |
+| 39 | Cells | Insert | split | large | H, I | `InsertCellsDown`; menu: Insert Cells (`InsertLines`), Insert Sheet Rows (`InsertRows`), Insert Sheet Columns (`InsertColumns`), Insert Sheet (`InsertSheet`) | yes | `table_cell_add` 24→32/16 |
+| 40 |  | Delete | split | large | H, D | `DeleteCellsUp`; menu: Delete Cells (`DeleteLines`), Delete Sheet Rows (`DeleteRows`), Delete Sheet Columns (`DeleteColumns`), Delete Sheet (`DeleteSheet`) | yes | `table_cell_cross` 24→32/16 |
 | 41 |  | Format | dropdown | large | H, O | menu: Row Height (`sizes::RowHeightDialog`), Column Width (`sizes::ColumnWidthDialog`), Hide & Unhide (`HideRows`, `HideColumns`, `tabs::HideSheet`, `UnhideRows`, `UnhideColumns`, `tabs::UnhideSheets`), Rename Sheet (`RenameSheet`), Tab Color (`tabs::SetTabColor`), Protect Sheet (`protection::ProtectSheet`), Format Cells (`FormatCells`); AutoFit, Default Width, Move or Copy, Lock Cell missing | yes | `table_settings` 28→32/16 |
 | 42 | Editing | AutoSum | split | small | H, U | `autosum::AutoSum`; menu: Sum, Average, Count Numbers, Max, Min (`autosum::menu_items()`); More Functions missing | yes | `autosum` 16 |
 | 43 |  | Fill | dropdown | small | H, F I | menu: Down (`FillDown`), Right (`FillRight`), Up (`FillUp`), Left (`FillLeft`), Series (`FillSeries`); Across Worksheets, Justify, Flash Fill missing | yes | `arrow_down` 16 |
@@ -1516,8 +1514,8 @@ KeyTip M.
 | 14 |  | Initialization | button | small | M, Y I | out of scope (cloud Python) | left out | n/a |
 | 15 | Defined Names | Name Manager | button | large | M, N | `names::NameManager` | yes | `tag_multiple` 24→32/16 |
 | 16 |  | Define Name | split | small | M, M | missing | disabled | `tag_add` 16 |
-| 17 |  | Use in Formula | dropdown | small | M, S | missing | disabled | compose: tag + math_formula |
-| 18 |  | Create from Selection... | button | small | M, C | missing | disabled | compose: tag + table |
+| 17 |  | Use in Formula | dropdown | small | M, S | menu: Paste Names (`excel_keys::PasteName`) | yes | `math_formula` 16 |
+| 18 |  | Create from Selection... | button | small | M, C | `excel_keys::CreateNames` | yes | `tag_multiple` 16 |
 | 19 | Formula Auditing | Trace Precedents | button | small | M, P | `tracing::TracePrecedents` | yes | `trace_precedents` (ours, 16) |
 | 20 |  | Trace Dependents | button | small | M, D | `tracing::TraceDependents` | yes | `trace_dependents` (ours, 16) |
 | 21 |  | Remove Arrows | split | small | M, A | `tracing::RemoveArrows`; menu: Remove Arrows, Remove Precedent Arrows (`RemovePrecedentArrows`), Remove Dependent Arrows (`RemoveDependentArrows`) | yes | `remove_arrows` (ours, 16) |
@@ -1576,7 +1574,7 @@ KeyTip R.
 
 | # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Proofing | Spelling... | button | large | R, S | missing | left out | `text_grammar_checkmark` 24→32/20→16 |
+| 1 | Proofing | Spelling... | button | large | R, S | `spelling::Spelling` | yes | `text_grammar_checkmark` 24→32/20→16 |
 | 2 |  | Thesaurus... | button | large | R, E | missing | left out | `book_open` 32/16 |
 | 3 |  | Workbook Statistics | button | large | R, B | missing | left out | compose: document + data_bar_vertical |
 | 4 | Performance | Check Performance | button | large | R, K | missing | left out | compose: table + top_speed |

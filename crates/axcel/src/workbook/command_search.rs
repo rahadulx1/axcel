@@ -54,13 +54,15 @@ const GLASS_LEFT: f32 = 15.;
 const TEXT_LEFT: f32 = 42.;
 
 pub(super) fn key_bindings() -> Vec<KeyBinding> {
-    // Excel for Mac searches with Cmd+Ctrl+U; Alt+Q there types a letter.
-    let keys = if cfg!(target_os = "macos") {
-        "cmd-ctrl-u"
+    if super::mac_keys() {
+        // Excel for Mac's key; Option+Q types a letter in an entry.
+        vec![
+            KeyBinding::new("alt-q", Search, Some(super::GRID_CONTEXT)),
+            KeyBinding::new("cmd-ctrl-u", Search, Some(CONTEXT)),
+        ]
     } else {
-        "alt-q"
-    };
-    vec![KeyBinding::new(keys, Search, Some(CONTEXT))]
+        vec![KeyBinding::new("alt-q", Search, Some(CONTEXT))]
+    }
 }
 
 /// A command the search finds.

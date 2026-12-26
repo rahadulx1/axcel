@@ -23,7 +23,7 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
     let ctx = Some(CONTEXT);
     let mut bindings = vec![KeyBinding::new("alt-=", AutoSum, ctx)];
     // Excel for Mac's AutoSum.
-    if cfg!(target_os = "macos") {
+    if super::mac_keys() {
         bindings.push(KeyBinding::new("cmd-shift-t", AutoSum, ctx));
     }
     bindings

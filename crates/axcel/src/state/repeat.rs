@@ -166,6 +166,11 @@ impl GridState {
         self.group.clear();
     }
 
+    /// Select All Sheets, on a tab's menu.
+    pub fn group_all(&mut self) {
+        self.set_group(self.book.visible_sheet_ids());
+    }
+
     fn set_group(&mut self, sheets: Vec<SheetId>) {
         self.group = if sheets.len() > 1 { sheets } else { Vec::new() };
     }

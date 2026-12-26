@@ -194,18 +194,18 @@ pub const FORMULAS: Tab = Tab {
                     "formulas.defined_names.use_in_formula",
                     "Use in Formula",
                     "S",
-                    Icon::None,
-                    no_menu,
+                    fluent("math_formula"),
+                    |_| vec![MenuItem::action("Paste Names\u{2026}", ra::PasteName)],
                 )
-                .missing(),
+                .says("Choose a name and put it in the formula."),
                 button(
                     "formulas.defined_names.create_from_selection",
                     "Create from Selection...",
                     "C",
-                    Icon::None,
-                    Run::Missing,
+                    fluent("tag_multiple"),
+                    act!(ra::CreateNames),
                 )
-                .missing(),
+                .says("Name cells by the labels beside them."),
             ],
             launcher: None,
             templates: &[Template(&[

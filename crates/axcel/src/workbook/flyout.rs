@@ -653,8 +653,8 @@ mod tests {
         assert_eq!(find(Role::Button, "Italic").toggled, Some(Toggled::False));
         assert!(!find(Role::Button, "Percent Style").disabled);
         assert!(!find(Role::Button, "Format Painter").disabled);
-        for missing in ["Accounting Number Format", "Comma Style"] {
-            assert!(find(Role::Button, missing).disabled, "{missing}");
+        for number in ["Accounting Number Format", "Comma Style"] {
+            assert!(!find(Role::Button, number).disabled, "{number}");
         }
         for split in ["Fill Color", "Font Color", "Borders"] {
             find(Role::Button, split);

@@ -38,6 +38,8 @@ enum Kind {
     Visible,
     Conditional,
     Validation,
+    Precedents,
+    Dependents,
 }
 
 pub(super) struct SpecialDialog {
@@ -45,11 +47,15 @@ pub(super) struct SpecialDialog {
     values: SpecialValues,
     /// Same, not All, under Data validation.
     same: bool,
+    /// All levels, not only direct ones, under Precedents and Dependents.
+    all_levels: bool,
 }
 
 impl SpecialDialog {
-    fn what(&self) -> SpecialCells {
-        match self.kind {
+    /// The cells to look for; none for those formulas link.
+    fn what(&self) -> Option<SpecialCells> {
+        Some(match self.kind {
+            Kind::Precedents | Kind::Dependents => return None,
             Kind::Notes => SpecialCells::Notes,
             Kind::Constants => SpecialCells::Constants(self.values),
             Kind::Formulas => SpecialCells::Formulas(self.values),
@@ -62,7 +68,7 @@ impl SpecialDialog {
             Kind::Visible => SpecialCells::VisibleOnly,
             Kind::Conditional => SpecialCells::Conditional { same: self.same },
             Kind::Validation => SpecialCells::Validation { same: self.same },
-        }
+        })
     }
 }
 
@@ -83,6 +89,7 @@ impl Workbook {
             kind: Kind::Notes,
             values: SpecialValues::ALL,
             same: false,
+            all_levels: false,
         });
         self.open_form(form, window, cx);
     }
@@ -90,17 +97,19 @@ impl Workbook {
     pub(super) fn select_special(&mut self, what: SpecialCells, cx: &mut Context<Self>) {
         let mut found = Ok(());
         self.apply(cx, |s| found = s.select_special(what));
-        if let Err(e) = found {
-            self.notice = Some(Notice::error(e));
-        }
+        self.notice = found.err().map(Notice::error);
         cx.notify();
     }
 
     fn apply_special(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Form::Special(d)) = &self.forms.dialog {
-            let what = d.what();
+            let (what, all) = (d.what(), d.all_levels);
+            let precedents = d.kind == Kind::Precedents;
             self.close_form(window, cx);
-            self.select_special(what, cx);
+            match what {
+                Some(what) => self.select_special(what, cx),
+                None => self.select_linked(precedents, all, window, cx),
+            }
         }
     }
 
@@ -153,14 +162,24 @@ impl Workbook {
         let objects = disabled_choice("O&bjects", false);
         let mut rows = kind("Ro&w differences", Kind::Rows, cx);
         let mut columns = kind("Colu&mn differences", Kind::Columns, cx);
-        // They wait for the engine's search for precedents and
-        // dependents; their levels go with them.
-        let precedents = disabled_choice("&Precedents", false);
-        let dependents = disabled_choice("&Dependents", false);
-        let levels = [
-            disabled_choice("D&irect only", true),
-            disabled_choice("Al&l levels", false),
-        ];
+        let mut precedents = kind("&Precedents", Kind::Precedents, cx);
+        let mut dependents = kind("&Dependents", Kind::Dependents, cx);
+        let levels = if matches!(d.kind, Kind::Precedents | Kind::Dependents) {
+            let of = |label: &'static str, all: bool, cx: &mut Context<Self>| {
+                dialog::choice(label, d.all_levels == all, cx, move |this, _, cx| {
+                    this.edit_special(cx, |d| d.all_levels = all);
+                })
+            };
+            let mut direct = of("D&irect only", false, cx);
+            let mut all = of("Al&l levels", true, cx);
+            dialog::join([&mut direct, &mut all]);
+            [direct, all]
+        } else {
+            [
+                disabled_choice("D&irect only", !d.all_levels),
+                disabled_choice("Al&l levels", d.all_levels),
+            ]
+        };
         let mut last = kind("La&st cell", Kind::Last, cx);
         let mut visible = kind("Visible cells onl&y", Kind::Visible, cx);
         let mut conditional = kind("Condi&tional formats", Kind::Conditional, cx);
@@ -190,6 +209,8 @@ impl Workbook {
             &mut array,
             &mut rows,
             &mut columns,
+            &mut precedents,
+            &mut dependents,
             &mut last,
             &mut visible,
             &mut conditional,
@@ -271,11 +292,11 @@ mod tests {
                 .iter()
                 .any(|n| n.role == Role::RadioButton && n.label == name && !n.disabled)
         };
-        assert!(enabled("Blanks") && !enabled("Precedents"));
+        assert!(enabled("Blanks") && enabled("Precedents") && !enabled("Objects"));
         vcx.simulate_keystrokes("alt-f enter");
         vcx.run_until_parked();
         assert_eq!(selected(vcx), ("B3:B4".into(), None));
-        // Several areas: the first is selected and the rest told of.
+        // Several areas: all of them are selected.
         vcx.dispatch_action(SelectSpecial {
             what: SpecialCells::Constants(SpecialValues::ALL),
         });
@@ -292,7 +313,8 @@ mod tests {
         });
         vcx.run_until_parked();
         let (at, notice) = selected(vcx);
-        assert_eq!(at, "B2");
-        assert!(notice.unwrap().contains("2 cells in 2 areas"));
+        assert_eq!((at.as_str(), notice), ("B2", None));
+        let areas = wb.read_with(vcx, |wb, _| wb.state.areas());
+        assert_eq!(areas.len(), 2);
     }
 }

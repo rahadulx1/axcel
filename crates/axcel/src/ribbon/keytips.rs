@@ -95,7 +95,6 @@ impl KeyTips {
     }
 
     /// The keys typed so far of a KeyTip of several.
-    #[cfg(test)]
     pub fn typed(&self) -> &str {
         &self.typed
     }

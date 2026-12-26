@@ -293,6 +293,11 @@ impl GridState {
         Ok(())
     }
 
+    /// Selects the cell `at` alone and shows it.
+    pub fn go_to_cell(&mut self, at: CellRef) {
+        self.select_range(CellRange::single(at));
+    }
+
     /// F3: puts a name at the caret of the entry, or starts a formula
     /// with it.
     pub fn paste_name(&mut self, name: &str) {

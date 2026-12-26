@@ -12,7 +12,7 @@ use gpui::{Context, Div, FocusHandle, ScrollHandle, Stateful, Window, div, point
 use super::text_input::TextTarget;
 use super::{
     Confirm, LINE_H, MoveDown, MoveUp, Workbook, advanced_filter, custom_lists, dialog,
-    error_checking, function_dialogs, series_dialog, special_dialog, what_if,
+    error_checking, excel_keys, function_dialogs, series_dialog, special_dialog, spelling, what_if,
 };
 
 /// The dialog that is open.
@@ -28,6 +28,10 @@ pub(super) enum Form {
     AdvancedFilter(advanced_filter::AdvancedDialog),
     Evaluate(Box<axcel_core::FormulaSteps>),
     Error(error_checking::ErrorDialog),
+    Shift(excel_keys::ShiftDialog),
+    PasteName(excel_keys::PasteNameDialog),
+    CreateNames(crate::state::LabelEdges),
+    Spelling(Box<spelling::SpellingDialog>),
 }
 
 pub(super) struct FormsUi {
@@ -59,26 +63,40 @@ impl FormsUi {
     pub(super) fn buffer(&mut self) -> Option<&mut TextBuffer> {
         match self.dialog.as_mut()? {
             Form::Series(d) => d.buffer(),
+            Form::Spelling(d) => d.buffer(),
             Form::CustomLists(d) => d.buffer(),
             Form::InsertFunction(d) => d.buffer(),
             Form::Arguments(d) => d.buffer(),
             Form::GoalSeek(d) => Some(d.buffer()),
             Form::DataTable(d) => Some(d.buffer()),
             Form::AdvancedFilter(d) => Some(d.buffer()),
-            Form::Special(_) | Form::GoalStatus(_) | Form::Evaluate(_) | Form::Error(_) => None,
+            Form::Special(_)
+            | Form::GoalStatus(_)
+            | Form::Evaluate(_)
+            | Form::Error(_)
+            | Form::Shift(_)
+            | Form::PasteName(_)
+            | Form::CreateNames(_) => None,
         }
     }
 
     pub(super) fn buffer_ref(&self) -> Option<&TextBuffer> {
         match self.dialog.as_ref()? {
             Form::Series(d) => d.buffer_ref(),
+            Form::Spelling(d) => d.buffer_ref(),
             Form::CustomLists(d) => d.buffer_ref(),
             Form::InsertFunction(d) => d.buffer_ref(),
             Form::Arguments(d) => d.buffer_ref(),
             Form::GoalSeek(d) => Some(d.buffer_ref()),
             Form::DataTable(d) => Some(d.buffer_ref()),
             Form::AdvancedFilter(d) => Some(d.buffer_ref()),
-            Form::Special(_) | Form::GoalStatus(_) | Form::Evaluate(_) | Form::Error(_) => None,
+            Form::Special(_)
+            | Form::GoalStatus(_)
+            | Form::Evaluate(_)
+            | Form::Error(_)
+            | Form::Shift(_)
+            | Form::PasteName(_)
+            | Form::CreateNames(_) => None,
         }
     }
 
@@ -202,6 +220,10 @@ impl Workbook {
             Form::AdvancedFilter(d) => self.advanced_filter_panel(d, window, cx),
             Form::Evaluate(steps) => self.evaluate_panel(steps, window, cx),
             Form::Error(d) => self.error_panel(d, window, cx),
+            Form::Shift(d) => self.shift_panel(d, window, cx),
+            Form::PasteName(d) => self.paste_name_panel(d, window, cx),
+            Form::CreateNames(edges) => self.create_names_panel(*edges, window, cx),
+            Form::Spelling(d) => self.spelling_panel(d, window, cx),
         };
         let panel = self.text_keys(panel, TextTarget::Form, cx);
         // Function Arguments and the What-If dialogs leave the grid in

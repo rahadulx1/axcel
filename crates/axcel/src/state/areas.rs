@@ -8,9 +8,9 @@
 //! F8 (Extend Selection) has plain moves extend the selection, and End
 //! has the next arrow go to the edge of the data.
 
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 
-use axcel_core::{Axis, CellRange, CellRef, SheetId, SpecialCells};
+use axcel_core::{Axis, CellRange, CellRef, CellValue, SheetId, SpecialCells};
 
 use super::{EditKind, GridState};
 
@@ -206,11 +206,6 @@ impl GridState {
     }
 
     // ---- Modes ---------------------------------------------------------
-
-    /// How plain moves change the selection now.
-    pub fn select_mode(&self) -> SelectMode {
-        self.areas.mode
-    }
 
     /// Whether plain moves extend the selection: F8 was pressed.
     pub(super) fn extending(&self) -> bool {
@@ -474,6 +469,65 @@ impl GridState {
         found
     }
 
+    /// The cells Spelling looks at, in order: those with typed text in the
+    /// selection, or with one cell selected in the sheet, from it on and
+    /// round to it.
+    pub fn cells_with_words(&self) -> Vec<CellRef> {
+        let all = self.selection_is_cell() && !self.has_areas();
+        let areas = if all {
+            self.book.used_range(self.sheet).into_iter().collect()
+        } else {
+            self.areas()
+        };
+        let mut cells: Vec<CellRef> = areas
+            .iter()
+            .flat_map(|area| self.book.inputs_in(self.sheet, *area))
+            .filter(|(_, input)| !input.starts_with('='))
+            .map(|(at, _)| at)
+            .filter(|at| matches!(self.value(*at), Some(CellValue::Text(_))))
+            .collect();
+        cells.sort_unstable_by_key(|at| (at.row, at.col));
+        cells.dedup();
+        if all {
+            let first =
+                cells.partition_point(|at| (at.row, at.col) < (self.active.row, self.active.col));
+            cells.rotate_left(first);
+        }
+        cells
+    }
+
+    /// The text typed in `at`, as Spelling reads it.
+    pub fn words_in(&self, at: CellRef) -> Option<String> {
+        match self.value(at) {
+            Some(CellValue::Text(text)) if !self.book.is_formula(self.sheet, at) => {
+                Some(text.to_string())
+            }
+            _ => None,
+        }
+    }
+
+    /// Puts `with` in place of the bytes `range` of the text in `at`, as
+    /// an entry in it would, so that the looks of the rest stay. Whether it
+    /// did: a locked cell refuses.
+    pub fn replace_in_cell(&mut self, at: CellRef, range: Range<usize>, with: &str) -> bool {
+        let Some(text) = self.words_in(at) else {
+            return false;
+        };
+        self.go_to_cell(at);
+        self.begin_edit();
+        let Some(e) = &mut self.editor else {
+            return false;
+        };
+        // An apostrophe before the text is part of the entry alone.
+        let shift = e.buffer.text().len().saturating_sub(text.len());
+        e.buffer.select(range.start + shift..range.end + shift);
+        self.type_text(with);
+        if !self.commit() {
+            self.cancel();
+        }
+        self.words_in(at).is_some_and(|now| now != text)
+    }
+
     /// The rows (or columns) the selected blocks span, as runs that do
     /// not touch, from the first on.
     pub(super) fn line_runs(&self, axis: Axis) -> Vec<RangeInclusive<u32>> {
@@ -587,7 +641,7 @@ mod tests {
         s.arrow(Direction::Down, false);
         assert_eq!((s.selection(), s.active()), (range("B2:C3"), at("B2")));
         s.cancel();
-        assert_eq!(s.select_mode(), SelectMode::Normal);
+        assert_eq!(s.areas.mode, SelectMode::Normal);
         assert_eq!(s.selection(), range("B2:C3"), "Escape leaves the mode only");
 
         s.toggle_select_mode(SelectMode::Add);

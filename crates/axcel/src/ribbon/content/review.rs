@@ -1,6 +1,7 @@
-//! The Review tab. Left out: Proofing, Performance and Accessibility
-//! (axcel has none of their commands), Language, Changes and Ink (online
-//! services, co-authoring, ink), Unshare Workbook.
+//! The Review tab. Left out: Proofing's Thesaurus and Workbook Statistics,
+//! Performance and Accessibility (axcel has none of their commands),
+//! Language, Changes and Ink (online services, co-authoring, ink), Unshare
+//! Workbook.
 
 use super::*;
 
@@ -11,6 +12,25 @@ pub const REVIEW: Tab = Tab {
     context: None,
     steps: steps::REVIEW,
     groups: &[
+        Group {
+            id: "review.proofing",
+            label: "Proofing",
+            keytip: "ZF",
+            icon: fluent("text_grammar_checkmark"),
+            controls: &[button(
+                "review.proofing.spelling",
+                "Spelling...",
+                "S",
+                fluent("text_grammar_checkmark"),
+                act!(ra::Spelling),
+            )
+            .says("Check the spelling of the text in the cells.")],
+            launcher: None,
+            templates: &[
+                Template(&[Large("spelling")]),
+                Template(&[Stack(3, &[Lab("spelling")])]),
+            ],
+        },
         Group {
             id: "review.comments",
             label: "Comments",
