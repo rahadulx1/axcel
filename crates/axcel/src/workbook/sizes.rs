@@ -70,7 +70,7 @@ struct Cells<'a> {
 impl Cells<'_> {
     /// How a cell in no table looks, on a sheet without conditional
     /// formats. What those add is worked out, and remembered, by the
-    /// window's own thread ([`GridState::style_at`]).
+    /// window's own thread (`GridState::style_at`).
     fn style(&self, at: CellRef) -> Option<CellStyle> {
         if self.book.table_at(self.sheet, at).is_some() {
             return None;

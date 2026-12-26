@@ -79,7 +79,8 @@ made or tested by hand.
 
 More for contributors: [architecture](docs/architecture.md),
 [keyboard shortcuts](docs/shortcuts.md),
-[testing on Windows](docs/testing-on-windows.md), [testing against
+[testing on Windows](docs/testing-on-windows.md),
+[optimising on Windows with Claude Code](docs/optimize-on-windows.md), [testing against
 Excel](tools/oracle/README.md), [changelog](CHANGELOG.md). Report security
 problems privately, as [SECURITY.md](SECURITY.md) describes.
 
