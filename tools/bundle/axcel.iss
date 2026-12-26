@@ -39,17 +39,17 @@
 
 [Setup]
 ; Never change AppId: Windows uses it to match upgrades and uninstalls.
-AppId={{07E2B528-A3F4-4669-9DD1-D87D80E25A2D}
-AppName=axcel
+AppId={{9C1F6E0B-5B7D-4C52-8E1A-3A6D2F94B7C8}
+AppName=Axcel
 AppVersion={#AppVersion}
-AppVerName=axcel {#AppVersion}
-AppPublisher=axcel contributors
+AppVerName=Axcel {#AppVersion}
+AppPublisher=The Axcel Authors
 AppPublisherURL=https://github.com/rahadulx1/axcel
 AppSupportURL=https://github.com/rahadulx1/axcel/issues
 AppUpdatesURL=https://github.com/rahadulx1/axcel/releases
 VersionInfoVersion={#NumericVersion}
-DefaultDirName={autopf}\axcel
-DefaultGroupName=axcel
+DefaultDirName={autopf}\Axcel
+DefaultGroupName=Axcel
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -76,8 +76,8 @@ Source: "{#RepoRoot}\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoRoot}\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\axcel"; Filename: "{app}\axcel.exe"
-Name: "{autodesktop}\axcel"; Filename: "{app}\axcel.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Axcel"; Filename: "{app}\axcel.exe"
+Name: "{autodesktop}\Axcel"; Filename: "{app}\axcel.exe"; Tasks: desktopicon
 
 [Registry]
 ; HKA is HKCU for a per-user install and HKLM for an all-users one.
@@ -86,7 +86,7 @@ Root: HKA; Subkey: "Software\Classes\{#ProgId}"; ValueType: string; ValueName: "
 Root: HKA; Subkey: "Software\Classes\{#ProgId}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\axcel.exe"",0"
 Root: HKA; Subkey: "Software\Classes\{#ProgId}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\axcel.exe"" ""%1"""
 ; Describes axcel.exe to "Open with" and Default Apps.
-Root: HKA; Subkey: "Software\Classes\Applications\axcel.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "axcel"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Applications\axcel.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Axcel"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\axcel.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\axcel.exe"" ""%1"""
 ; Each format axcel reads: offered under "Open with", never made the default.
 #define Assoc(Ext) \
@@ -101,4 +101,4 @@ Root: HKA; Subkey: "Software\Classes\Applications\axcel.exe\shell\open\command";
 #emit Assoc(".tsv")
 
 [Run]
-Filename: "{app}\axcel.exe"; Description: "{cm:LaunchProgram,axcel}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\axcel.exe"; Description: "{cm:LaunchProgram,Axcel}"; Flags: nowait postinstall skipifsilent
