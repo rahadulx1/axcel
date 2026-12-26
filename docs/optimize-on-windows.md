@@ -153,6 +153,9 @@ what it should be:
 | Open and save | As fast as can be, and never a window that hangs |
 | Idle | No processor use |
 
+What one Windows PC measured, and what to do about it, is in
+[windows-performance.md](windows-performance.md).
+
 Known to be slow or heavy, and good places to start:
 
 - **Inserting or deleting a row or column** goes over the whole sheet
