@@ -204,8 +204,12 @@ impl Workbook {
         let timer = cx.background_executor().clone();
         let task = cx.spawn_in(window, async move |this, cx| {
             timer.timer(STATS_DELAY).await;
+            let Ok(work) = this.update(cx, |wb, _| wb.state.stats_work()) else {
+                return;
+            };
+            let stats = timer.spawn(async move { work.run() }).await;
             let _ = this.update(cx, |wb, cx| {
-                wb.state.selection_stats();
+                wb.state.take_stats(stats);
                 wb.stats_due = None;
                 cx.notify();
             });

@@ -11,7 +11,7 @@ use gpui::{Context, Div, MenuItem, Window, actions, div, prelude::*, px};
 
 use super::document::Notice;
 use super::{FillDown, FillRight, Workbook, colors, fit_number, styling};
-use crate::state::MergeKind;
+use crate::state::{GridState, MergeKind};
 
 actions!(
     axcel,
@@ -77,10 +77,14 @@ struct Pane {
 impl Workbook {
     /// Runs a merge command, saying why it could not merge, or that values
     /// were discarded.
-    fn merge(&mut self, kind: MergeKind, cx: &mut Context<Self>) {
-        let mut result = Ok(0);
-        self.update(cx, |s| result = s.merge_cells(kind));
-        self.notice = merge_notice(result);
+    fn merge(&mut self, kind: MergeKind, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_modal() {
+            return;
+        }
+        let merge = move |s: &mut GridState| s.merge_cells(kind);
+        self.work("Merging cells", window, cx, merge, |this, result, _, _| {
+            this.notice = merge_notice(result);
+        });
     }
 
     /// Runs a command that merged cells can refuse, saying why they did.
@@ -96,25 +100,57 @@ impl Workbook {
         }
     }
 
+    /// Runs a fill of the selection.
+    pub(super) fn fill<E: std::fmt::Display + Send + 'static>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut GridState) -> Result<(), E> + Send + 'static,
+    ) {
+        self.expect_selection();
+        self.work_refusable("Filling", window, cx, f);
+    }
+
+    /// Fills from the selection to `target`, going on with a series or
+    /// copying.
+    pub(super) fn fill_to(
+        &mut self,
+        target: CellRange,
+        series: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.expect_cells(u64::from(target.rows()) * u64::from(target.cols()));
+        self.work_refusable("Filling", window, cx, move |s| {
+            s.try_fill_to_with(target, series)
+        });
+    }
+
+    /// Has the next command count on writing every cell selected.
+    pub(super) fn expect_selection(&mut self) {
+        let s = self.state.selection();
+        self.expect_cells(u64::from(s.rows()) * u64::from(s.cols()));
+    }
+
     /// Handles the merge commands, and the fills merged cells can refuse.
     pub(super) fn on_merge_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(|this, _: &MergeCells, _, cx| {
-            this.merge(MergeKind::Merge, cx);
+        root.on_action(cx.listener(|this, _: &MergeCells, window, cx| {
+            this.merge(MergeKind::Merge, window, cx);
         }))
-        .on_action(cx.listener(|this, _: &MergeAndCenter, _, cx| {
-            this.merge(MergeKind::Center, cx);
+        .on_action(cx.listener(|this, _: &MergeAndCenter, window, cx| {
+            this.merge(MergeKind::Center, window, cx);
         }))
-        .on_action(cx.listener(|this, _: &MergeAcross, _, cx| {
-            this.merge(MergeKind::Across, cx);
+        .on_action(cx.listener(|this, _: &MergeAcross, window, cx| {
+            this.merge(MergeKind::Across, window, cx);
         }))
-        .on_action(cx.listener(|this, _: &UnmergeCells, _, cx| {
-            this.update(cx, |s| s.unmerge_cells());
+        .on_action(cx.listener(|this, _: &UnmergeCells, window, cx| {
+            this.work_unless_modal("Unmerging cells", window, cx, GridState::unmerge_cells);
         }))
-        .on_action(cx.listener(|this, _: &FillDown, _, cx| {
-            this.refusable(cx, |s| s.try_fill_down());
+        .on_action(cx.listener(|this, _: &FillDown, window, cx| {
+            this.fill(window, cx, GridState::try_fill_down);
         }))
-        .on_action(cx.listener(|this, _: &FillRight, _, cx| {
-            this.refusable(cx, |s| s.try_fill_right());
+        .on_action(cx.listener(|this, _: &FillRight, window, cx| {
+            this.fill(window, cx, GridState::try_fill_right);
         }))
     }
 

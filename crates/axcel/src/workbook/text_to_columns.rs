@@ -242,7 +242,9 @@ impl Workbook {
         };
         self.close_data_dialog(window, cx);
         if !replaces {
-            self.refusable(cx, |s| s.text_to_columns(source, &options));
+            self.work_refusable("Splitting text", window, cx, move |s| {
+                s.text_to_columns(source, &options)
+            });
             return;
         }
         let answer = window.prompt(
@@ -254,8 +256,10 @@ impl Workbook {
         );
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
-                let _ = this.update_in(cx, |wb, _, cx| {
-                    wb.refusable(cx, |s| s.text_to_columns(source, &options));
+                let _ = this.update_in(cx, |wb, window, cx| {
+                    wb.work_refusable("Splitting text", window, cx, move |s| {
+                        s.text_to_columns(source, &options)
+                    });
                 });
             }
         })

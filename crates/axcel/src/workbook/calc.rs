@@ -9,6 +9,7 @@ use gpui::{Context, Div, FocusHandle, Menu, MenuItem, Window, actions, div, prel
 use super::dialog_field::{column, disabled_choice, error_line, heading, row};
 use super::text_input::TextTarget;
 use super::{Cancel, Confirm, Workbook, dialog};
+use crate::state::GridState;
 
 actions!(
     axcel,
@@ -195,8 +196,9 @@ impl Workbook {
         };
         match d.result() {
             Ok(settings) => {
-                self.apply(cx, |s| s.set_calc_settings(settings));
                 self.close_calc_dialog(window, cx);
+                let set = move |s: &mut GridState| s.set_calc_settings(settings);
+                self.work("Calculating", window, cx, set, |_, (), _, _| {});
             }
             Err((field, error)) => {
                 d.field = Some(field);

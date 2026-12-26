@@ -13,7 +13,7 @@ use gpui::{Context, Div, FocusHandle, Window, actions, div, prelude::*, px};
 use super::dialog_field::error_line;
 use super::text_input::TextTarget;
 use super::{Cancel, Confirm, Workbook, dialog, sheet_look, styling};
-use crate::state::format_size;
+use crate::state::{GridState, format_size};
 
 actions!(
     axcel,
@@ -218,6 +218,129 @@ fn measure_block(
     }
 }
 
+/// Columns being fitted to what a range holds of them: what is still to
+/// be gone through, and what was found so far.
+struct Fitting {
+    range: CellRange,
+    advances: Advances,
+    columns: BTreeMap<u32, Longest>,
+    /// Cells whose look the grid state works out, a block at a time: those
+    /// in tables, or all of them on a sheet with conditional formats.
+    own: Vec<(CellRange, Range<u32>)>,
+    /// Rows whose other cells several threads go through: at first a few,
+    /// for the fonts and most of the characters there are.
+    first: Vec<Range<u32>>,
+    rest: Vec<Range<u32>>,
+}
+
+impl Fitting {
+    fn new(state: &GridState, range: CellRange) -> Self {
+        let conditional = !state.conditional_rules().is_empty();
+        let own: Vec<CellRange> = if conditional {
+            vec![range]
+        } else {
+            state
+                .book
+                .tables_on(state.sheet())
+                .filter_map(|t| t.range.intersection(&range))
+                .collect()
+        };
+        let own = own
+            .into_iter()
+            .flat_map(|part| {
+                blocks(part.start.row..part.end.row.saturating_add(1))
+                    .into_iter()
+                    .map(move |rows| (part, rows))
+            })
+            .collect();
+        let end = range.end.row.saturating_add(1);
+        let few = end.min(range.start.row + 64);
+        let (first, rest) = if conditional {
+            (Vec::new(), Vec::new())
+        } else {
+            (blocks(range.start.row..few), blocks(few..end))
+        };
+        Self {
+            range,
+            advances: Advances::new(),
+            columns: BTreeMap::new(),
+            own,
+            first,
+            rest,
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        self.own.is_empty() && self.first.is_empty() && self.rest.is_empty()
+    }
+
+    fn keep(&mut self, done: impl IntoIterator<Item = (u32, Longest)>) {
+        for (col, longest) in done {
+            let all = self.columns.entry(col).or_default();
+            all.extend(longest);
+            keep_longest(all);
+        }
+    }
+
+    /// Goes through what is left once. What holds characters not measured
+    /// yet, which it returns, stays for the next pass.
+    fn pass(&mut self, state: &GridState) -> HashSet<(CellStyle, char)> {
+        let cells = Cells {
+            book: &state.book,
+            sheet: state.sheet(),
+            formulas: state.show_formulas(),
+            zoom: state.zoom(),
+            headings: state
+                .filters_on_sheet()
+                .iter()
+                .map(|(_, f)| f.range)
+                .collect(),
+        };
+        let mut unknown = HashSet::new();
+        let look = |at| Some(state.style_at(at));
+        for (part, rows) in std::mem::take(&mut self.own) {
+            match measure_block(&cells, part, &rows, &self.advances, &look) {
+                Ok(done) => self.keep(done),
+                Err(missing) => {
+                    unknown.extend(missing);
+                    self.own.push((part, rows));
+                }
+            }
+        }
+        let few = !self.first.is_empty();
+        let todo = std::mem::take(if few { &mut self.first } else { &mut self.rest });
+        let (done, again, missing) = measure_rows(&cells, self.range, &todo, &self.advances);
+        self.keep(done);
+        unknown.extend(missing);
+        *(if few { &mut self.first } else { &mut self.rest }) = again;
+        unknown
+    }
+
+    fn measure(&mut self, unknown: HashSet<(CellStyle, char)>, window: &Window) {
+        for (font, c) in unknown {
+            let mut buffer = [0; 4];
+            let width = styling::styled_text_width(window, c.encode_utf8(&mut buffer), &font);
+            self.advances.entry(font).or_default().insert(c, width);
+        }
+    }
+
+    /// The columns' widths, once done.
+    fn widths(self, window: &Window) -> BTreeMap<u32, f32> {
+        self.columns
+            .into_iter()
+            .map(|(col, longest)| {
+                let width = longest
+                    .iter()
+                    .map(|(_, text, font, room)| {
+                        styling::styled_text_width(window, text, font).ceil() + room
+                    })
+                    .fold(0., f32::max);
+                (col, width + crate::state::CELL_CHROME + 1.)
+            })
+            .collect()
+    }
+}
+
 pub(super) struct SizeDialog {
     axis: Axis,
     text: TextBuffer,
@@ -264,18 +387,14 @@ impl Workbook {
 
     /// Fits each selected column to what the selection holds of it, as
     /// Excel's AutoFit does; a column with nothing keeps its width.
-    pub(super) fn auto_fit_columns(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn auto_fit_columns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_modal() || !self.state.commit() || !self.state.may_resize(Axis::Cols) {
             self.apply(cx, |_| {});
             return;
         }
         let (cols, range) = self.state.columns_to_fit();
-        let widths = self.fitted_widths(range, window);
-        let widths: Vec<(u32, f32)> = cols
-            .into_iter()
-            .filter_map(|col| Some((col, *widths.get(&col)?)))
-            .collect();
-        self.update(cx, |s| s.fit_col_widths(&widths));
+        let fitting = Fitting::new(&self.state, range);
+        self.go_on_fitting(cols, fitting, window, cx);
     }
 
     /// Fits the selected rows to their contents.
@@ -302,86 +421,46 @@ impl Workbook {
     /// once, and only the longest are shaped, so that a column of a
     /// million rows is fitted without shaping a million lines.
     pub(super) fn fitted_widths(&self, range: CellRange, window: &Window) -> BTreeMap<u32, f32> {
-        let mut advances = Advances::new();
-        let mut columns: BTreeMap<u32, Longest> = BTreeMap::new();
-        let book = &self.state.book;
-        let cells = Cells {
-            book,
-            sheet: self.state.sheet(),
-            formulas: self.state.show_formulas(),
-            zoom: self.state.zoom(),
-            headings: self
-                .state
-                .filters_on_sheet()
-                .iter()
-                .map(|(_, f)| f.range)
-                .collect(),
-        };
-        // Only this thread can measure characters: rows with one not
-        // measured yet are gone through again once it is.
-        let measure = |unknown: HashSet<(CellStyle, char)>, advances: &mut Advances| {
-            for (font, c) in unknown {
-                let mut buffer = [0; 4];
-                let width = styling::styled_text_width(window, c.encode_utf8(&mut buffer), &font);
-                advances.entry(font).or_default().insert(c, width);
-            }
-        };
-        let mut keep = |done: Vec<(u32, Longest)>| {
-            for (col, longest) in done {
-                let all = columns.entry(col).or_default();
-                all.extend(longest);
-                keep_longest(all);
-            }
-        };
-        // Cells whose look this thread works out: those in tables, or all
-        // of them on a sheet with conditional formats.
-        let conditional = !self.state.conditional_rules().is_empty();
-        let own: Vec<CellRange> = if conditional {
-            vec![range]
-        } else {
-            book.tables_on(cells.sheet)
-                .filter_map(|t| t.range.intersection(&range))
-                .collect()
-        };
-        for part in own {
-            for rows in blocks(part.start.row..part.end.row.saturating_add(1)) {
-                let look = |at| Some(self.state.style_at(at));
-                loop {
-                    match measure_block(&cells, part, &rows, &advances, &look) {
-                        Ok(done) => break keep(done.into_iter().collect()),
-                        Err(unknown) => measure(unknown, &mut advances),
-                    }
-                }
-            }
+        let mut fitting = Fitting::new(&self.state, range);
+        while !fitting.is_done() {
+            let unknown = fitting.pass(&self.state);
+            fitting.measure(unknown, window);
         }
-        if !conditional {
-            // The others on several threads: at first a few rows, for the
-            // fonts and most of the characters there are.
-            let end = range.end.row.saturating_add(1);
-            let first = end.min(range.start.row + 64);
-            for rows in [range.start.row..first, first..end] {
-                let mut todo = blocks(rows);
-                while !todo.is_empty() {
-                    let (done, again, unknown) = measure_rows(&cells, range, &todo, &advances);
-                    keep(done);
-                    measure(unknown, &mut advances);
-                    todo = again;
-                }
-            }
+        fitting.widths(window)
+    }
+
+    /// Goes on fitting `cols`, a pass at a time in the background: only
+    /// the window's thread can measure the characters each finds.
+    fn go_on_fitting(
+        &mut self,
+        cols: Vec<u32>,
+        mut fitting: Fitting,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if fitting.is_done() {
+            let widths = fitting.widths(window);
+            let widths: Vec<(u32, f32)> = cols
+                .into_iter()
+                .filter_map(|col| Some((col, *widths.get(&col)?)))
+                .collect();
+            self.apply(cx, |s| s.fit_col_widths(&widths));
+            return;
         }
-        columns
-            .into_iter()
-            .map(|(col, mut longest)| {
-                keep_longest(&mut longest);
-                let width = longest
-                    .iter()
-                    .map(|(_, text, font, room)| {
-                        styling::styled_text_width(window, text, font).ceil() + room
-                    })
-                    .fold(0., f32::max);
-                (col, width + crate::state::CELL_CHROME + 1.)
-            })
-            .collect()
+        let pass = move |s: &mut GridState| {
+            let unknown = fitting.pass(s);
+            (fitting, unknown)
+        };
+        self.work(
+            "Fitting the columns",
+            window,
+            cx,
+            pass,
+            |this, (mut fitting, unknown), window, cx| {
+                fitting.measure(unknown, window);
+                this.go_on_fitting(cols, fitting, window, cx);
+            },
+        );
     }
 
     fn open_size_dialog(&mut self, axis: Axis, window: &mut Window, cx: &mut Context<Self>) {

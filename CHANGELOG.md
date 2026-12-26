@@ -65,6 +65,34 @@ and their files can rely on.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-26
+
+The times are for a workbook of 1.4 million cells on an Apple M2.
+
+### Changed
+
+- Sorting takes 0.7 seconds where it took 1.4, and inserting or deleting a row
+  0.3 where it took 0.8: a formula that moves along with all it reads keeps its
+  value instead of being computed again.
+- Clearing takes 0.7 seconds where it took 3.6, pasting values 1.1 where it
+  took 3.4, moving cells by cut and paste 3.3 where it took 5.5, and undoing a
+  paste 0.7 where it took 2.9.
+- A fill can write five million cells, not one million, so a whole column can
+  be filled. A larger one says that it is too large, where it did nothing.
+
+### Fixed
+
+- Copying, cutting, pasting, filling, clearing, formatting, merging,
+  filtering, replacing all, removing duplicates, subtotals, text to columns,
+  refreshing PivotTables, fitting columns and calculating no longer freeze the
+  window in a large workbook: like sorting since 0.3.3, they run in the
+  background. Pasting a cut held the window for 5.5 seconds and now holds it
+  for 0.06.
+- Undoing the deletion of nearly everything in a large workbook froze the
+  window, as it was taken for a small one.
+- The sums in the status bar are worked out in the background for a large
+  selection.
+
 ## [0.3.3] - 2026-12-26
 
 ### Fixed
@@ -1588,7 +1616,8 @@ The first release candidate: everything to date.
 - A resaved workbook with a table header reference opens in Excel without
   repair.
 
-[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/rahadulx1/axcel/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/rahadulx1/axcel/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/rahadulx1/axcel/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/rahadulx1/axcel/compare/v0.3.0...v0.3.1

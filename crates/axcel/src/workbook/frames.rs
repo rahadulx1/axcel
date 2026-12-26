@@ -13,7 +13,14 @@ use std::time::{Duration, Instant};
 use axcel_core::CellRef;
 use gpui::{Action, Context, Window};
 
-use super::{DeleteRows, InsertColumns, InsertRows, SortDescending, Undo, Workbook};
+use super::calc::CalculateAll;
+use super::clipboard::PasteValues;
+use super::sizes::AutoFitColumnWidth;
+use super::styling::{ClearFormatting, ToggleBold};
+use super::{
+    ClearAll, Copy, Cut, Delete, DeleteRows, FillDown, FormatPercent, InsertColumns, InsertRows,
+    Paste, SortDescending, ToggleFilter, Undo, Workbook,
+};
 
 /// Frames per printed line.
 const REPORT_EVERY: u32 = 120;
@@ -68,34 +75,85 @@ const ASK_EVERY: Duration = Duration::from_millis(2);
 /// are drawn.
 const WATCH_AFTER: Duration = Duration::from_millis(500);
 
+/// Whether the commands are to be timed.
+pub(super) fn timing_commands() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("AXCEL_TIME_COMMANDS").is_some_and(|v| v == "1"))
+}
+
+/// What is selected as a timed command starts.
+#[derive(Debug, Clone, Copy)]
+enum On {
+    /// The second row's first cell.
+    Cell,
+    /// Every cell the sheet uses.
+    All,
+    /// A cell to the right of them all.
+    Beside,
+}
+
+/// The commands timed, in turn. Each works on what the one before left.
+fn timed_commands() -> Vec<(&'static str, On, Box<dyn Action>)> {
+    vec![
+        ("sort", On::Cell, Box::new(SortDescending)),
+        ("undo sort", On::Cell, Box::new(Undo)),
+        ("insert a row", On::Cell, Box::new(InsertRows)),
+        ("undo insert a row", On::Cell, Box::new(Undo)),
+        ("delete a row", On::Cell, Box::new(DeleteRows)),
+        ("undo delete a row", On::Cell, Box::new(Undo)),
+        ("insert a column", On::Cell, Box::new(InsertColumns)),
+        ("undo insert a column", On::Cell, Box::new(Undo)),
+        ("copy everything", On::All, Box::new(Copy)),
+        ("paste everything", On::Beside, Box::new(Paste)),
+        ("undo paste", On::Cell, Box::new(Undo)),
+        ("paste values", On::All, Box::new(PasteValues)),
+        ("undo paste values", On::Cell, Box::new(Undo)),
+        ("cut everything", On::All, Box::new(Cut)),
+        ("paste the cut", On::Beside, Box::new(Paste)),
+        ("undo the cut", On::Cell, Box::new(Undo)),
+        ("fill down", On::All, Box::new(FillDown)),
+        ("undo fill down", On::Cell, Box::new(Undo)),
+        ("bold everything", On::All, Box::new(ToggleBold)),
+        ("percent everywhere", On::All, Box::new(FormatPercent)),
+        ("clear formats", On::All, Box::new(ClearFormatting)),
+        ("delete contents", On::All, Box::new(Delete)),
+        ("undo delete contents", On::Cell, Box::new(Undo)),
+        ("clear everything", On::All, Box::new(ClearAll)),
+        ("undo clear", On::Cell, Box::new(Undo)),
+        ("fit the columns", On::All, Box::new(AutoFitColumnWidth)),
+        ("undo fit", On::Cell, Box::new(Undo)),
+        ("filter on", On::Cell, Box::new(ToggleFilter)),
+        ("calculate all", On::Cell, Box::new(CalculateAll)),
+    ]
+}
+
 impl Workbook {
+    fn select_for_timing(&mut self, on: On, cx: &mut Context<Self>) {
+        let used = self.state.book.used_range(self.state.sheet());
+        self.update(cx, |s| match (on, used) {
+            (On::All, Some(used)) => {
+                s.select(used.start, false);
+                s.select(used.end, true);
+            }
+            (On::Beside, Some(used)) => s.select(CellRef::new(0, used.end.col + 2), false),
+            _ => s.select(CellRef::new(1, 0), false),
+        });
+    }
+
     /// Times the commands once the file is read, if that was asked for.
     pub(super) fn time_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         static STARTED: std::sync::Once = std::sync::Once::new();
-        if self.loading.is_some()
-            || self.path.is_none()
-            || std::env::var_os("AXCEL_TIME_COMMANDS").is_none_or(|v| v != "1")
-        {
+        if self.loading.is_some() || self.path.is_none() || !timing_commands() {
             return;
         }
         STARTED.call_once(|| {
             let timer = cx.background_executor().clone();
             cx.spawn_in(window, async move |this, cx| {
                 timer.timer(WATCH_AFTER).await;
-                let commands: [(&str, Box<dyn Action>); 8] = [
-                    ("sort", Box::new(SortDescending)),
-                    ("undo sort", Box::new(Undo)),
-                    ("insert a row", Box::new(InsertRows)),
-                    ("undo insert a row", Box::new(Undo)),
-                    ("delete a row", Box::new(DeleteRows)),
-                    ("undo delete a row", Box::new(Undo)),
-                    ("insert a column", Box::new(InsertColumns)),
-                    ("undo insert a column", Box::new(Undo)),
-                ];
-                for (name, command) in commands {
+                for (name, on, command) in timed_commands() {
                     let start = Instant::now();
                     let run = this.update_in(cx, |wb, window, cx| {
-                        wb.update(cx, |s| s.select(CellRef::new(1, 0), false));
+                        wb.select_for_timing(on, cx);
                         window.focus(&wb.focus, cx);
                         // Not while this window is being changed.
                         window.defer(cx, move |window, cx| window.dispatch_action(command, cx));

@@ -1565,7 +1565,12 @@ impl Book {
     ) -> Vec<(SheetId, CellRef, CellInput)> {
         let mut previous = Vec::with_capacity(edits.len());
         let mut changed = Vec::with_capacity(edits.len());
-        // Copies written together join their runs together.
+        // Copies written over leave their runs together, and those written
+        // join theirs together.
+        self.leave_runs(edits.iter().map(|(sheet, at, _)| Addr {
+            sheet: *sheet,
+            at: *at,
+        }));
         self.joining = Some(Vec::new());
         for (sheet, at, input) in edits {
             if !self.contains_sheet(*sheet) {
@@ -1637,6 +1642,7 @@ impl Book {
             .into_iter()
             .map(|(at, _)| Addr { sheet, at })
             .collect();
+        self.leave_runs(cleared.iter().copied());
         for addr in &cleared {
             self.remove(*addr);
         }
@@ -2437,6 +2443,11 @@ impl Book {
         let readers = self.formulas_reading(sheet);
         let mut rewrites: FastMap<Addr, String> = FastMap::default();
         let mut slid: FastMap<CellRef, (i32, i32)> = FastMap::default();
+        // Formulas reading lines that move but neither worded anew nor
+        // sliding along with them block by block, such as `=SUM(A:A)`:
+        // what they read is no longer what it was.
+        let mut stirred: FastSet<Addr> = FastSet::default();
+        let keep_values = self.may_keep_values();
         for &addr in &readers {
             let cell = self.cell(addr).expect("formula cells exist");
             // References that all end before the edit read the same cells
@@ -2460,6 +2471,23 @@ impl Book {
                 if offset != c.offset {
                     slid.insert(addr.at, offset);
                 }
+                // Worded alike it may still read more or fewer lines, as
+                // `=SUM(A$1:A9)` does of lines moving inside its range.
+                let as_blocks = by != 0
+                    && c.tree.reads().iter().all(|read| {
+                        let at = |(r, c): (i32, i32)| read.at(r.into(), c.into());
+                        let (Some(was), Some(is)) = (at(c.offset), at(offset)) else {
+                            return false;
+                        };
+                        let lines = |r: CellRange| axis.of(r.end) - axis.of(r.start);
+                        read.sheet.is_some_and(|s| s != sheet)
+                            || axis.of(was.end) < first
+                            || lines(was) == 0
+                            || edits.len() == 1 && lines(was) == lines(is)
+                    });
+                if !as_blocks {
+                    stirred.insert(addr);
+                }
                 continue;
             }
             let input = cell.input();
@@ -2471,6 +2499,8 @@ impl Book {
             let text = formula::follow_lines(src, moves, &on_edited_sheet);
             if text != src {
                 rewrites.insert(addr, format!("={text}"));
+            } else {
+                stirred.insert(addr);
             }
         }
         for edit in edits {
@@ -2541,12 +2571,17 @@ impl Book {
         let spills_here = self.calc.spills.anchors_on(sheet).next().is_some();
         // Copies are relinked through their runs, not their references.
         type Deps = Vec<(SheetId, CellRange)>;
-        let mut moving: Vec<(CellRef, Option<Deps>)> = Vec::new();
+        let mut moving: Vec<(CellRef, Option<Deps>, bool)> = Vec::new();
         let mut values: Vec<CellRef> = Vec::new();
         if let Some(grid) = self.grid(sheet) {
             for (at, cell) in grid.cells.range(lines_from(axis, first)) {
                 match cell.formula() {
-                    Some(f) => moving.push((at, f.linked().map(<[_]>::to_vec))),
+                    Some(f) => {
+                        let addr = Addr { sheet, at };
+                        let keeps =
+                            keep_values && !stirred.contains(&addr) && self.keeps_value(addr, f);
+                        moving.push((at, f.linked().map(<[_]>::to_vec), keeps));
+                    }
                     None if spills_here => values.push(at),
                     None => {}
                 }
@@ -2572,7 +2607,7 @@ impl Book {
             self.calc.forget(addr);
             self.calc.spills.vacated(addr);
         }
-        for (at, deps) in &moving {
+        for (at, deps, _) in &moving {
             let addr = Addr { sheet, at: *at };
             match deps {
                 Some(deps) => self.unlink(addr, deps),
@@ -2581,7 +2616,7 @@ impl Book {
             self.calc.forget(addr);
         }
         if spills_here {
-            for at in moving.iter().map(|(at, _)| at).chain(&values) {
+            for at in moving.iter().map(|(at, _, _)| at).chain(&values) {
                 self.calc.spills.vacated(Addr { sheet, at: *at });
             }
         }
@@ -2617,15 +2652,17 @@ impl Book {
             }
         }
 
-        // Readers left in place still read cells that moved or went away.
+        // Readers left in place still read cells that moved or went away,
+        // or, reading only what comes before the edit, nothing new.
         let mut touched: Vec<Addr> = readers
             .iter()
             .filter(|a| !moved(a) && !rewrites.contains_key(*a))
+            .filter(|a| !keep_values || stirred.contains(*a))
             .copied()
             .collect();
         let mut rewritten = Vec::with_capacity(rewrites.len());
         let mut rejoin = Vec::new();
-        for (at, deps) in moving {
+        for (at, deps, keeps) in moving {
             let from = Addr { sheet, at };
             let Some(to) = moves.cell(at) else {
                 continue;
@@ -2637,6 +2674,8 @@ impl Book {
                         before.push((from, old));
                     }
                     rewritten.push(to);
+                    touched.push(to);
+                    continue;
                 }
                 (None, Some(deps)) => self.link(to, &deps),
                 (None, None) => {
@@ -2653,7 +2692,11 @@ impl Book {
                     }
                 }
             }
-            touched.push(to);
+            // One that moved with all it reads has its value already; what
+            // it reads being computed again would reach it all the same.
+            if !keeps {
+                touched.push(to);
+            }
         }
         for addr in in_place {
             let input = rewrites.remove(&addr).expect("listed above");

@@ -57,17 +57,17 @@ impl Workbook {
         .on_action(cx.listener(|this, _: &UngroupLines, window, cx| {
             this.group_command(true, window, cx);
         }))
-        .on_action(cx.listener(|this, _: &ShowDetail, _, cx| {
-            this.refusable(cx, |s| s.set_detail_shown(true));
+        .on_action(cx.listener(|this, _: &ShowDetail, window, cx| {
+            this.work_refusable("Grouping", window, cx, |s| s.set_detail_shown(true));
         }))
-        .on_action(cx.listener(|this, _: &HideDetail, _, cx| {
-            this.refusable(cx, |s| s.set_detail_shown(false));
+        .on_action(cx.listener(|this, _: &HideDetail, window, cx| {
+            this.work_refusable("Grouping", window, cx, |s| s.set_detail_shown(false));
         }))
-        .on_action(cx.listener(|this, _: &AutoOutline, _, cx| {
-            this.refusable(cx, |s| s.auto_outline());
+        .on_action(cx.listener(|this, _: &AutoOutline, window, cx| {
+            this.work_refusable("Grouping", window, cx, |s| s.auto_outline());
         }))
-        .on_action(cx.listener(|this, _: &ClearOutline, _, cx| {
-            this.refusable(cx, |s| s.clear_outline());
+        .on_action(cx.listener(|this, _: &ClearOutline, window, cx| {
+            this.work_refusable("Grouping", window, cx, |s| s.clear_outline());
         }))
         .on_action(cx.listener(|this, _: &ToggleOutlineSymbols, _, cx| {
             this.update(cx, |s| s.toggle_outline_symbols());

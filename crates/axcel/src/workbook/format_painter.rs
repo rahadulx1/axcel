@@ -5,9 +5,10 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Div, actions, prelude::*};
+use gpui::{Context, Div, Window, actions, prelude::*};
 
 use super::Workbook;
+use crate::state::GridState;
 
 actions!(axcel, [FormatPainter]);
 
@@ -30,9 +31,9 @@ impl Workbook {
 
     /// After cells were selected with the mouse: paints them when
     /// formats are picked up.
-    pub(super) fn paint_selection(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn paint_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.format_painter().is_some() {
-            self.refusable(cx, |s| s.paint_formats());
+            self.work_refusable("Formatting", window, cx, GridState::paint_formats);
         }
     }
 
@@ -66,10 +67,10 @@ mod tests {
     }
 
     /// Selects `cell` as a press and release of the mouse on it does.
-    fn click(wb: &mut Workbook, cell: CellRef, cx: &mut Context<Workbook>) {
+    fn click(wb: &mut Workbook, cell: CellRef, window: &mut Window, cx: &mut Context<Workbook>) {
         wb.update(cx, |s| s.click(cell, false));
         wb.drag = Drag::Cells;
-        wb.end_drag((false, false), cx);
+        wb.end_drag((false, false), window, cx);
     }
 
     #[gpui::test]
@@ -77,12 +78,12 @@ mod tests {
         let (wb, vcx) = open(cx);
         vcx.dispatch_action(FormatPainter);
         vcx.run_until_parked();
-        wb.update(vcx, |wb, cx| {
+        wb.update_in(vcx, |wb, window, cx| {
             assert!(wb.state.format_painter().is_some_and(|p| !p.locked));
-            click(wb, CellRef::new(2, 2), cx);
+            click(wb, CellRef::new(2, 2), window, cx);
             assert!(wb.state.style_at(CellRef::new(2, 2)).bold);
             assert!(wb.state.format_painter().is_none());
-            click(wb, CellRef::new(4, 4), cx);
+            click(wb, CellRef::new(4, 4), window, cx);
             assert!(!wb.state.style_at(CellRef::new(4, 4)).bold);
         });
     }
@@ -93,18 +94,18 @@ mod tests {
         vcx.dispatch_action(FormatPainter);
         vcx.dispatch_action(FormatPainter);
         vcx.run_until_parked();
-        wb.update(vcx, |wb, cx| {
+        wb.update_in(vcx, |wb, window, cx| {
             assert!(wb.state.format_painter().is_some_and(|p| p.locked));
-            click(wb, CellRef::new(2, 2), cx);
-            click(wb, CellRef::new(4, 4), cx);
+            click(wb, CellRef::new(2, 2), window, cx);
+            click(wb, CellRef::new(4, 4), window, cx);
             assert!(wb.state.style_at(CellRef::new(2, 2)).bold);
             assert!(wb.state.style_at(CellRef::new(4, 4)).bold);
         });
         vcx.simulate_keystrokes("escape");
         vcx.run_until_parked();
-        wb.update(vcx, |wb, cx| {
+        wb.update_in(vcx, |wb, window, cx| {
             assert!(wb.state.format_painter().is_none());
-            click(wb, CellRef::new(6, 6), cx);
+            click(wb, CellRef::new(6, 6), window, cx);
             assert!(!wb.state.style_at(CellRef::new(6, 6)).bold);
         });
     }

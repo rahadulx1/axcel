@@ -102,16 +102,35 @@ they run in the background (`workbook/working.rs`). Measured with
 
 `tools/perf/windows.ps1` measures the same on Windows.
 
+## Changed in 0.3.4
+
+The other commands that go over many cells run in the background too, and the
+commands themselves are faster: formulas that moved along with all they read
+keep their values, and formulas leave the run they share in one go
+(`Book::leave_runs`). 1.4 million cells on an Apple M2 with 8 GB, one run each:
+
+| Command | 0.3.3 | Frozen | 0.3.4 | Frozen |
+| --- | ---: | ---: | ---: | ---: |
+| Sort | 1,429 ms | 32 ms | 692 ms | 23 ms |
+| Insert a row | 785 ms | 46 ms | 322 ms | 24 ms |
+| Copy everything | 924 ms | 924 ms | 927 ms | 30 ms |
+| Paste it | 1,999 ms | 1,999 ms | 2,095 ms | 46 ms |
+| Undo it | 2,950 ms | 6 ms | 666 ms | 97 ms |
+| Paste values | 3,438 ms | 3,438 ms | 1,146 ms | 43 ms |
+| Paste a cut | 5,530 ms | 5,530 ms | 3,292 ms | 58 ms |
+| Delete contents | 3,644 ms | 3,644 ms | 749 ms | 20 ms |
+| Fit the columns | 198 ms | 198 ms | 203 ms | 24 ms |
+| Calculate all | 673 ms | 673 ms | 617 ms | 39 ms |
+
+With 7 million cells that Mac runs out of memory and swaps, so its times there
+vary several times over and are not given.
+
 ## Left to do, in this order
 
-1. **Large copies, pastes and fills off the drawing thread.** The book
-   is cheap to clone: `Workbook::work` runs a command on a clone in the
-   background and puts the result in when it is done.
-2. **Do not compute formulas that only moved.** Inserting a row recalculates
-   every formula below it (`touched` in `Book::shift_lines_as`). One that
-   moved together with all it reads has the same result. Those that ask where
-   they are (`ROW`, `COLUMN`, `CELL`, `OFFSET`, `INDIRECT`) and those reading a
-   range that grew must still be computed.
+1. **Enter on a cell that very many formulas read** still computes them on the
+   drawing thread, as do Find All and the count of matches.
+2. **Copying and pasting** take as long as before, though in the background.
+   A copy writes the text other programs paste, for every cell.
 3. **Read a sheet on two threads**: one inflating, one reading the XML
    (`Archive::stream`). Profile first: this pays only if inflating is a good
    part of the time.

@@ -2,7 +2,7 @@
 //! and what its numbers add up to, worked out once per selection and
 //! state of the sheet rather than on every frame.
 
-use axcel_core::{CellRange, CellValue, SheetId};
+use axcel_core::{Book, CellRange, CellValue, SheetId};
 
 use super::GridState;
 
@@ -27,12 +27,78 @@ pub struct SelectionStats {
 
 /// The statistics last worked out, and what they are of.
 #[derive(Debug, Default, Clone)]
-pub(super) struct StatsCache {
+pub struct StatsCache {
     key: Option<(u64, SheetId, CellRange)>,
     stats: Option<SelectionStats>,
 }
 
+impl SelectionStats {
+    /// Those of `selection`: a pass over its cells that hold something.
+    fn of(book: &Book, sheet: SheetId, selection: CellRange) -> Self {
+        let mut stats = Self {
+            count: 0,
+            numbers: 0,
+            sum: 0.,
+            min: f64::INFINITY,
+            max: f64::NEG_INFINITY,
+        };
+        // Cells come row by row.
+        let mut row = (u32::MAX, false);
+        let cols: std::collections::HashSet<u32> = book.hidden_cols(sheet).collect();
+        for (at, value) in book.values_in(sheet, selection) {
+            if row.0 != at.row {
+                row = (at.row, book.is_row_hidden(sheet, at.row));
+            }
+            if row.1 || cols.contains(&at.col) {
+                continue;
+            }
+            stats.count += 1;
+            if let CellValue::Number(n) = value {
+                stats.numbers += 1;
+                stats.sum += n;
+                stats.min = stats.min.min(*n);
+                stats.max = stats.max.max(*n);
+            }
+        }
+        stats
+    }
+}
+
+/// The statistics of a large selection, to be worked out away from the
+/// thread that draws.
+pub struct StatsWork {
+    book: Book,
+    key: (u64, SheetId, CellRange),
+}
+
+impl StatsWork {
+    /// Works them out, for [`GridState::take_stats`].
+    pub fn run(self) -> StatsCache {
+        let (_, sheet, selection) = self.key;
+        StatsCache {
+            key: Some(self.key),
+            stats: Some(SelectionStats::of(&self.book, sheet, selection)),
+        }
+    }
+}
+
 impl GridState {
+    /// What working out the selection's statistics takes: the book as it
+    /// is now, which is shared and not copied.
+    pub fn stats_work(&self) -> StatsWork {
+        StatsWork {
+            book: self.book.clone(),
+            key: self.stats_key(),
+        }
+    }
+
+    /// Keeps statistics worked out, if they are still the selection's.
+    pub fn take_stats(&mut self, stats: StatsCache) {
+        if stats.key == Some(self.stats_key()) {
+            *self.stats.borrow_mut() = stats;
+        }
+    }
+
     fn stats_key(&self) -> (u64, SheetId, CellRange) {
         (self.revision, self.sheet, self.selection())
     }
@@ -58,31 +124,7 @@ impl GridState {
         if let Some(stats) = self.known_selection_stats() {
             return stats;
         }
-        let mut stats = SelectionStats {
-            count: 0,
-            numbers: 0,
-            sum: 0.,
-            min: f64::INFINITY,
-            max: f64::NEG_INFINITY,
-        };
-        // Cells come row by row.
-        let mut row = (u32::MAX, false);
-        let cols: std::collections::HashSet<u32> = self.book.hidden_cols(self.sheet).collect();
-        for (at, value) in self.values_in(self.selection()) {
-            if row.0 != at.row {
-                row = (at.row, self.book.is_row_hidden(self.sheet, at.row));
-            }
-            if row.1 || cols.contains(&at.col) {
-                continue;
-            }
-            stats.count += 1;
-            if let CellValue::Number(n) = value {
-                stats.numbers += 1;
-                stats.sum += n;
-                stats.min = stats.min.min(*n);
-                stats.max = stats.max.max(*n);
-            }
-        }
+        let stats = SelectionStats::of(&self.book, self.sheet, self.selection());
         *self.stats.borrow_mut() = StatsCache {
             key: Some(self.stats_key()),
             stats: Some(stats),

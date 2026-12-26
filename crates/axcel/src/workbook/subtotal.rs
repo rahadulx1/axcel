@@ -8,6 +8,7 @@ use gpui::{prelude::*, px};
 use super::data_tools::{DataDialog, tick_list};
 use super::document::Notice;
 use super::{Cancel, Confirm, Workbook, dialog, dialog_field, widgets};
+use crate::state::GridState;
 
 actions!(axcel, [SubtotalDialog]);
 
@@ -165,28 +166,34 @@ impl Workbook {
         let Some(form) = self.subtotal_form().map(|d| d.clone()) else {
             return;
         };
-        let mut result = Ok(());
-        self.apply(cx, |s| {
-            result = if remove {
-                s.remove_subtotals(form.list)
+        let (list, subtotal) = (form.list, form.subtotal());
+        let run = move |s: &mut GridState| {
+            if remove {
+                s.remove_subtotals(list)
             } else {
-                s.subtotal(form.list, &form.subtotal())
-            };
-        });
-        match result {
-            Ok(()) => {
-                if !remove {
-                    self.data_ui.subtotal = Some(form);
-                }
-                self.close_data_dialog(window, cx);
+                s.subtotal(list, &subtotal)
             }
-            Err(e) => {
-                if let Some(d) = self.subtotal_form() {
-                    d.error = Some(e);
+        };
+        self.work(
+            "Subtotaling",
+            window,
+            cx,
+            run,
+            move |this, result, window, cx| match result {
+                Ok(()) => {
+                    if !remove {
+                        this.data_ui.subtotal = Some(form);
+                    }
+                    this.close_data_dialog(window, cx);
                 }
-                cx.notify();
-            }
-        }
+                Err(e) => {
+                    if let Some(d) = this.subtotal_form() {
+                        d.error = Some(e);
+                    }
+                    cx.notify();
+                }
+            },
+        );
     }
 
     pub(super) fn render_subtotal(

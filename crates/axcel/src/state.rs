@@ -133,8 +133,9 @@ pub const MAX_ZOOM: f32 = 4.;
 /// A width no line of text reaches, for measuring text that does not wrap.
 pub const UNWRAPPED_WIDTH: f32 = 1e6;
 
-/// Pastes that would write more cells than this paste once instead of tiling.
-const MAX_TILED_EDITS: u64 = 1_000_000;
+/// The most cells a fill writes: a few whole columns. Pastes that would
+/// write more paste once instead of tiling.
+const MAX_TILED_EDITS: u64 = 5_000_000;
 
 /// One undoable step.
 #[derive(Debug, Clone)]

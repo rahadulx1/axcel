@@ -9,6 +9,7 @@ use gpui::{prelude::*, px};
 use super::data_tools::{DataDialog, tick_list};
 use super::document::Notice;
 use super::{Cancel, Confirm, Workbook, dialog, dialog_field};
+use crate::state::GridState;
 
 actions!(axcel, [RemoveDuplicatesDialog]);
 
@@ -85,29 +86,33 @@ impl Workbook {
             .zip(&form.ticked)
             .filter_map(|(col, ticked)| ticked.then_some(col))
             .collect();
-        let mut result = Ok((0, 0));
-        self.apply(cx, |s| {
-            result = s.remove_duplicates(form.list, &columns, form.headed);
-        });
-        match result {
-            Ok((removed, remain)) => {
-                self.close_data_dialog(window, cx);
-                let message = if removed == 0 {
-                    "No duplicate values found.".to_owned()
-                } else {
-                    format!(
-                        "{removed} duplicate values found and removed; {remain} unique values \
+        let (list, headed) = (form.list, form.headed);
+        let remove = move |s: &mut GridState| s.remove_duplicates(list, &columns, headed);
+        self.work(
+            "Removing duplicates",
+            window,
+            cx,
+            remove,
+            |this, result, window, cx| match result {
+                Ok((removed, remain)) => {
+                    this.close_data_dialog(window, cx);
+                    let message = if removed == 0 {
+                        "No duplicate values found.".to_owned()
+                    } else {
+                        format!(
+                            "{removed} duplicate values found and removed; {remain} unique values \
                          remain. Note that counts may include empty cells, spaces, etc."
-                    )
-                };
-                let answer = window.prompt(PromptLevel::Info, &message, None, &["OK"], cx);
-                cx.spawn(async move |_, _| {
-                    let _ = answer.await;
-                })
-                .detach();
-            }
-            Err(e) => self.change_duplicates(cx, |d| d.error = Some(e)),
-        }
+                        )
+                    };
+                    let answer = window.prompt(PromptLevel::Info, &message, None, &["OK"], cx);
+                    cx.spawn(async move |_, _| {
+                        let _ = answer.await;
+                    })
+                    .detach();
+                }
+                Err(e) => this.change_duplicates(cx, |d| d.error = Some(e)),
+            },
+        );
     }
 
     pub(super) fn render_duplicates(

@@ -215,3 +215,115 @@ fn the_other_window_on_the_book_waits_and_follows(cx: &mut TestAppContext) {
     assert_eq!(shown(&other, vcx, "A2").as_deref(), Some("1"));
     other.read_with(vcx, |wb, _| assert_eq!(wb.state.undo_len(), 1));
 }
+
+fn select(wb: &Entity<Workbook>, vcx: &mut VisualTestContext, from: &str, to: &str) {
+    wb.update(vcx, |wb, cx| {
+        wb.apply(cx, |s| {
+            s.select(at(from), false);
+            s.select(at(to), true);
+        });
+    });
+}
+
+/// Runs `action`, which must go on in the background, to its end.
+fn in_background(
+    wb: &Entity<Workbook>,
+    vcx: &mut VisualTestContext,
+    what: &str,
+    action: impl gpui::Action,
+) {
+    // `dispatch_action` would let the background finish.
+    vcx.update(|window, cx| {
+        let focus = wb.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        let _ = window.draw(cx);
+        window.dispatch_action(action.boxed_clone(), cx);
+    });
+    let started = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = started.clone();
+    vcx.update(|_, cx| seen.set(wb.read(cx).is_working()));
+    vcx.run_until_parked();
+    assert!(started.get(), "{what} kept the window waiting");
+    assert!(!working(wb, vcx), "{what} did not end");
+}
+
+#[gpui::test]
+fn copying_pasting_and_clearing_large_ranges_leave_the_window_free(cx: &mut TestAppContext) {
+    use super::super::{ClearAll, Copy, Cut, Delete, Paste, Undo};
+    let (wb, vcx) = open(cx);
+    select(&wb, vcx, "A1", "B30000");
+    in_background(&wb, vcx, "copying", Copy);
+    select(&wb, vcx, "D1", "D1");
+    in_background(&wb, vcx, "pasting", Paste);
+    assert_eq!(shown(&wb, vcx, "E30000").as_deref(), Some("60000"));
+    in_background(&wb, vcx, "undoing", Undo);
+    assert_eq!(shown(&wb, vcx, "E30000"), None);
+    select(&wb, vcx, "A1", "B30000");
+    in_background(&wb, vcx, "cutting", Cut);
+    select(&wb, vcx, "D2", "D2");
+    in_background(&wb, vcx, "pasting the cut", Paste);
+    assert_eq!(shown(&wb, vcx, "A1"), None);
+    assert_eq!(shown(&wb, vcx, "E30001").as_deref(), Some("60000"));
+    in_background(&wb, vcx, "undoing the cut", Undo);
+    assert_eq!(shown(&wb, vcx, "B30000").as_deref(), Some("60000"));
+    // With nothing left, undoing has as much to bring back.
+    select(&wb, vcx, "A1", "B30000");
+    in_background(&wb, vcx, "deleting", Delete);
+    assert_eq!(wb.read_with(vcx, |wb, _| wb.state.cells_held()), 0);
+    in_background(&wb, vcx, "undoing the deletion", Undo);
+    assert_eq!(shown(&wb, vcx, "B30000").as_deref(), Some("60000"));
+    select(&wb, vcx, "A1", "B30000");
+    in_background(&wb, vcx, "clearing", ClearAll);
+    in_background(&wb, vcx, "undoing the clearing", Undo);
+    assert_eq!(shown(&wb, vcx, "A30000").as_deref(), Some("30000"));
+}
+
+#[gpui::test]
+fn a_large_fill_of_a_small_workbook_leaves_the_window_free(cx: &mut TestAppContext) {
+    use super::super::{FillDown, Undo};
+    let (wb, vcx) = open(cx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |wb, _| {
+            let mut book = Book::new();
+            let sheet = book.first_sheet();
+            book.set_input(sheet, at("A1"), "=ROW()").unwrap();
+            wb.state = GridState::new(book);
+            wb.most_held = 0;
+        });
+    });
+    select(&wb, vcx, "A1", "A60000");
+    in_background(&wb, vcx, "filling", FillDown);
+    assert_eq!(shown(&wb, vcx, "A60000").as_deref(), Some("60000"));
+    in_background(&wb, vcx, "undoing the fill", Undo);
+    assert_eq!(shown(&wb, vcx, "A60000"), None);
+}
+
+#[gpui::test]
+fn formatting_and_fitting_a_large_workbook_leave_the_window_free(cx: &mut TestAppContext) {
+    use super::super::sizes::AutoFitColumnWidth;
+    use super::super::styling::ToggleBold;
+    let (wb, vcx) = open(cx);
+    select(&wb, vcx, "A1", "B30000");
+    in_background(&wb, vcx, "formatting", ToggleBold);
+    assert!(wb.read_with(vcx, |wb, _| wb.state.style_at(at("B9")).bold));
+    let range = axcel_core::CellRange::new(at("A1"), at("B30000"));
+    let wanted = wb.update_in(vcx, |wb, window, _| wb.fitted_widths(range, window));
+    in_background(&wb, vcx, "fitting", AutoFitColumnWidth);
+    wb.read_with(vcx, |wb, _| {
+        assert_eq!(wb.state.undo_len(), 2);
+        for (col, width) in wanted {
+            assert!((wb.state.col_width(col) - width).abs() < 0.5, "{col}");
+        }
+    });
+}
+
+#[gpui::test]
+fn deleting_in_an_entry_is_done_at_once(cx: &mut TestAppContext) {
+    let (wb, vcx) = open(cx);
+    select(&wb, vcx, "A12", "A12");
+    wb.update(vcx, |wb, cx| wb.apply(cx, GridState::toggle_edit));
+    press(vcx, &["home", "delete"]);
+    assert!(!working(&wb, vcx));
+    press(vcx, &["enter"]);
+    assert_eq!(shown(&wb, vcx, "A12").as_deref(), Some("2"));
+}

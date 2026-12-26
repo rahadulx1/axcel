@@ -69,6 +69,14 @@ impl Run {
         }
     }
 
+    /// Which copy stands in `at`, one of the run's cells.
+    fn index_of(&self, at: CellRef) -> u32 {
+        match self.way {
+            Way::Down => at.row - self.first.row,
+            Way::Across => at.col - self.first.col,
+        }
+    }
+
     fn last(&self) -> CellRef {
         self.cell(self.len - 1)
     }
@@ -401,8 +409,40 @@ impl Book {
         let Some(id) = self.runs.holding(addr) else {
             return;
         };
+        let k = self.runs.runs[&id].index_of(addr.at);
+        self.leave_at(id, &[k]);
+    }
+
+    /// Takes the copies in `cells` out of their runs at once, as
+    /// [`Book::leave_run`] takes each: a run is linked again once for each
+    /// piece left of it, not once for each copy that leaves.
+    pub(super) fn leave_runs(&mut self, cells: impl Iterator<Item = Addr>) {
+        let mut leaving: FastMap<u32, Vec<u32>> = FastMap::default();
+        for addr in cells {
+            if let Some(id) = self.runs.holding(addr) {
+                let k = self.runs.runs[&id].index_of(addr.at);
+                leaving.entry(id).or_default().push(k);
+            }
+        }
+        let mut leaving: Vec<(u32, Vec<u32>)> = leaving.into_iter().collect();
+        leaving.sort_unstable_by_key(|(id, _)| *id);
+        for (id, mut gone) in leaving {
+            gone.sort_unstable();
+            gone.dedup();
+            self.leave_at(id, &gone);
+        }
+    }
+
+    /// Takes the `gone`th copies, in order, out of run `id`.
+    fn leave_at(&mut self, id: u32, gone: &[u32]) {
         let run = self.drop_run(id);
-        self.add_pieces(&run, |at| at == addr.at);
+        let mut start = 0;
+        for &k in gone.iter().chain([&run.len]) {
+            if start < k {
+                self.add_piece(&run, start, k);
+            }
+            start = k + 1;
+        }
     }
 
     /// Takes the copies on `sheet` in the cells `hit` picks out of their
@@ -438,17 +478,23 @@ impl Book {
             while k < run.len && !gone(run.cell(k)) {
                 k += 1;
             }
-            let (rows, cols) = run.offset_of(start);
-            self.add_run(Run {
-                tree: run.tree.clone(),
-                sheet: run.sheet,
-                way: run.way,
-                first: run.cell(start),
-                len: k - start,
-                offset: (rows as i32, cols as i32),
-                linked: Vec::new(),
-            });
+            self.add_piece(run, start, k);
         }
+    }
+
+    /// Adds the copies of a dropped run from the `start`th to before the
+    /// `end`th.
+    fn add_piece(&mut self, run: &Run, start: u32, end: u32) {
+        let (rows, cols) = run.offset_of(start);
+        self.add_run(Run {
+            tree: run.tree.clone(),
+            sheet: run.sheet,
+            way: run.way,
+            first: run.cell(start),
+            len: end - start,
+            offset: (rows as i32, cols as i32),
+            linked: Vec::new(),
+        });
     }
 
     /// Registers a run and what it reads.
@@ -517,6 +563,58 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The runs as they stand: where each starts, how long it is and what
+    /// is registered for it.
+    #[allow(clippy::type_complexity)]
+    fn runs(book: &Book) -> Vec<(CellRef, u32, Vec<(SheetId, CellRange)>)> {
+        let mut out: Vec<_> = book
+            .runs
+            .runs
+            .values()
+            .map(|r| (r.first, r.len, r.linked.clone()))
+            .collect();
+        out.sort_unstable_by_key(|(at, _, _)| *at);
+        out
+    }
+
+    #[test]
+    fn copies_leaving_together_leave_what_leaving_one_by_one_does() {
+        let mut book = Book::new();
+        let sheet = book.first_sheet();
+        let filled: Vec<(SheetId, CellRef, String)> = (0..40)
+            .flat_map(|row| {
+                let n = row + 1;
+                [
+                    (sheet, CellRef::new(row, 1), format!("=A{n}*2")),
+                    (sheet, CellRef::new(row, 2), format!("=SUM(A$1:A{n})")),
+                ]
+            })
+            .collect();
+        book.apply(&filled);
+        for gone in [
+            vec![0],
+            vec![39],
+            vec![7],
+            vec![3, 4, 5, 20],
+            vec![0, 1, 38, 39, 12, 12],
+            (0..40).collect(),
+        ] {
+            let cells = || {
+                gone.iter().map(|row| Addr {
+                    sheet,
+                    at: CellRef::new(*row, 1),
+                })
+            };
+            let (mut together, mut one_by_one) = (book.clone(), book.clone());
+            together.leave_runs(cells());
+            for cell in cells() {
+                one_by_one.leave_run(cell);
+            }
+            assert_eq!(runs(&together), runs(&one_by_one), "{gone:?}");
+            assert_eq!(together.dependents.len(), one_by_one.dependents.len());
+        }
+    }
 
     /// The copies a brute force over every `k` finds.
     fn by_hand(a: i64, ma: bool, b: i64, mb: bool, x: i64, len: i64) -> Vec<i64> {

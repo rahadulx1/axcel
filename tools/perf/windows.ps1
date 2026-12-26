@@ -150,7 +150,7 @@ if (-not $SkipApp) {
         $app, $null = Start-Axcel @("`"$file`"") $commands
         if (-not $app.WaitForExit(600000)) { throw 'The commands were not done in ten minutes' }
         $timed = @(Get-Content $commands | Where-Object { $_ -match '^command: ' })
-        if ($timed.Count -ne 8) { throw "Only $($timed.Count) of 8 commands were timed: see $commands" }
+        if ($timed.Count -ne 29) { throw "Only $($timed.Count) of 29 commands were timed: see $commands" }
         foreach ($line in $timed) {
             $name, $took, $held = ($line -replace '^command: ') -split "`t"
             $memory["$name (ms)"] = [double]::Parse($took, [Globalization.CultureInfo]::InvariantCulture)
