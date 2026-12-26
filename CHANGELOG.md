@@ -65,6 +65,11 @@ and their files can rely on.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-26
+
+Faster on Windows most of all. The times are for a workbook of 280,000 cells
+and 120,000 formulas on GitHub's Windows machines, before and after.
+
 ### Added
 
 - While a large file is read, a panel over the grid says so, with how much is
@@ -72,8 +77,12 @@ and their files can rely on.
 
 ### Changed
 
-- Opening large files, sorting, inserting rows and copying large ranges do
-  less work.
+- On Windows, opening takes 0.57 seconds where it took 0.79, sorting 0.35
+  where it took 0.50, inserting a row 0.16 where it took 0.24, and saving 0.79
+  where it took 0.96.
+- Opening takes less memory: 14% less there, and 19% less for 1.4 million
+  cells on a Mac.
+- Copying a large range takes less memory.
 
 ## [0.3.1] - 2026-12-26
 
@@ -1567,7 +1576,8 @@ The first release candidate: everything to date.
 - A resaved workbook with a table header reference opens in Excel without
   repair.
 
-[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/rahadulx1/axcel/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/rahadulx1/axcel/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/rahadulx1/axcel/releases/tag/v0.3.0
 [0.2.0]: https://github.com/RAGTUX-COM/ZCEL/compare/v0.1.0...v0.2.0
