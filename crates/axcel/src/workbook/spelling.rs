@@ -391,10 +391,7 @@ mod tests {
             })
         };
         vcx.simulate_keystrokes("f7");
-        if asked(vcx).as_deref() != Some("teh") {
-            // A machine whose language has no dictionary finds nothing.
-            return;
-        }
+        assert_eq!(asked(vcx).as_deref(), Some("teh"));
         let set = |vcx: &mut gpui::VisualTestContext, to: &str| {
             wb.update(vcx, |wb, _| {
                 if let Some(Form::Spelling(d)) = &mut wb.forms.dialog {

@@ -47,12 +47,25 @@ mod system {
 
         pub fn misspelt(&self, text: &str) -> Vec<Range<usize>> {
             let string = NSString::from_str(text);
+            // Left to itself it guesses the language of each text, and
+            // what is misspelt is a word in some language: "teh" is.
+            let language = self.checker.language();
             let mut out = Vec::new();
             let mut from = 0;
             loop {
-                let found = self.checker.checkSpellingOfString_startingAt(&string, from);
-                // It goes round to the start once the end is reached.
-                if found.length == 0 || (found.location as isize) < from {
+                // SAFETY: the word count is not asked for.
+                let found = unsafe {
+                    self.checker
+                        .checkSpellingOfString_startingAt_language_wrap_inSpellDocumentWithTag_wordCount(
+                            &string,
+                            from,
+                            Some(&language),
+                            false,
+                            self.document,
+                            std::ptr::null_mut(),
+                        )
+                };
+                if found.length == 0 {
                     return out;
                 }
                 out.push(bytes(text, found.location, found.length));
@@ -67,7 +80,7 @@ mod system {
                 .guessesForWordRange_inString_language_inSpellDocumentWithTag(
                     range,
                     &string,
-                    None,
+                    Some(&self.checker.language()),
                     self.document,
                 )
                 .map(|guesses| guesses.iter().map(|g| g.to_string()).collect())
