@@ -1001,6 +1001,50 @@ mod tests {
         assert_eq!(input(&wb, vcx, "D3"), "5");
     }
 
+    /// F3 lists the names there are: the arrows choose one and Enter puts
+    /// it in the cell, or in the formula being typed.
+    #[gpui::test]
+    fn f3_lists_the_names_and_pastes_the_one_chosen(cx: &mut TestAppContext) {
+        let (wb, vcx) = open(TABLE, cx);
+        wb.update(vcx, |wb, _| {
+            wb.state.define_name("Alpha", None, "Sheet1!$B$2").unwrap();
+            wb.state.define_name("Beta", None, "Sheet1!$B$3").unwrap();
+        });
+        go(&wb, vcx, "D2");
+        press(vcx, "f3");
+        assert!(wb.read_with(vcx, |wb, _| wb.is_modal()), "the list is up");
+        press(vcx, "escape");
+        assert!(!wb.read_with(vcx, |wb, _| wb.is_modal()));
+        assert_eq!(input(&wb, vcx, "D2"), "");
+        press(vcx, "f3 down enter");
+        press(vcx, "enter");
+        assert_eq!(input(&wb, vcx, "D2"), "=Beta");
+        go(&wb, vcx, "D3");
+        vcx.simulate_input("=1+");
+        press(vcx, "f3 enter");
+        press(vcx, "enter");
+        assert_eq!(input(&wb, vcx, "D3"), "=1+Alpha");
+    }
+
+    /// Ctrl+Backspace scrolls back to the active cell and changes nothing.
+    #[gpui::test]
+    fn ctrl_backspace_brings_the_active_cell_back(cx: &mut TestAppContext) {
+        let (wb, vcx) = open(TABLE, cx);
+        go(&wb, vcx, "A2");
+        let steps = wb.update(vcx, |wb, _| {
+            wb.state.scroll_to(axcel_core::Axis::Rows, 5000);
+            wb.state.scroll_to(axcel_core::Axis::Cols, 40);
+            assert!(wb.state.origin().row > 1000);
+            wb.state.undo_len()
+        });
+        press(vcx, "ctrl-backspace");
+        wb.read_with(vcx, |wb, _| {
+            assert!(wb.state.origin().row <= 1 && wb.state.origin().col == 0);
+            assert_eq!(wb.state.undo_len(), steps);
+        });
+        assert_eq!(input(&wb, vcx, "A2"), "pen");
+    }
+
     #[gpui::test]
     fn insert_and_delete_ask_what_to_move(cx: &mut TestAppContext) {
         let (wb, vcx) = open(TABLE, cx);

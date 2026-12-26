@@ -573,6 +573,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hmac",
  "image",
+ "libmimalloc-sys",
  "mimalloc",
  "quick-xml 0.42.0",
  "rust_xlsxwriter",

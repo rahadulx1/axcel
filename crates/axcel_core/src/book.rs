@@ -2256,6 +2256,7 @@ impl Book {
 
     /// Makes `edits` one after another, or none of them: in one pass over
     /// the sheet when they are of rows and in order, however many they are.
+    /// Lines put in look as the line before them does, as in Excel.
     /// Returns what [`Book::undo_lines_together`] takes, the last first.
     pub fn edit_lines_together(
         &mut self,
@@ -2268,8 +2269,12 @@ impl Book {
         };
         let mut undo = Vec::with_capacity(passes.len());
         for pass in passes {
+            let made: Vec<LineEdit> = pass.iter().filter(|e| e.insert).copied().collect();
             match self.edit_runs(sheet, pass) {
-                Ok(step) => undo.push(step),
+                Ok(step) => {
+                    undo.push(step);
+                    self.format_as_before(sheet, &made);
+                }
                 Err(e) => {
                     undo.reverse();
                     self.undo_lines_together(undo);
@@ -2279,6 +2284,90 @@ impl Book {
         }
         undo.reverse();
         Ok(undo)
+    }
+
+    /// Gives the lines `made` put in, in order, the look of the line before
+    /// them: its formats and styles, and its height or width when one was
+    /// set. Undoing the insertion takes them away with the lines.
+    fn format_as_before(&mut self, sheet: SheetId, made: &[LineEdit]) {
+        let Some(axis) = made.first().map(|e| e.axis) else {
+            return;
+        };
+        let Some(grid) = self.grid_mut(sheet) else {
+            return;
+        };
+        // The line before, and the last of those put in after it.
+        let new: Vec<(u32, u32)> = made
+            .iter()
+            .filter_map(|e| Some((e.start.checked_sub(1)?, e.start + e.count - 1)))
+            .collect();
+        let grown = |range: CellRange| {
+            new.iter().fold(range, |mut range, (before, last)| {
+                // One that goes on past the new lines covers them already.
+                if axis.of(range.end) == *before {
+                    range.end = axis.with(range.end, *last);
+                }
+                range
+            })
+        };
+        if grid.formats.iter().any(|(r, _)| grown(*r) != *r) {
+            grid.formats = std::mem::take(&mut grid.formats)
+                .into_iter()
+                .map(|(range, format)| (grown(range), format))
+                .collect();
+        }
+        if grid.styles.iter().any(|(r, _)| grown(*r) != *r) {
+            grid.styles = std::mem::take(&mut grid.styles)
+                .into_iter()
+                .map(|(range, patch)| (grown(range), patch))
+                .collect();
+        }
+        // In order, so lines put in after new ones take their look.
+        for (before, last) in new {
+            let lines = before + 1..=last;
+            let here = |at: &CellRef| axis.of(*at) == before;
+            let formats: Vec<_> = grid
+                .cell_formats
+                .iter()
+                .filter(|(at, _)| here(at))
+                .map(|(at, f)| (*at, f.clone()))
+                .collect();
+            let styles: Vec<_> = grid
+                .cell_styles
+                .iter()
+                .filter(|(at, _)| here(at))
+                .map(|(at, s)| (*at, *s))
+                .collect();
+            for line in lines.clone() {
+                let formats = formats.iter().cloned();
+                grid.cell_formats
+                    .extend(formats.map(|(at, f)| (axis.with(at, line), f)));
+                let styles = styles.iter().copied();
+                grid.cell_styles
+                    .extend(styles.map(|(at, s)| (axis.with(at, line), s)));
+            }
+            let of_lines = match axis {
+                Axis::Rows => &mut grid.row_styles,
+                Axis::Cols => &mut grid.col_styles,
+            };
+            if let Some(style) = of_lines.get(&before).copied() {
+                of_lines.extend(lines.clone().map(|line| (line, style)));
+            }
+            match axis {
+                Axis::Rows => {
+                    if let Some(height) = grid.row_heights.get(&before).filter(|h| h.custom) {
+                        let height = *height;
+                        grid.row_heights.extend(lines.map(|line| (line, height)));
+                    }
+                }
+                Axis::Cols => {
+                    if let Some(width) = grid.col_widths.get(&before).cloned() {
+                        let widths = lines.map(|line| (line, width.clone()));
+                        grid.col_widths.extend(widths);
+                    }
+                }
+            }
+        }
     }
 
     /// Reverses a [`Book::edit_lines_together`], returning the edits it
