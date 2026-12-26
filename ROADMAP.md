@@ -1,5 +1,9 @@
 # axcel roadmap
 
+> This is ZCEL's roadmap and work log, kept from before the fork. Paths to its
+> own servers and releases do not apply to Axcel; what Axcel changed is in the
+> [changelog](CHANGELOG.md).
+
 axcel aims to be a spreadsheet that feels instant and that people can trust
 with their existing Excel files. This document turns that aim into ordered
 milestones. It was assembled on 2026-11-08 from a code survey of all three
