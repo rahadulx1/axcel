@@ -180,6 +180,72 @@ impl Book {
         edit
     }
 
+    /// Puts `layers` over what the sheet has: ranges with no cell in common,
+    /// none of which hides an older layer. [`Book::set_style`] looks
+    /// through the older ones for each it lays.
+    pub(crate) fn lay_styles_apart(
+        &mut self,
+        sheet: SheetId,
+        layers: Vec<(CellRange, StylePatch)>,
+    ) {
+        if let Some(grid) = self.grid_mut(sheet)
+            && !layers.is_empty()
+        {
+            grid.styles.extend(layers);
+            self.appearance_changed();
+        }
+    }
+
+    /// The same of number formats ([`Book::set_format`]).
+    pub(crate) fn lay_formats_apart(
+        &mut self,
+        sheet: SheetId,
+        layers: Vec<(CellRange, crate::NumberFormat)>,
+    ) {
+        if let Some(grid) = self.grid_mut(sheet)
+            && !layers.is_empty()
+        {
+            grid.formats.extend(layers);
+            self.appearance_changed();
+        }
+    }
+
+    /// The rows of `range` whose cells may look otherwise than those of the
+    /// row above, in order, the first row always.
+    pub(crate) fn rows_of_new_looks(&self, sheet: SheetId, range: CellRange) -> Vec<u32> {
+        let all = range.start.row..=range.end.row;
+        let Some(grid) = self.grid(sheet) else {
+            return vec![range.start.row];
+        };
+        // Looking through the cells is no shorter for a few rows.
+        let own = grid.cell_styles.len() + grid.cell_formats.len();
+        if u64::from(range.rows()) * u64::from(range.cols()) <= own as u64 {
+            return all.collect();
+        }
+        let mut rows = vec![range.start.row];
+        let layers = grid.styles.iter().map(|(r, _)| r);
+        for r in layers.chain(grid.formats.iter().map(|(r, _)| r)) {
+            if r.intersection(&range).is_some() {
+                rows.extend([r.start.row, r.end.row + 1]);
+            }
+        }
+        let cells = grid.cell_styles.iter().map(|(at, _)| at);
+        for at in cells.chain(grid.cell_formats.keys()) {
+            if range.contains(*at) {
+                rows.extend([at.row, at.row + 1]);
+            }
+        }
+        rows.extend(
+            grid.row_styles
+                .range(all.clone())
+                .flat_map(|(r, _)| [*r, r + 1]),
+        );
+        rows.retain(|r| all.contains(r));
+        rows.sort_unstable();
+        rows.dedup();
+        rows
+    }
+
     /// [`Book::set_style`] without working out again the formulas that
     /// read how cells look: the caller does, once for all it lays.
     pub(super) fn lay_style(
