@@ -329,6 +329,7 @@ mod h_scroll;
 mod insert_chart;
 mod keyboard;
 mod links;
+mod loading;
 mod menu;
 mod merges;
 mod more_colors;
@@ -680,6 +681,8 @@ pub struct Workbook {
     saved_revision: u64,
     /// The file being read into this window, while it loads.
     loading: Option<PathBuf>,
+    /// What the window shows meanwhile (see `loading.rs`).
+    loading_ui: loading::LoadingUi,
     /// The book is being written to its file.
     saving: bool,
     /// When the file was last written, as far as this window knows, to
@@ -852,6 +855,7 @@ impl Workbook {
             path,
             saved_revision: 0,
             loading: None,
+            loading_ui: loading::LoadingUi::default(),
             saving: false,
             file_modified: None,
             watcher: None,
@@ -3500,6 +3504,8 @@ impl Workbook {
     /// The bars under the formula bar, the sheet tabs, and the popups of
     /// filters, validation and formulas.
     fn render_bars(&mut self, l: &mut Layers, window: &mut Window, cx: &mut Context<Self>) {
+        // First, so that whatever else pops up is over it.
+        l.over.extend(layer(|| self.render_loading()));
         // Find and Replace and Insert Hyperlink float over the grid, drawn
         // above the menus (`render_shell`).
         entering(

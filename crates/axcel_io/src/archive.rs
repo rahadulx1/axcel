@@ -16,8 +16,8 @@ use std::rc::Rc;
 
 use zip::ZipArchive;
 
-use crate::Error;
 use crate::layout::elements;
+use crate::{Error, Progress};
 
 /// Most entries a package may have. A workbook has a part per sheet,
 /// drawing, chart, table and comment list and a few more for the book;
@@ -91,8 +91,11 @@ pub(crate) struct Archive {
     /// Worksheets whose cells were read already, as they are without the
     /// rows of their `<sheetData>`, which is all the other readers need.
     skeletons: RefCell<HashMap<String, Rc<str>>>,
-    /// Bytes inflated so far.
+    /// Bytes inflated so far, of those the entries declare together, and
+    /// who is told.
     inflated: Cell<u64>,
+    declared: u64,
+    progress: Progress,
     /// The first limit an entry went past while inflating.
     exceeded: RefCell<Option<PackageLimit>>,
     sheets: OnceCell<Option<Vec<(String, String)>>>,
@@ -107,7 +110,7 @@ impl Archive {
     pub(crate) fn from_bytes(bytes: Vec<u8>) -> Result<Self, Error> {
         let zip = ZipArchive::new(Cursor::new(bytes))
             .map_err(|e| Error::from(calamine::Error::Xlsx(calamine::XlsxError::Zip(e))))?;
-        check_declared(&zip)?;
+        let declared = check_declared(&zip)?;
         let folded = zip
             .file_names()
             .enumerate()
@@ -119,9 +122,21 @@ impl Archive {
             texts: RefCell::default(),
             skeletons: RefCell::default(),
             inflated: Cell::new(0),
+            declared,
+            progress: Progress::default(),
             exceeded: RefCell::new(None),
             sheets: OnceCell::new(),
         })
+    }
+
+    /// Has `progress` told how much is inflated from here on.
+    pub(crate) fn reporting(mut self, progress: &Progress) -> Self {
+        self.progress = progress.clone();
+        self
+    }
+
+    pub(crate) fn progress(&self) -> &Progress {
+        &self.progress
     }
 
     /// Fails if an entry went past a limit while inflating. Readers that
@@ -250,8 +265,8 @@ fn fold(name: &str) -> String {
 }
 
 /// Refuses an archive whose declared entries go past the limits, before
-/// anything is inflated.
-pub(crate) fn check_declared<R: Read + std::io::Seek>(zip: &ZipArchive<R>) -> Result<(), Error> {
+/// anything is inflated. Returns how many bytes they declare together.
+pub(crate) fn check_declared<R: Read + std::io::Seek>(zip: &ZipArchive<R>) -> Result<u64, Error> {
     if zip.len() > MAX_ENTRIES {
         return Err(Error::PackageTooLarge(PackageLimit::Entries(zip.len())));
     }
@@ -270,13 +285,13 @@ pub(crate) fn check_declared<R: Read + std::io::Seek>(zip: &ZipArchive<R>) -> Re
             return Err(Error::PackageTooLarge(PackageLimit::Ratio(name)));
         }
     }
-    Ok(())
+    Ok(total)
 }
 
 /// Checks the zip archive in `bytes`, if it is one, against the limits.
 pub(crate) fn check_bytes(bytes: &[u8]) -> Result<(), Error> {
     match ZipArchive::new(Cursor::new(bytes)) {
-        Ok(zip) => check_declared(&zip),
+        Ok(zip) => check_declared(&zip).map(|_| ()),
         Err(_) => Ok(()),
     }
 }
@@ -313,6 +328,7 @@ impl<R: Read> Read for Limited<'_, R> {
         self.read += added;
         let total = self.archive.inflated.get() + added;
         self.archive.inflated.set(total);
+        self.archive.progress.read(total, self.archive.declared);
         if self.read > self.declared {
             return Err(self
                 .archive
