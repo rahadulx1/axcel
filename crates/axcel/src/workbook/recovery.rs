@@ -211,6 +211,8 @@ impl Workbook {
                     .map_or_else(String::new, |p| p.display().to_string());
                 let _ = std::fs::write(meta_path(&copy), meta);
                 let _ = axcel_io::save_as(&book, sheet, &copy, source.as_deref());
+                drop(book);
+                crate::allocator::give_back();
             })
             .detach();
     }

@@ -1,6 +1,7 @@
 // A release build on Windows is a GUI app: no console window opens with it.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod allocator;
 mod icons;
 mod ribbon;
 #[cfg(windows)]
@@ -15,8 +16,9 @@ use gpui::App;
 
 use workbook::Quit;
 
-/// Windows' own is slow with many small allocations.
-#[cfg(windows)]
+/// Windows' own is slow with many small allocations, and the Mac's keeps
+/// more memory and opens large files slower.
+#[cfg(any(windows, target_os = "macos"))]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

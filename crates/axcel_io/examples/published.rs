@@ -12,7 +12,7 @@ use axcel_core::{
 };
 
 /// As the app has it (`crates/axcel/src/main.rs`).
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

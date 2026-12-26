@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::entry::EntryLocale;
 use crate::formula::{self, BinaryOp, CellSource, Expr, FormulaError, UnaryOp};
 use crate::panes::Frozen;
+use crate::threads::{in_parts, joined, thread_count};
 use crate::{
     Axis, CellRange, CellRef, CellValue, DateSystem, Direction, LineEdit, LineRuns, LinesError,
     LinesMap, MAX_COLS, MAX_ROWS, NumberFormat, SheetId,
@@ -781,6 +782,22 @@ impl Default for Book {
         Self::new()
     }
 }
+
+/// What lines moving does to a formula that reads the sheet: nothing, or
+/// some of these.
+#[derive(Default)]
+struct Follow {
+    /// A copy moves along with what it reads, to this distance from its
+    /// tree's formula.
+    slid: Option<(i32, i32)>,
+    /// What it reads is no longer what it was, in the same words.
+    stirred: bool,
+    /// It is worded anew.
+    text: Option<String>,
+}
+
+/// How many formulas a thread looks at in one go.
+const READERS_AT_ONCE: usize = 4096;
 
 impl Book {
     /// Puts `other`, this book with some step more or fewer, in this one's
@@ -2475,7 +2492,7 @@ impl Book {
         &mut self,
         sheet: SheetId,
         edits: &[LineEdit],
-        moves: &impl LinesMap,
+        moves: &(impl LinesMap + Sync),
     ) -> (Vec<(Addr, Cell)>, Vec<Addr>) {
         let (axis, first) = (moves.axis(), moves.first());
         let readers = self.formulas_reading(sheet);
@@ -2486,7 +2503,8 @@ impl Book {
         // what they read is no longer what it was.
         let mut stirred: FastSet<Addr> = FastSet::default();
         let keep_values = self.may_keep_values();
-        for &addr in &readers {
+        let follow = |addr: Addr| {
+            let mut follow = Follow::default();
             let cell = self.cell(addr).expect("formula cells exist");
             // References that all end before the edit read the same cells
             // afterwards, in the same words.
@@ -2496,7 +2514,7 @@ impl Book {
                     .any(|(s, r)| *s == sheet && axis.of(r.start).max(axis.of(r.end)) >= first)
             });
             if !reaches {
-                continue;
+                return follow;
             }
             // A copy that moves along with all it reads, as most of a filled
             // column does, stays a copy: a million texts need no rewriting.
@@ -2506,9 +2524,7 @@ impl Book {
                 && let by = to as i32 - axis.of(addr.at) as i32
                 && let Some(offset) = c.tree.slides(c.offset, addr.sheet, sheet, moves, by)
             {
-                if offset != c.offset {
-                    slid.insert(addr.at, offset);
-                }
+                follow.slid = (offset != c.offset).then_some(offset);
                 // Worded alike it may still read more or fewer lines, as
                 // `=SUM(A$1:A9)` does of lines moving inside its range.
                 let as_blocks = by != 0
@@ -2523,10 +2539,8 @@ impl Book {
                             || lines(was) == 0
                             || edits.len() == 1 && lines(was) == lines(is)
                     });
-                if !as_blocks {
-                    stirred.insert(addr);
-                }
-                continue;
+                follow.stirred = !as_blocks;
+                return follow;
             }
             let input = cell.input();
             let src = input.strip_prefix('=').unwrap_or(&input);
@@ -2536,9 +2550,26 @@ impl Book {
             };
             let text = formula::follow_lines(src, moves, &on_edited_sheet);
             if text != src {
-                rewrites.insert(addr, format!("={text}"));
+                follow.text = Some(format!("={text}"));
             } else {
+                follow.stirred = true;
+            }
+            follow
+        };
+        // Each formula is looked at by itself, a million of them on
+        // several threads.
+        let followed = in_parts(&readers, READERS_AT_ONCE, thread_count(), |readers| {
+            readers.iter().map(|addr| follow(*addr)).collect()
+        });
+        for (&addr, follow) in readers.iter().zip(joined(followed)) {
+            if let Some(offset) = follow.slid {
+                slid.insert(addr.at, offset);
+            }
+            if follow.stirred {
                 stirred.insert(addr);
+            }
+            if let Some(text) = follow.text {
+                rewrites.insert(addr, text);
             }
         }
         for edit in edits {
