@@ -23,7 +23,8 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use super::deps::FastMap;
-use super::{Addr, Book, Content, Formula};
+use super::held::HeldCell;
+use super::{Addr, Book, CellInput, Content, Formula};
 use crate::formula::{self, Evaluation, Expr, SharedTree};
 use crate::{CellRange, CellRef, CellValue, SheetId};
 
@@ -101,8 +102,10 @@ pub struct PlainCopies {
 struct Above {
     row: u32,
     text: String,
+    /// The caller's number for it.
+    index: usize,
     /// Made once a second formula looks like the first.
-    tree: Option<SharedTree>,
+    tree: Option<Arc<SharedTree>>,
     /// How many trees were made for nothing.
     missed: u8,
 }
@@ -112,36 +115,58 @@ struct Above {
 const MISSES: u8 = 4;
 
 impl PlainCopies {
-    /// Whether `src` in `at` is a copy of a formula above noted as plain
-    /// that reads single cells only, and so is plain too.
-    pub fn is_copy(&self, at: CellRef, src: &str) -> bool {
-        let Some(above) = self.columns.get(&at.col) else {
-            return false;
-        };
+    /// When `src` in `at` is a copy of a formula above noted as plain
+    /// that reads single cells only, and so is plain too, that copy.
+    pub fn copy(&self, at: CellRef, src: &str) -> Option<CellInput> {
+        let above = self.columns.get(&at.col)?;
         let rows = i64::from(at.row) - i64::from(above.row);
-        above
-            .tree
-            .as_ref()
-            .is_some_and(|t| t.text_at(rows, 0).as_deref() == Some(src))
+        let tree = above.tree.as_ref()?;
+        (tree.text_at(rows, 0).as_deref() == Some(src))
+            .then(|| HeldCell::of(tree, (rows, 0)))
+            .flatten()
+            .map(CellInput::Held)
     }
 
     /// Notes a formula found to be plain: one the book reads as it stands
     /// ([`Book::check_formula`]), the same before dynamic arrays as since
-    /// ([`Book::legacy_formula`]).
-    pub fn note(&mut self, book: &Book, at: CellRef, src: &str) {
+    /// ([`Book::legacy_formula`]). `index` is the caller's number for it.
+    /// Gives the inputs to have instead of text, by number: this formula
+    /// and the one above, when that is a copy of it.
+    pub fn note(
+        &mut self,
+        book: &Book,
+        at: CellRef,
+        src: &str,
+        index: usize,
+    ) -> Vec<(usize, CellInput)> {
         let old = self.columns.get(&at.col);
         let missed = old.map_or(0, |o| o.missed + u8::from(o.tree.is_some()));
         let tree = old
             .filter(|o| missed < MISSES && formula::may_be_copy(&o.text, src))
             .and_then(|_| SharedTree::new(src, &|name| book.sheet_by_name(name)))
-            .filter(SharedTree::reads_single_cells);
+            .filter(SharedTree::reads_single_cells)
+            .filter(|t| t.text_at(0, 0).as_deref() == Some(src))
+            .map(Arc::new);
+        let mut inputs = Vec::new();
+        if let (Some(tree), Some(old)) = (&tree, old) {
+            let rows = i64::from(old.row) - i64::from(at.row);
+            let above = tree.text_at(rows, 0).as_deref() == Some(old.text.as_str());
+            let copies = [(index, 0)]
+                .into_iter()
+                .chain(above.then_some((old.index, rows)));
+            inputs.extend(copies.filter_map(|(index, rows)| {
+                Some((index, CellInput::Held(HeldCell::of(tree, (rows, 0))?)))
+            }));
+        }
         let above = Above {
             row: at.row,
             text: src.to_owned(),
+            index,
             tree,
             missed: missed.min(MISSES),
         };
         self.columns.insert(at.col, above);
+        inputs
     }
 }
 

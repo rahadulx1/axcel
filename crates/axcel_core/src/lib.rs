@@ -49,6 +49,7 @@ pub use book::{
 };
 pub use book::{PasswordHash, ProtectedRange, SPIN_COUNT, SheetProtection, WorkbookProtection};
 
+pub use book::Original;
 pub use book::PlainCopies;
 pub use book::{AdvancedFilter, AdvancedFilterError, AdvancedFilterUndo, FlashFillError};
 pub use book::{

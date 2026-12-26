@@ -27,11 +27,16 @@ impl HeldCell {
 
     /// This formula `offset` from the one its tree was made from.
     fn at(copy: &Copied, offset: (i64, i64)) -> Option<Self> {
+        Self::of(&copy.tree, offset)
+    }
+
+    /// The copy `offset` from the formula `tree` was made from.
+    pub(super) fn of(tree: &Arc<SharedTree>, offset: (i64, i64)) -> Option<Self> {
         let (rows, cols) = offset;
-        copy.tree.stays_at(rows, cols).then(|| {
+        tree.stays_at(rows, cols).then(|| {
             Self(Cell {
                 content: Content::Copy(Box::new(Copied {
-                    tree: copy.tree.clone(),
+                    tree: tree.clone(),
                     offset: (rows as i32, cols as i32),
                     value: CellValue::Number(0.),
                     deps: None,
