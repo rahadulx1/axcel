@@ -4,7 +4,7 @@
 //! actually read, so formulas run after the cells they read, and where
 //! array results spill.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -365,7 +365,14 @@ impl Book {
     /// the column left of its results, and is read by whatever reads any
     /// of its result cells.
     fn readers_of(&self, cell: Addr) -> Vec<Addr> {
-        let mut out = self.dependents_of(cell);
+        let mut out = Vec::new();
+        self.add_readers_of(cell, &mut out);
+        out
+    }
+
+    /// [`Book::readers_of`], in `out`, which is empty.
+    fn add_readers_of(&self, cell: Addr, out: &mut Vec<Addr>) {
+        self.add_dependents_of(cell, out);
         if self
             .grid(cell.sheet)
             .is_some_and(|g| !g.data_tables.is_empty())
@@ -375,7 +382,7 @@ impl Book {
             let mut areas = vec![CellRange::single(cell.at)];
             areas.extend(self.data_table_standing(cell).map(|t| t.range));
             areas.extend(self.calc.spills.active_area(cell));
-            self.data_tables_reading(cell.sheet, &areas, &mut out);
+            self.data_tables_reading(cell.sheet, &areas, out);
             for at in self.data_table_cells(cell) {
                 out.extend(self.dependents_of(Addr {
                     sheet: cell.sheet,
@@ -395,66 +402,81 @@ impl Book {
             out.sort_unstable();
             out.dedup();
         }
-        out
     }
 
-    /// Whether `cell` holds no formula, stands for no data table, and shows
-    /// nothing any formula reads.
-    fn is_unread_constant(&self, cell: Addr) -> bool {
+    /// Whether `cell`, which no formula reads, needs nothing calculated: it
+    /// holds no formula, stands for no data table and spills nowhere.
+    fn is_constant(&self, cell: Addr) -> bool {
         self.cell(cell).and_then(Cell::formula).is_none()
             && self
                 .grid(cell.sheet)
                 .is_none_or(|g| g.data_tables.is_empty())
             && self.calc.spills.active_area(cell).is_none()
-            && self.dependents_of(cell).is_empty()
+    }
+
+    /// The formulas reading each of `cells`, looked up on several threads
+    /// when there are many.
+    fn readers_of_each(&self, cells: &[Addr]) -> Vec<Found> {
+        let find = |part: &[Addr]| {
+            let mut found = Found::default();
+            let mut readers = Vec::new();
+            for &cell in part {
+                readers.clear();
+                self.add_readers_of(cell, &mut readers);
+                found.readers.extend_from_slice(&readers);
+                found.ends.push(found.readers.len());
+            }
+            found
+        };
+        on_threads(cells, find).unwrap_or_else(|| vec![find(cells)])
+    }
+
+    /// What `changed` has to have calculated, and in what order.
+    fn plan(&mut self, changed: &[Addr]) -> Plan {
+        let mut plan = Plan::default();
+        let found = self.readers_of_each(changed);
+        // A constant nothing reads has nothing to do with the rest, and a
+        // fill writes millions.
+        let mut seeds: Vec<bool> = Vec::with_capacity(changed.len());
+        let counts = found.iter().flat_map(Found::counts);
+        for (&cell, readers) in changed.iter().zip(counts) {
+            seeds.push(if readers == 0 && self.is_constant(cell) {
+                self.calc.circular.remove(&cell);
+                false
+            } else {
+                plan.add(cell).1
+            });
+        }
+        plan.follow(&found, |i| seeds[i]);
+        drop(found);
+        let mut from = seeds.iter().filter(|s| **s).count();
+        while from < plan.cells.len() {
+            let found = self.readers_of_each(&plan.cells[from..]);
+            from = plan.cells.len();
+            plan.follow(&found, |_| true);
+        }
+        plan.done = vec![false; plan.cells.len()];
+        plan.batch = vec![0; plan.cells.len()];
+        plan
     }
 
     fn recalculate_once(&mut self, changed: &[Addr]) {
-        // Walk the dependents, recording edges and how many affected cells each
-        // formula waits on.
-        let mut edges: FastMap<Addr, Vec<Addr>> = FastMap::default();
-        let mut waiting: FastMap<Addr, usize> = FastMap::default();
-        // A constant nothing reads has nothing to do with the rest, and a
-        // fill writes millions.
-        let mut seen: FastSet<Addr> = FastSet::default();
-        for &cell in changed {
-            if self.is_unread_constant(cell) {
-                self.calc.circular.remove(&cell);
-            } else {
-                seen.insert(cell);
-            }
-        }
-        let mut queue: VecDeque<Addr> = seen.iter().copied().collect();
-        while let Some(cell) = queue.pop_front() {
-            let deps = self.readers_of(cell);
-            for &f in &deps {
-                *waiting.entry(f).or_default() += 1;
-                if seen.insert(f) {
-                    queue.push_back(f);
-                }
-            }
-            // Most cells of a sort or a new row are constants nothing
-            // reads: they have no edges to keep.
-            if !deps.is_empty() {
-                edges.insert(cell, deps);
-            }
-        }
+        let mut plan = self.plan(changed);
 
         // Cells recalculated here are no longer known to be circular; the
         // ones found on a cycle below are.
-        for cell in &seen {
-            self.calc.circular.remove(cell);
+        if !self.calc.circular.is_empty() {
+            for cell in &plan.cells {
+                self.calc.circular.remove(cell);
+            }
         }
 
         // Kahn's algorithm: evaluate each formula once all its inputs are done.
-        let mut ready: Vec<Addr> = seen
-            .iter()
-            .filter(|c| !waiting.contains_key(c))
-            .copied()
+        let mut ready: Vec<u32> = (0..plan.cells.len() as u32)
+            .filter(|id| plan.waiting[*id as usize] == 0)
             .collect();
-        let mut done: FastSet<Addr> =
-            FastSet::with_capacity_and_hasher(seen.len(), Default::default());
-        let mut deferrals: FastMap<Addr, u8> = FastMap::default();
+        let mut deferrals: FastMap<u32, u8> = FastMap::default();
+        let mut rounds = 0;
         loop {
             // Everything ready at once reads nothing else that is: a
             // large batch is evaluated on several threads against the
@@ -463,12 +485,19 @@ impl Book {
             // on how the threads ran.
             while !ready.is_empty() {
                 let batch = std::mem::take(&mut ready);
-                let mut computed = self.evaluate_batch(&batch);
-                let together: Option<FastSet<Addr>> =
-                    computed.is_some().then(|| batch.iter().copied().collect());
-                for (i, &cell) in batch.iter().enumerate() {
+                let mut computed = self
+                    .evaluate_batch(&plan, &batch)
+                    .map(|parts| parts.into_iter().flatten());
+                rounds += 1;
+                if computed.is_some() {
+                    for &id in &batch {
+                        plan.batch[id as usize] = rounds;
+                    }
+                }
+                for &id in &batch {
+                    let cell = plan.cells[id as usize];
                     let result = match &mut computed {
-                        Some(results) => results[i].take(),
+                        Some(results) => results.next().flatten(),
                         None => self
                             .cell(cell)
                             .and_then(Cell::formula)
@@ -498,37 +527,34 @@ impl Book {
                             // together with it did not see each other's results,
                             // so those count as not reached, done or not.
                             let spills = &self.calc.spills;
-                            let hit = |c: &Addr| {
-                                let spilled = spills.active_area(*c);
-                                reads.iter().any(|(s, r)| {
-                                    *s == c.sheet
-                                        && (r.contains(c.at)
-                                            || spilled
-                                                .is_some_and(|a| intersection(a, *r).is_some()))
-                                })
+                            let hit = |other: u32| {
+                                let c = plan.cells[other as usize];
+                                let spilled = spills.active_area(c);
+                                other != id
+                                    && reads.iter().any(|(s, r)| {
+                                        *s == c.sheet
+                                            && (r.contains(c.at)
+                                                || spilled
+                                                    .is_some_and(|a| intersection(a, *r).is_some()))
+                                    })
                             };
-                            let pending: Vec<Addr> = seen
-                                .iter()
-                                .filter(|c| **c != cell && !done.contains(*c))
-                                .filter(|c| hit(c))
-                                .copied()
+                            let pending: Vec<u32> = (0..plan.cells.len() as u32)
+                                .filter(|c| !plan.done[*c as usize] && hit(*c))
                                 .collect();
-                            let beside = together.as_ref().is_some_and(|batch| {
-                                batch
-                                    .iter()
-                                    .any(|c| *c != cell && done.contains(c) && hit(c))
-                            });
-                            let tries = deferrals.entry(cell).or_default();
+                            let beside = computed.is_some()
+                                && batch.iter().any(|c| {
+                                    plan.done[*c as usize]
+                                        && plan.batch[*c as usize] == rounds
+                                        && hit(*c)
+                                });
+                            let tries = deferrals.entry(id).or_default();
                             if (!pending.is_empty() || beside) && *tries < MAX_DEFERRALS {
                                 *tries += 1;
                                 if pending.is_empty() {
                                     // What it missed is stored by now.
-                                    ready.push(cell);
+                                    ready.push(id);
                                 } else {
-                                    waiting.insert(cell, pending.len());
-                                    for p in pending {
-                                        edges.entry(p).or_default().push(cell);
-                                    }
+                                    plan.wait(id, &pending);
                                 }
                                 continue;
                             }
@@ -536,43 +562,39 @@ impl Book {
                     } else if self.is_data_table_anchor(cell) {
                         self.compute_data_table_when_due(cell);
                     }
-                    done.insert(cell);
-                    for f in edges.remove(&cell).unwrap_or_default() {
-                        // Data tables taken off a cycle wait for nothing.
-                        let Some(n) = waiting.get_mut(&f) else {
-                            continue;
-                        };
-                        *n -= 1;
-                        if *n == 0 {
-                            waiting.remove(&f);
-                            ready.push(f);
-                        }
-                    }
+                    plan.finish(id, &mut ready);
                 }
             }
-            if waiting.is_empty() {
+            if plan.left == 0 {
                 break;
             }
             // What still waits sits on a reference cycle, or downstream of one.
             // Settle the cycles nothing else feeds, then carry on from them.
-            let cycles = source_cycles(&waiting, &edges);
-            for mut cycle in cycles {
+            for mut ids in plan.source_cycles() {
                 // A data table whose formulas read its own results is not
                 // a circular reference: as in Excel it is worked out from
                 // the results as they stand, and the formulas then read
                 // the new ones. Without the table the rest is no cycle,
                 // or is settled as one in its turn.
-                let tables: Vec<Addr> = cycle
+                let tables: Vec<u32> = ids
                     .iter()
-                    .filter(|c| self.is_data_table_anchor(**c))
-                    .filter(|c| self.cell(**c).is_none_or(|c| c.formula().is_none()))
+                    .filter(|id| {
+                        let c = plan.cells[**id as usize];
+                        self.is_data_table_anchor(c)
+                            && self.cell(c).is_none_or(|c| c.formula().is_none())
+                    })
                     .copied()
                     .collect();
                 if !tables.is_empty() {
-                    for &cell in &tables {
+                    ids = tables;
+                }
+                let cycle: Vec<Addr> = ids.iter().map(|id| plan.cells[*id as usize]).collect();
+                if self.is_data_table_anchor(cycle[0])
+                    && self.cell(cycle[0]).is_none_or(|c| c.formula().is_none())
+                {
+                    for &cell in &cycle {
                         self.compute_data_table_when_due(cell);
                     }
-                    cycle = tables;
                 } else if self.settings.iterative {
                     self.iterate_cycle(&cycle);
                 } else {
@@ -584,20 +606,11 @@ impl Book {
                 }
                 // Every member settles before any reader is released, so no
                 // member is computed again from the others' new values.
-                for cell in &cycle {
-                    waiting.remove(cell);
-                    done.insert(*cell);
+                for &id in &ids {
+                    plan.stop_waiting(id);
                 }
-                for cell in &cycle {
-                    for f in edges.remove(cell).unwrap_or_default() {
-                        if let Some(n) = waiting.get_mut(&f) {
-                            *n = n.saturating_sub(1);
-                            if *n == 0 {
-                                waiting.remove(&f);
-                                ready.push(f);
-                            }
-                        }
-                    }
+                for &id in &ids {
+                    plan.finish(id, &mut ready);
                 }
             }
         }
@@ -613,62 +626,24 @@ impl Book {
         }
     }
 
-    /// The results of the formulas among `batch`, in its order, worked
-    /// out on several threads; `None` when the batch is too small to be
+    /// The results of the formulas among `batch`, in its order and in
+    /// parts, worked out on several threads; `None` when the batch is too small to be
     /// worth the threads, or there is only one to use.
-    fn evaluate_batch(&self, batch: &[Addr]) -> Option<Vec<Option<formula::Evaluation>>> {
-        #[cfg(test)]
-        let (most, least, chunk) =
-            tests::FORCED
-                .get()
-                .unwrap_or((calc_threads(), PARALLEL_MIN, PARALLEL_CHUNK));
-        #[cfg(not(test))]
-        let (most, least, chunk) = (calc_threads(), PARALLEL_MIN, PARALLEL_CHUNK);
-        let threads = most.min(batch.len() / chunk);
-        if batch.len() < least || threads < 2 {
-            return None;
-        }
-        let evaluate = |cell: &Addr| {
-            self.cell(*cell)
-                .and_then(Cell::formula)
-                .map(|f| f.evaluate(self, cell.sheet, cell.at))
-        };
-        // Threads take the next chunk that nobody has, so a chunk of slow
-        // formulas does not leave the other threads idle.
-        let next = AtomicUsize::new(0);
-        let work = || {
-            let mut out = Vec::new();
-            loop {
-                let start = next.fetch_add(chunk, Ordering::Relaxed);
-                if start >= batch.len() {
-                    return out;
-                }
-                let end = (start + chunk).min(batch.len());
-                out.push((
-                    start,
-                    batch[start..end].iter().map(evaluate).collect::<Vec<_>>(),
-                ));
-            }
-        };
-        let chunks = std::thread::scope(|scope| {
-            let others: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
-            let mut chunks = work();
-            for other in others {
-                match other.join() {
-                    Ok(done) => chunks.extend(done),
-                    Err(panic) => std::panic::resume_unwind(panic),
-                }
-            }
-            chunks
-        });
-        let mut results: Vec<Option<formula::Evaluation>> = Vec::new();
-        results.resize_with(batch.len(), || None);
-        for (start, chunk) in chunks {
-            for (i, result) in chunk.into_iter().enumerate() {
-                results[start + i] = result;
-            }
-        }
-        Some(results)
+    fn evaluate_batch(
+        &self,
+        plan: &Plan,
+        batch: &[u32],
+    ) -> Option<Vec<Vec<Option<formula::Evaluation>>>> {
+        on_threads(batch, |part| {
+            part.iter()
+                .map(|id| {
+                    let cell = plan.cells[*id as usize];
+                    self.cell(cell)
+                        .and_then(Cell::formula)
+                        .map(|f| f.evaluate(self, cell.sheet, cell.at))
+                })
+                .collect()
+        })
     }
 
     /// Computes the formulas of a cycle round and round, in cell order,
@@ -732,44 +707,201 @@ impl Book {
     }
 }
 
-/// Among cells still waiting on one another, the groups that form cycles
-/// and are not fed by any other waiting cell: `edges` maps a cell to the
-/// formulas reading it. Each group is one strongly connected part of the
-/// graph.
-fn source_cycles(
-    waiting: &FastMap<Addr, usize>,
-    edges: &FastMap<Addr, Vec<Addr>>,
-) -> Vec<Vec<Addr>> {
+/// Runs `work` on parts of `items` on several threads, and gives what it
+/// makes of each in their order; `None` when there are too few of them to
+/// be worth the threads, or there is only one thread to use.
+fn on_threads<T: Sync, U: Send>(items: &[T], work: impl Fn(&[T]) -> U + Sync) -> Option<Vec<U>> {
+    #[cfg(test)]
+    let (most, least, chunk) =
+        tests::FORCED
+            .get()
+            .unwrap_or((calc_threads(), PARALLEL_MIN, PARALLEL_CHUNK));
+    #[cfg(not(test))]
+    let (most, least, chunk) = (calc_threads(), PARALLEL_MIN, PARALLEL_CHUNK);
+    let threads = most.min(items.len() / chunk);
+    if items.len() < least || threads < 2 {
+        return None;
+    }
+    // Threads take the next chunk that nobody has, so a chunk of slow
+    // formulas does not leave the other threads idle.
+    let next = AtomicUsize::new(0);
+    let run = || {
+        let mut out = Vec::new();
+        loop {
+            let start = next.fetch_add(chunk, Ordering::Relaxed);
+            if start >= items.len() {
+                return out;
+            }
+            let end = (start + chunk).min(items.len());
+            out.push((start, work(&items[start..end])));
+        }
+    };
+    let mut parts = std::thread::scope(|scope| {
+        let others: Vec<_> = (1..threads).map(|_| scope.spawn(run)).collect();
+        let mut parts = run();
+        for other in others {
+            match other.join() {
+                Ok(done) => parts.extend(done),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        parts
+    });
+    parts.sort_unstable_by_key(|(start, _)| *start);
+    Some(parts.into_iter().map(|(_, part)| part).collect())
+}
+
+/// The readers of some cells, one cell's after another's.
+#[derive(Default)]
+struct Found {
+    readers: Vec<Addr>,
+    /// Where each cell's end.
+    ends: Vec<usize>,
+}
+
+impl Found {
+    fn counts(&self) -> impl Iterator<Item = usize> + '_ {
+        let starts = std::iter::once(&0).chain(&self.ends);
+        self.ends.iter().zip(starts).map(|(end, start)| end - start)
+    }
+}
+
+/// The cells a recalculation goes through, numbered as they were found,
+/// and which waits for which. A change to a large sheet reaches a million
+/// of them, so what is known of each is in vectors by its number.
+#[derive(Default)]
+struct Plan {
+    numbers: FastMap<Addr, u32>,
+    cells: Vec<Addr>,
+    /// How many cells each still waits for.
+    waiting: Vec<u32>,
+    /// How many cells wait for any.
+    left: usize,
+    /// Where each cell's readers start in `readers`, and how many it has.
+    edges: Vec<(usize, u32)>,
+    readers: Vec<u32>,
+    /// Readers found out about by evaluating them.
+    later: FastMap<u32, Vec<u32>>,
+    done: Vec<bool>,
+    /// The last batch each was evaluated in on several threads.
+    batch: Vec<u32>,
+}
+
+impl Plan {
+    /// The number of `cell`, and whether it is new.
+    fn add(&mut self, cell: Addr) -> (u32, bool) {
+        let next = self.cells.len() as u32;
+        match self.numbers.entry(cell) {
+            std::collections::hash_map::Entry::Occupied(known) => (*known.get(), false),
+            std::collections::hash_map::Entry::Vacant(new) => {
+                new.insert(next);
+                self.cells.push(cell);
+                self.waiting.push(0);
+                (next, true)
+            }
+        }
+    }
+
+    /// Takes in the readers `found` of the next cells without them, leaving
+    /// out those of the `i`th unless `wanted`.
+    fn follow(&mut self, found: &[Found], wanted: impl Fn(usize) -> bool) {
+        let mut i = 0;
+        for part in found {
+            let mut start = 0;
+            for &end in &part.ends {
+                if wanted(i) {
+                    self.edges.push((self.readers.len(), (end - start) as u32));
+                    for &reader in &part.readers[start..end] {
+                        let (id, _) = self.add(reader);
+                        self.left += usize::from(self.waiting[id as usize] == 0);
+                        self.waiting[id as usize] += 1;
+                        self.readers.push(id);
+                    }
+                }
+                start = end;
+                i += 1;
+            }
+        }
+    }
+
+    /// Has `id` wait for `others`, which it was found to read.
+    fn wait(&mut self, id: u32, others: &[u32]) {
+        self.left += usize::from(self.waiting[id as usize] == 0);
+        self.waiting[id as usize] = others.len() as u32;
+        for other in others {
+            self.later.entry(*other).or_default().push(id);
+        }
+    }
+
+    fn stop_waiting(&mut self, id: u32) {
+        self.left -= usize::from(self.waiting[id as usize] > 0);
+        self.waiting[id as usize] = 0;
+        self.done[id as usize] = true;
+    }
+
+    fn readers_of(&self, id: u32) -> impl Iterator<Item = u32> + '_ {
+        let (start, len) = self.edges[id as usize];
+        let later = self.later.get(&id).into_iter().flatten();
+        self.readers[start..start + len as usize]
+            .iter()
+            .chain(later)
+            .copied()
+    }
+
+    /// Notes that `id` is done, adding what waited for it alone to `ready`.
+    fn finish(&mut self, id: u32, ready: &mut Vec<u32>) {
+        self.done[id as usize] = true;
+        let (start, len) = self.edges[id as usize];
+        let later = self.later.remove(&id).unwrap_or_default();
+        for i in (start..start + len as usize)
+            .map(Ok)
+            .chain(later.into_iter().map(Err))
+        {
+            let reader = i.map_or_else(|later| later, |i: usize| self.readers[i]);
+            // Data tables taken off a cycle wait for nothing.
+            let n = &mut self.waiting[reader as usize];
+            if *n > 0 {
+                *n -= 1;
+                if *n == 0 {
+                    self.left -= 1;
+                    ready.push(reader);
+                }
+            }
+        }
+    }
+
+    /// Among the cells still waiting on one another, the groups that form
+    /// cycles and are not fed by any other waiting cell.
+    fn source_cycles(&self) -> Vec<Vec<u32>> {
+        let waits = |id: &u32| self.waiting[*id as usize] > 0;
+        let mut waiting: Vec<u32> = (0..self.cells.len() as u32).filter(waits).collect();
+        waiting.sort_unstable_by_key(|id| self.cells[*id as usize]);
+        let edges = waiting
+            .iter()
+            .map(|id| (*id, self.readers_of(*id).filter(waits).collect()))
+            .collect();
+        source_cycles(&waiting, &edges)
+    }
+}
+
+/// Among `nodes`, cells still waiting on one another, the groups that form
+/// cycles and are not fed by any other: `edges` maps a cell to those of
+/// them reading it. Each group is one strongly connected part of the graph.
+fn source_cycles(nodes: &[u32], edges: &FastMap<u32, Vec<u32>>) -> Vec<Vec<u32>> {
     // Tarjan's algorithm over the waiting cells, iteratively.
-    let nodes: Vec<Addr> = {
-        let mut v: Vec<Addr> = waiting.keys().copied().collect();
-        v.sort_unstable();
-        v
-    };
-    let next = |cell: Addr| -> Vec<Addr> {
-        edges
-            .get(&cell)
-            .map(|readers| {
-                readers
-                    .iter()
-                    .filter(|r| waiting.contains_key(*r))
-                    .copied()
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let mut index: HashMap<Addr, usize> = HashMap::new();
-    let mut low: HashMap<Addr, usize> = HashMap::new();
-    let mut on_stack: HashSet<Addr> = HashSet::new();
-    let mut stack: Vec<Addr> = Vec::new();
-    let mut components: Vec<Vec<Addr>> = Vec::new();
+    let next = |cell: u32| edges.get(&cell).map_or(&[][..], Vec::as_slice);
+    let mut index: FastMap<u32, usize> = FastMap::default();
+    let mut low: FastMap<u32, usize> = FastMap::default();
+    let mut on_stack: FastSet<u32> = FastSet::default();
+    let mut stack: Vec<u32> = Vec::new();
+    let mut components: Vec<Vec<u32>> = Vec::new();
     let mut counter = 0;
-    for &root in &nodes {
+    for &root in nodes {
         if index.contains_key(&root) {
             continue;
         }
         // (cell, its readers, how many of them were followed so far)
-        let mut work: Vec<(Addr, Vec<Addr>, usize)> = vec![(root, next(root), 0)];
+        let mut work: Vec<(u32, &[u32], usize)> = vec![(root, next(root), 0)];
         index.insert(root, counter);
         low.insert(root, counter);
         counter += 1;
@@ -813,16 +945,13 @@ fn source_cycles(
     }
     // Keep the components no other waiting cell feeds: every cell waits on
     // something, so those must be cycles.
-    let component_of: HashMap<Addr, usize> = components
+    let component_of: FastMap<u32, usize> = components
         .iter()
         .enumerate()
         .flat_map(|(i, c)| c.iter().map(move |a| (*a, i)))
         .collect();
-    let mut fed: HashSet<usize> = HashSet::new();
+    let mut fed: FastSet<usize> = FastSet::default();
     for (cell, readers) in edges {
-        if !waiting.contains_key(cell) {
-            continue;
-        }
         for reader in readers {
             if let (Some(from), Some(to)) = (component_of.get(cell), component_of.get(reader))
                 && from != to
@@ -848,12 +977,12 @@ pub(super) struct Calc {
     /// Formulas found on a reference cycle by the last calculation.
     circular: BTreeSet<Addr>,
     /// Formula → the references it resolved at run time.
-    reads: HashMap<Addr, Vec<(SheetId, CellRange)>>,
+    reads: FastMap<Addr, Vec<(SheetId, CellRange)>>,
     /// The formulas reading each cell through a resolved reference,
     /// counted per reference so overlapping ones unlink cleanly.
     readers: Readers,
     /// Formulas whose last evaluation made arrays.
-    arrays: HashSet<Addr>,
+    arrays: FastSet<Addr>,
     /// Where array results spill.
     pub spills: Spills,
     /// A calculation somebody asked for is running, which computes data

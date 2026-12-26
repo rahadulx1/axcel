@@ -2938,12 +2938,19 @@ impl Book {
     /// Formula cells that read `addr` directly, sorted.
     fn dependents_of(&self, addr: Addr) -> Vec<Addr> {
         let mut out = Vec::new();
-        self.dependents.readers_of(addr, &mut out);
-        self.expand_runs(addr, &mut out);
-        self.calc.readers_of(addr, &mut out);
-        out.sort_unstable();
-        out.dedup();
+        self.add_dependents_of(addr, &mut out);
         out
+    }
+
+    /// [`Book::dependents_of`], in `out`, which is empty.
+    fn add_dependents_of(&self, addr: Addr, out: &mut Vec<Addr>) {
+        self.dependents.readers_of(addr, out);
+        self.expand_runs(addr, out);
+        self.calc.readers_of(addr, out);
+        if out.len() > 1 {
+            out.sort_unstable();
+            out.dedup();
+        }
     }
 }
 
