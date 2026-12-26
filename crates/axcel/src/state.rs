@@ -4,6 +4,7 @@
 //! tested. The view in `workbook.rs` only translates events into calls here.
 
 mod advanced_filter;
+mod areas;
 mod autosum;
 mod fill;
 mod format_painter;
@@ -51,8 +52,8 @@ mod conditional;
 
 mod names;
 
-pub use names::NameInfo;
 use names::NameStep;
+pub use names::{LabelEdges, NameInfo};
 
 mod edit_ranges;
 mod hidden;
@@ -89,6 +90,7 @@ mod cell_styles;
 mod clipboard;
 mod formula_aids;
 mod print;
+mod repeat;
 mod shared;
 mod split;
 pub use split::{SPLIT_BAR, Split};
@@ -102,8 +104,10 @@ pub use clipboard::{Clip, Operation, PasteSpecial, PasteWhat};
 pub use formula_aids::Completion;
 
 pub use advanced_filter::{AdvancedBox, AdvancedRun};
+pub use areas::{ONE_AREA, SelectMode};
 pub use error_checks::ErrorFix;
 pub use merges::MergeKind;
+pub use stats::StatsKey;
 pub use tracing::{TraceArrow, TraceDirection, TraceEnd};
 pub use validation::AlertChoice;
 use validation::{Resume, ValidationStep};
@@ -175,6 +179,8 @@ struct Change {
     size: Option<SizeStep>,
     /// A sheet added, taken out or renamed, to reverse.
     sheet: Option<SheetStep>,
+    /// What the step did on the other sheets of a group, undone with it.
+    also: Vec<Change>,
     /// The sheet and selection before the step, restored by undo and redo.
     view: View,
 }
@@ -202,6 +208,7 @@ impl Change {
             outline: None,
             size: None,
             sheet: None,
+            also: Vec::new(),
             view,
         }
     }
@@ -514,6 +521,14 @@ pub struct GridState {
     anchor: CellRef,
     /// The far corner of the selection, moved by shift-navigation.
     extent: CellRef,
+    /// The blocks selected beside that one, and the modes of F8 and End
+    /// (see `areas.rs`).
+    areas: areas::Areas,
+    /// What F4 does again (see `repeat.rs`).
+    repeating: repeat::Repeating,
+    /// The sheets selected together, the one shown among them; empty when
+    /// only that one is.
+    group: Vec<SheetId>,
     editor: Option<Editor>,
     /// Column where a run of Tab presses started, so Enter returns to it.
     tab_origin: Option<u32>,
@@ -648,6 +663,9 @@ impl GridState {
             anchor: start.anchor,
             drawing: None,
             extent: start.extent,
+            areas: areas::Areas::default(),
+            repeating: repeat::Repeating::default(),
+            group: Vec::new(),
             editor: None,
             tab_origin: None,
             error: None,
@@ -820,6 +838,7 @@ impl GridState {
             self.origin = self.clamp_origin(self.origin);
             self.activate_pane(view.pane);
         }
+        self.drop_areas();
         self.tab_origin = None;
         self.drawing = None;
     }
@@ -840,6 +859,7 @@ impl GridState {
         if formula && let Some(e) = &mut self.editor {
             e.point = None;
         }
+        self.settle_group(sheet);
         self.views.insert(self.sheet, self.view());
         let a1 = CellRef::new(0, 0);
         let view = self.views.get(&sheet).copied().unwrap_or(View {
@@ -1065,6 +1085,7 @@ impl GridState {
     fn forget_sheet_history(&mut self, gone: SheetId) {
         let touches = |c: &Change| {
             c.view.sheet == gone
+                || c.also.iter().any(|c| c.view.sheet == gone)
                 || c.edits.iter().any(|(s, _, _)| *s == gone)
                 || match &c.sheet {
                     Some(
@@ -2031,9 +2052,11 @@ impl GridState {
         if !self.commit_soon() {
             return;
         }
+        let extend = extend || self.extending();
         if extend {
             self.anchor.row = 0;
         } else {
+            self.begin_area();
             self.anchor = CellRef::new(0, col);
             self.active = self.unmerged_from(CellRef::new(self.top_left_visible().row, col), true);
         }
@@ -2047,9 +2070,11 @@ impl GridState {
         if !self.commit_soon() {
             return;
         }
+        let extend = extend || self.extending();
         if extend {
             self.anchor.col = 0;
         } else {
+            self.begin_area();
             self.anchor = CellRef::new(row, 0);
             self.active = self.unmerged_from(CellRef::new(row, self.top_left_visible().col), false);
         }
@@ -2075,6 +2100,12 @@ impl GridState {
         if !self.commit_soon() {
             self.refused(Resume::Select(cell, extend));
             return;
+        }
+        let extend = extend || self.extending();
+        if extend {
+            self.take_end_mode();
+        } else {
+            self.begin_area();
         }
         let previous = self.extent;
         self.extent = cell;
@@ -2150,6 +2181,7 @@ impl GridState {
             self.edit_text(TextBuffer::select_all);
             return;
         }
+        self.drop_others();
         self.anchor = CellRef::new(0, 0);
         self.extent = CellRef::new(MAX_ROWS - 1, MAX_COLS - 1);
     }
@@ -2161,6 +2193,13 @@ impl GridState {
     pub fn arrow(&mut self, dir: Direction, extend: bool) {
         let before = (self.anchor, self.extent, self.active, self.origin);
         let nudging = self.drawing.is_some() && self.editor.is_none();
+        // End then an arrow is Ctrl with the arrow; after F8 every arrow
+        // extends.
+        if self.editor.is_none() && !nudging && self.take_end_mode() {
+            self.jump(dir, extend);
+            return;
+        }
+        let extend = extend || (self.editor.is_none() && self.extending());
         self.arrow_unchecked(dir, extend);
         if nudging || self.editor.is_some() || self.select_limit().is_none() {
             return;
@@ -2283,6 +2322,7 @@ impl GridState {
         if self.select_limit().is_some() {
             return;
         }
+        let extend = extend || self.extending();
         let from = if extend { self.extent } else { self.active };
         let mut to = self.book.jump(self.sheet, from, dir);
         // Landing on a hidden line, settle on the nearest visible one in
@@ -2298,6 +2338,7 @@ impl GridState {
         if self.is_editing_in_place() || self.select_limit().is_some() {
             return;
         }
+        let extend = extend || self.extending();
         let rows = i64::from(self.visible_rows()) * if down { 1 } else { -1 };
         self.origin = self.clamp_origin(self.step(self.origin, rows, 0));
         let from = if extend { self.extent } else { self.active };
@@ -2321,14 +2362,20 @@ impl GridState {
                     self.limited_home();
                     return;
                 }
+                // End then Home is Ctrl+End.
+                if self.editor.is_none() && self.take_end_mode() {
+                    self.go_end(extend);
+                    return;
+                }
+                let extend = extend || self.extending();
                 let from = if extend { self.extent } else { self.active };
                 self.select(CellRef::new(from.row, 0), extend);
             }
         }
     }
 
-    /// End: caret to the end of its line while editing; otherwise does
-    /// nothing (no End mode yet).
+    /// End: caret to the end of its line while editing; otherwise the
+    /// next arrow goes to the edge of the data.
     pub fn end(&mut self, extend: bool) {
         if let Some(e) = &mut self.editor
             && e.kind == EditKind::Edit
@@ -2339,6 +2386,8 @@ impl GridState {
                 e.buffer.move_end();
             }
             e.point = None;
+        } else if self.editor.is_none() {
+            self.toggle_end_mode();
         }
     }
 
@@ -2488,7 +2537,25 @@ impl GridState {
     }
 
     fn cycle_once(&mut self, forward: bool, down: bool) {
-        let r = self.selection();
+        let mut r = self.selection();
+        if self.has_areas() {
+            // Through the blocks in the order they were selected: past the
+            // end of one comes the start of the next.
+            let mut areas = self.areas();
+            areas.rotate_left(1);
+            let at = areas
+                .iter()
+                .position(|a| a.contains(self.active))
+                .unwrap_or(0);
+            r = areas[at];
+            let edge = if forward { r.end } else { r.start };
+            if self.active == edge {
+                let n = areas.len();
+                let next = areas[(at + if forward { 1 } else { n - 1 }) % n];
+                self.active = if forward { next.start } else { next.end };
+                return;
+            }
+        }
         let (rows, cols) = (u64::from(r.rows()), u64::from(r.cols()));
         let total = rows * cols;
         let (row, col) = (
@@ -2528,6 +2595,7 @@ impl GridState {
                 if self.refuse_entry(protection::AfterUnlock::Type(text.to_owned())) {
                     return;
                 }
+                self.leave_mode();
                 self.editor = Some(Editor::new(
                     text,
                     EditKind::Enter,
@@ -2705,6 +2773,7 @@ impl GridState {
             // A table beside the cell grows over it.
             self.after_table_edit(sheet, at);
             self.entered(at, true);
+            self.did(repeat::Repeat::Entry(text));
         }
         if !patch.is_empty() {
             let previous = FormatLayers::capture(&self.book, sheet);
@@ -2727,6 +2796,10 @@ impl GridState {
     /// Escape: drop the edit, leaving the cell unchanged, or else clear the
     /// copy marquee.
     pub fn cancel(&mut self) {
+        // Escape first ends F8, Shift+F8 or End.
+        if self.editor.is_none() && self.leave_mode() {
+            return;
+        }
         self.drawing = None;
         self.go_home_to_edit();
         if self.editor.is_none() {
@@ -2818,6 +2891,7 @@ impl GridState {
         for part in self.shown_parts() {
             self.book.set_format(self.sheet, part, format.clone());
         }
+        self.did(repeat::Repeat::Number(format));
         self.revision += 1;
         self.push_change(Change {
             formats: Some(FormatStep::Layers(previous)),
@@ -2828,8 +2902,10 @@ impl GridState {
     /// The selection without the rows a filter hides, which formats leave
     /// alone as in Excel.
     fn shown_parts(&self) -> Vec<CellRange> {
-        let range = self.selection();
-        range.rows_but(&self.book.filtered_rows_in(self.sheet, range))
+        self.areas()
+            .into_iter()
+            .flat_map(|r| r.rows_but(&self.book.filtered_rows_in(self.sheet, r)))
+            .collect()
     }
 
     /// Shows one more (or fewer) decimal place in the selection, starting
@@ -2863,31 +2939,37 @@ impl GridState {
     /// before it, as one undoable step. The selection stays put, so it
     /// covers the new lines.
     pub fn insert_lines(&mut self, axis: Axis) -> Result<(), LinesError> {
-        let (start, count) = self.selected_lines(axis);
-        self.edit_lines(vec![LineEdit::insert(axis, start, count)])
+        // The lowest first, so the others are where they were.
+        let edits = self.line_runs(axis).into_iter().rev();
+        let edits =
+            edits.map(|run| LineEdit::insert(axis, *run.start(), run.end() - run.start() + 1));
+        self.edit_lines(edits.collect())?;
+        self.did(repeat::Repeat::InsertLines(axis));
+        Ok(())
     }
 
     /// Deletes the rows (or columns) the selection spans, as one undoable
     /// step. Formulas that read deleted cells show `#REF!`.
     pub fn delete_lines(&mut self, axis: Axis) -> Result<(), LinesError> {
-        let (start, count) = self.selected_lines(axis);
-        let filtered = match axis {
-            Axis::Rows => self.book.filtered_rows_in(self.sheet, self.selection()),
-            Axis::Cols => Vec::new(),
-        };
-        if filtered.is_empty() {
-            return self.edit_lines(vec![LineEdit::delete(axis, start, count)]);
-        }
         // Rows a filter hides stay, as in Excel. The lowest go first, so
         // the others are where they were.
-        let edits: Vec<LineEdit> = self
-            .selection()
-            .rows_but(&filtered)
-            .into_iter()
-            .rev()
-            .map(|part| LineEdit::delete(axis, part.start.row, part.rows()))
-            .collect();
-        self.edit_lines(edits)
+        let mut edits = Vec::new();
+        for run in self.line_runs(axis) {
+            let (first, last) = (*run.start(), *run.end());
+            if axis == Axis::Cols {
+                edits.push(LineEdit::delete(axis, first, last - first + 1));
+                continue;
+            }
+            let rows = CellRange::new(CellRef::new(first, 0), CellRef::new(last, MAX_COLS - 1));
+            let filtered = self.book.filtered_rows_in(self.sheet, rows);
+            for part in rows.rows_but(&filtered) {
+                edits.push(LineEdit::delete(axis, part.start.row, part.rows()));
+            }
+        }
+        edits.reverse();
+        self.edit_lines(edits)?;
+        self.did(repeat::Repeat::DeleteLines(axis));
+        Ok(())
     }
 
     /// The first row (or column) of the selection and how many it spans.
@@ -2962,6 +3044,12 @@ impl GridState {
     /// Applies a change's edits and returns the change that reverses it.
     fn revert(&mut self, change: Change) -> Change {
         let sheet = change.view.sheet;
+        let also: Vec<Change> = change
+            .also
+            .into_iter()
+            .rev()
+            .map(|c| self.revert(c))
+            .collect();
         let lines = change.lines.map(|step| match step {
             LinesStep::Undo(undo) => {
                 let on = undo.first().map_or(sheet, LinesUndo::sheet);
@@ -3040,6 +3128,7 @@ impl GridState {
             outline,
             size,
             sheet: sheet_step,
+            also,
             view,
         }
     }
@@ -3117,26 +3206,25 @@ impl GridState {
                 e.point = None;
             }
             None => {
-                let (sheet, range) = (self.sheet, self.selection());
+                let (sheet, areas) = (self.sheet, self.areas());
                 // A Ctrl+Shift+Enter block only clears as a whole.
-                let whole =
-                    |block: &CellRange| range.contains(block.start) && range.contains(block.end);
-                if self
-                    .book
-                    .fixed_arrays_in(sheet, range)
-                    .iter()
-                    .any(|b| !whole(b))
-                {
+                let whole = |block: &CellRange| {
+                    let has = |at: CellRef| areas.iter().any(|a| a.contains(at));
+                    has(block.start) && has(block.end)
+                };
+                let broken = |area: &CellRange| {
+                    let blocks = self.book.fixed_arrays_in(sheet, *area);
+                    blocks.iter().any(|b| !whole(b))
+                };
+                if areas.iter().any(broken) {
                     self.error = Some("You can't change part of an array".into());
                     return;
                 }
                 // What a filter hides stays, as in Excel.
-                let filtered = self.book.filtered_rows_in(sheet, range);
-                let edits = self
-                    .book
-                    .inputs_in(sheet, range)
-                    .into_iter()
-                    .filter(|(at, _)| filtered.binary_search(&at.row).is_err())
+                let shown = self.shown_parts();
+                let edits = shown
+                    .iter()
+                    .flat_map(|part| self.book.inputs_in(sheet, *part))
                     .map(|(at, _)| (sheet, at, String::new()))
                     .collect();
                 let (links, undo_len) = (LinkStep::capture(self), self.undo.len());
@@ -3144,7 +3232,8 @@ impl GridState {
                 self.apply(edits);
                 // Excel's Clear Contents takes the cells' links too.
                 if self.refusal_count() == refusals {
-                    self.clear_links_touching(&range.rows_but(&filtered), links, undo_len);
+                    self.clear_links_touching(&shown, links, undo_len);
+                    self.did(repeat::Repeat::ClearContents);
                 }
             }
         }

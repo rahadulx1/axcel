@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use axcel_core::{Axis, ColWidth, MAX_COLS, MAX_ROWS, RowHeight};
+use axcel_core::{Axis, CellRange, CellRef, ColWidth, MAX_COLS, MAX_ROWS, RowHeight};
 
 use super::{GridState, SizeStep, metrics};
 
@@ -71,30 +71,37 @@ pub fn stored_to_chars(stored: f32, digit: f32) -> f32 {
 }
 
 impl GridState {
-    /// The selected lines along `axis`, as a range.
-    fn selected_range(&self, axis: Axis) -> std::ops::Range<u32> {
-        let (start, count) = self.selected_lines(axis);
-        start..start + count
+    /// The selected lines along `axis`, as ranges that do not touch.
+    fn selected_ranges(&self, axis: Axis) -> Vec<std::ops::Range<u32>> {
+        let runs = self.line_runs(axis).into_iter();
+        runs.map(|run| *run.start()..run.end() + 1).collect()
+    }
+
+    /// How many lines `ranges` hold, and how many of them are hidden.
+    fn count_lines(&self, axis: Axis, ranges: &[std::ops::Range<u32>]) -> (u32, u32) {
+        let hidden =
+            |r: &std::ops::Range<u32>| self.book.hidden_lines_in(self.sheet, axis, r.clone());
+        (
+            ranges.iter().map(|r| r.end - r.start).sum(),
+            ranges.iter().map(hidden).sum(),
+        )
     }
 
     /// The selected rows' height in points when they all have the same
     /// one (a hidden row's is 0), as Excel's Row Height dialog offers it;
     /// `None` when they differ, and the dialog opens empty.
     pub fn selection_row_points(&self) -> Option<f32> {
-        let rows = self.selected_range(Axis::Rows);
-        let count = rows.end - rows.start;
-        let hidden = self
-            .book
-            .hidden_lines_in(self.sheet, Axis::Rows, rows.clone());
+        let rows = self.selected_ranges(Axis::Rows);
+        let (count, hidden) = self.count_lines(Axis::Rows, &rows);
         if hidden == count {
             return Some(0.);
         }
         if hidden > 0 {
             return None;
         }
-        let set: Vec<f32> = self
-            .book
-            .row_heights_in(self.sheet, rows)
+        let set: Vec<f32> = rows
+            .into_iter()
+            .flat_map(|rows| self.book.row_heights_in(self.sheet, rows))
             .map(|(_, h)| h.points)
             .collect();
         let mut all = set.clone();
@@ -108,20 +115,17 @@ impl GridState {
     /// same one (a hidden column's is 0), as Excel's Column Width dialog
     /// offers it; `None` when they differ.
     pub fn selection_col_chars(&self) -> Option<f32> {
-        let cols = self.selected_range(Axis::Cols);
-        let count = cols.end - cols.start;
-        let hidden = self
-            .book
-            .hidden_lines_in(self.sheet, Axis::Cols, cols.clone());
+        let cols = self.selected_ranges(Axis::Cols);
+        let (count, hidden) = self.count_lines(Axis::Cols, &cols);
         if hidden == count {
             return Some(0.);
         }
         if hidden > 0 {
             return None;
         }
-        let set: Vec<f32> = self
-            .book
-            .col_widths_in(self.sheet, cols)
+        let set: Vec<f32> = cols
+            .into_iter()
+            .flat_map(|cols| self.book.col_widths_in(self.sheet, cols))
             .map(|(_, w)| stored_to_chars(w, self.digit_width))
             .collect();
         let mut all = set.clone();
@@ -164,23 +168,26 @@ impl GridState {
         if !self.commit() {
             return;
         }
-        let rows = self.selected_range(Axis::Rows);
+        let rows = self.selected_ranges(Axis::Rows);
+        self.did(super::repeat::Repeat::RowHeight(points));
         if points == 0. {
-            self.hide_for_size(Axis::Rows, rows);
+            self.hide_for_size(Axis::Rows, &rows);
             return;
         }
         let points = (points * 100.).round() / 100.;
         let setting = Some(RowHeight::custom(points));
         let view = self.view();
         let mut steps = Vec::new();
-        let whole = rows.start == 0 && rows.end == MAX_ROWS;
+        let whole = rows == [0..MAX_ROWS];
         let before: Vec<(u32, Option<RowHeight>)> = if whole {
             self.book
                 .row_heights(self.sheet)
                 .map(|(r, h)| (r, Some(h)))
                 .collect()
         } else {
-            rows.clone()
+            rows.iter()
+                .cloned()
+                .flatten()
                 .map(|r| (r, self.book.row_height(self.sheet, r)))
                 .collect()
         };
@@ -193,7 +200,7 @@ impl GridState {
             self.book.set_default_row_height(self.sheet, Some(points));
         }
         steps.push(SizeStep::Rows(before, default));
-        if let Some(shown) = self.show_for_size(Axis::Rows, rows) {
+        if let Some(shown) = self.show_for_size(Axis::Rows, &rows) {
             steps.push(shown);
         }
         self.size_changed(steps, view);
@@ -206,37 +213,39 @@ impl GridState {
         if !self.commit() {
             return;
         }
-        let cols = self.selected_range(Axis::Cols);
+        let cols = self.selected_ranges(Axis::Cols);
+        self.did(super::repeat::Repeat::ColumnWidth(chars));
         if chars == 0. {
-            self.hide_for_size(Axis::Cols, cols);
+            self.hide_for_size(Axis::Cols, &cols);
             return;
         }
         let stored = chars_to_stored(chars, self.digit_width);
         let setting = (stored != self.default_col_stored()).then_some(stored);
         let view = self.view();
         let before: Vec<(u32, Option<ColWidth>)> = cols
-            .clone()
+            .iter()
+            .cloned()
+            .flatten()
             .map(|c| (c, self.book.col_width_setting(self.sheet, c)))
             .collect();
         for (col, _) in &before {
             self.book.set_col_width(self.sheet, *col, setting);
         }
         let mut steps = vec![SizeStep::Cols(before)];
-        if let Some(shown) = self.show_for_size(Axis::Cols, cols) {
+        if let Some(shown) = self.show_for_size(Axis::Cols, &cols) {
             steps.push(shown);
         }
         self.size_changed(steps, view);
     }
 
     /// A size of 0: hides the lines, keeping their size.
-    fn hide_for_size(&mut self, axis: Axis, lines: std::ops::Range<u32>) {
+    fn hide_for_size(&mut self, axis: Axis, lines: &[std::ops::Range<u32>]) {
         let size = match axis {
             Axis::Rows => MAX_ROWS,
             Axis::Cols => MAX_COLS,
         };
-        let hidden_inside = self.book.hidden_lines_in(self.sheet, axis, lines.clone());
+        let (count, hidden_inside) = self.count_lines(axis, lines);
         let hidden_total = self.book.hidden_lines_in(self.sheet, axis, 0..size);
-        let count = lines.end - lines.start;
         if size - count - (hidden_total - hidden_inside) == 0 {
             // Every line would be hidden: Excel hides them, but a sheet
             // here keeps one to show.
@@ -248,6 +257,9 @@ impl GridState {
         }
         let view = self.view();
         let changed: Vec<(u32, bool)> = lines
+            .iter()
+            .cloned()
+            .flatten()
             .filter(|l| !self.book.is_line_hidden(self.sheet, axis, *l))
             .map(|l| (l, false))
             .collect();
@@ -262,11 +274,11 @@ impl GridState {
 
     /// Shows the hidden lines among `lines`, returning the step that
     /// hides them again.
-    fn show_for_size(&mut self, axis: Axis, lines: std::ops::Range<u32>) -> Option<SizeStep> {
+    fn show_for_size(&mut self, axis: Axis, lines: &[std::ops::Range<u32>]) -> Option<SizeStep> {
         let changed: Vec<(u32, bool)> = self
             .book
             .hidden_lines(self.sheet, axis)
-            .filter(|l| lines.contains(l))
+            .filter(|l| lines.iter().any(|r| r.contains(l)))
             .map(|l| (l, true))
             .collect();
         for (line, _) in &changed {
@@ -296,9 +308,9 @@ impl GridState {
     /// The selected rows whose height was set by hand; the others fit
     /// what they hold already.
     pub fn selected_rows_with_heights(&self) -> Vec<u32> {
-        let rows = self.selected_range(Axis::Rows);
-        self.book
-            .row_heights_in(self.sheet, rows)
+        self.selected_ranges(Axis::Rows)
+            .into_iter()
+            .flat_map(|rows| self.book.row_heights_in(self.sheet, rows))
             .map(|(row, _)| row)
             .collect()
     }
@@ -309,8 +321,7 @@ impl GridState {
     /// default height goes too.
     pub fn fit_selected_row_heights(&mut self, heights: &[(u32, Option<f32>)]) {
         let view = self.view();
-        let rows = self.selected_range(Axis::Rows);
-        let default = (rows.start == 0 && rows.end == MAX_ROWS)
+        let default = (self.selected_ranges(Axis::Rows) == [0..MAX_ROWS])
             .then(|| self.book.custom_default_row_height(self.sheet))
             .filter(Option::is_some);
         if default.is_some() {
@@ -335,11 +346,21 @@ impl GridState {
     pub fn columns_to_fit(&self) -> (Vec<u32>, axcel_core::CellRange) {
         let used = self.book.used_range(self.sheet);
         let last = used.map_or(0, |u| u.end.col + 1);
-        let cols = self.selected_range(Axis::Cols);
-        let cols = (cols.start..cols.end.min(last.max(cols.start)))
+        let cols = self
+            .selected_ranges(Axis::Cols)
+            .into_iter()
+            .flat_map(|cols| cols.start..cols.end.min(last.max(cols.start)))
             .filter(|c| !self.is_col_hidden(*c))
             .collect();
-        (cols, self.selection())
+        let areas = self.areas();
+        // Every block spanned: columns between them are not among `cols`.
+        let around = |a: CellRange, b: &CellRange| {
+            CellRange::new(
+                CellRef::new(a.start.row.min(b.start.row), a.start.col.min(b.start.col)),
+                CellRef::new(a.end.row.max(b.end.row), a.end.col.max(b.end.col)),
+            )
+        };
+        (cols, areas[1..].iter().fold(areas[0], around))
     }
 
     /// Records sizes just changed as one step.
@@ -377,7 +398,7 @@ mod tests {
         s.set_digit_width(7.);
         s
     }
-    use axcel_core::{CellRef, SheetProtection};
+    use axcel_core::SheetProtection;
 
     fn at(s: &str) -> CellRef {
         s.parse().unwrap()

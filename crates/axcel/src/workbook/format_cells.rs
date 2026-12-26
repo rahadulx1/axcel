@@ -670,6 +670,7 @@ impl Workbook {
         let format_all = move |s: &mut GridState| {
             let mut merged = Ok(0);
             let undo_len = s.undo_len();
+            s.begin_several();
             match merge {
                 // A selection that cannot be merged stays as it is.
                 Some(true) => merged = s.merge_cells(MergeKind::Merge),
@@ -684,6 +685,7 @@ impl Workbook {
                 s.set_number_format(format);
             }
             s.delete_number_formats(&d.deleted);
+            s.end_several();
             s.merge_changes_since(undo_len);
             merged
         };

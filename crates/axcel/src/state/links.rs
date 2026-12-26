@@ -81,8 +81,10 @@ impl GridState {
             };
             self.apply_with(vec![(self.sheet, self.active, input)], None);
         }
-        self.book
-            .set_hyperlink(self.sheet, self.selection(), Hyperlink::to(address));
+        for area in self.areas() {
+            self.book
+                .set_hyperlink(self.sheet, area, Hyperlink::to(address));
+        }
         self.record_links(before, undo_len);
         Ok(())
     }
@@ -95,7 +97,9 @@ impl GridState {
         }
         let before = LinkStep::capture(self);
         let undo_len = self.undo.len();
-        self.book.clear_hyperlink(self.sheet, self.selection());
+        for area in self.areas() {
+            self.book.clear_hyperlink(self.sheet, area);
+        }
         self.record_links(before, undo_len);
     }
 

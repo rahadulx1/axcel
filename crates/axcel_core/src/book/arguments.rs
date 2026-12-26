@@ -29,6 +29,10 @@ pub enum ArgumentValue {
     Invalid,
 }
 
+/// The longest text a formula takes, as in Excel.
+const MAX_VALUE_CHARS: usize = 8192;
+const TOO_LONG: &str = "The value is too long to put in a formula.";
+
 impl Book {
     /// The value of `src`, an argument of a formula in the cell `at`, as
     /// Excel writes it beside the argument's box: text in quotes, the
@@ -47,6 +51,52 @@ impl Book {
             }) => ArgumentValue::Error(error),
             Some(e) => ArgumentValue::Value(written(&e)),
         }
+    }
+
+    /// The value of `src`, a part of a formula of the cell `at`, written
+    /// as a formula has it: what F9 puts in its place. `None` when it is
+    /// no whole expression; an error when the value is too long for one.
+    pub fn value_in_formula(
+        &self,
+        sheet: SheetId,
+        at: CellRef,
+        src: &str,
+    ) -> Option<Result<String, &'static str>> {
+        let expr = formula::parse_with(src, &|name| self.sheet_by_name(name)).ok()?;
+        if let Expr::Range(r) | Expr::SheetRef(_, r) = &expr
+            && u64::from(r.rows()) * u64::from(r.cols()) > MAX_VALUE_CHARS as u64
+        {
+            return Some(Err(TOO_LONG));
+        }
+        let e = formula::evaluate_cell(&expr, self, sheet, at);
+        let one = |v: &CellValue| match v {
+            CellValue::Number(n) => {
+                let plain = n.to_string();
+                if plain.len() > 21 {
+                    format!("{n:E}")
+                } else {
+                    plain
+                }
+            }
+            CellValue::Text(t) => format!("\"{}\"", t.replace('"', "\"\"")),
+            other => other.to_string(),
+        };
+        let Some(spill) = &e.spill else {
+            return Some(Ok(one(&e.value)));
+        };
+        let mut out = String::from("{");
+        for (i, value) in spill.values.iter().enumerate() {
+            if i > 0 {
+                let new_row = i % spill.cols.max(1) as usize == 0;
+                out.push(if new_row { ';' } else { ',' });
+            }
+            out.push_str(&one(value));
+            if out.len() > MAX_VALUE_CHARS {
+                return Some(Err(TOO_LONG));
+            }
+        }
+        out.push('}');
+        Some(Ok(out))
     }
 
     /// What the cell `at` would show with the formula `src` in it.

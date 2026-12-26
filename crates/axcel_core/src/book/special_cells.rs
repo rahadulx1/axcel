@@ -244,7 +244,7 @@ fn cells_of(area: CellRange) -> impl Iterator<Item = CellRef> {
 
 /// Cells, row by row, gathered into rectangles: runs along the rows, and
 /// equal runs of rows one under another.
-fn areas(cells: impl IntoIterator<Item = CellRef>) -> Vec<CellRange> {
+pub(super) fn areas(cells: impl IntoIterator<Item = CellRef>) -> Vec<CellRange> {
     let mut runs: Vec<CellRange> = Vec::new();
     for at in cells {
         match runs.last_mut() {
@@ -269,39 +269,16 @@ fn areas(cells: impl IntoIterator<Item = CellRef>) -> Vec<CellRange> {
 }
 
 /// `ranges` with what they share counted once, in order.
-fn disjoint(ranges: impl IntoIterator<Item = CellRange>) -> Vec<CellRange> {
+pub(super) fn disjoint(ranges: impl IntoIterator<Item = CellRange>) -> Vec<CellRange> {
     let mut out: Vec<CellRange> = Vec::new();
     for range in ranges {
         let mut left = vec![range];
         for taken in &out {
-            left = left.into_iter().flat_map(|r| without(r, *taken)).collect();
+            left = left.into_iter().flat_map(|r| r.minus(taken)).collect();
         }
         out.extend(left);
     }
     out.sort_by_key(|r| (r.start.row, r.start.col));
-    out
-}
-
-/// What of `range` lies outside `hole`.
-fn without(range: CellRange, hole: CellRange) -> Vec<CellRange> {
-    let Some(cut) = range.intersection(&hole) else {
-        return vec![range];
-    };
-    let block = |r0, c0, r1, c1| CellRange::new(CellRef::new(r0, c0), CellRef::new(r1, c1));
-    let (s, e) = (range.start, range.end);
-    let mut out = Vec::new();
-    if cut.start.row > s.row {
-        out.push(block(s.row, s.col, cut.start.row - 1, e.col));
-    }
-    if cut.start.col > s.col {
-        out.push(block(cut.start.row, s.col, cut.end.row, cut.start.col - 1));
-    }
-    if cut.end.col < e.col {
-        out.push(block(cut.start.row, cut.end.col + 1, cut.end.row, e.col));
-    }
-    if cut.end.row < e.row {
-        out.push(block(cut.end.row + 1, s.col, e.row, e.col));
-    }
     out
 }
 

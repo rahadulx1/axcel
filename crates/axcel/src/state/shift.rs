@@ -56,7 +56,9 @@ impl GridState {
             .book
             .plan_shift_cells(self.sheet, self.selection(), axis, insert, Inserted::Grow)
             .map_err(|e| e.message())?;
-        self.apply_shift(plan)
+        self.apply_shift(plan)?;
+        self.did(super::repeat::Repeat::ShiftCells(insert, axis));
+        Ok(())
     }
 
     /// Inserts the cells of `band`, moving the cells below it in its

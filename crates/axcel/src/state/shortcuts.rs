@@ -13,6 +13,14 @@ use super::room::{NO_ROOM, has_room_for};
 use super::styling::FormatLayers;
 use super::{EditKind, GridState};
 
+use super::repeat::Repeat;
+
+/// The cells of `part`, row by row.
+fn cells_of(part: axcel_core::CellRange) -> impl Iterator<Item = CellRef> {
+    (part.start.row..=part.end.row)
+        .flat_map(move |row| (part.start.col..=part.end.col).map(move |col| CellRef::new(row, col)))
+}
+
 impl GridState {
     /// Ctrl+Enter: writes the entry being typed into every selected cell
     /// and keeps the selection. Relative references in a formula shift
@@ -32,8 +40,7 @@ impl GridState {
             self.error = Some(e.to_string());
             return;
         }
-        let selection = self.selection();
-        let cells = u64::from(selection.rows()) * u64::from(selection.cols());
+        let cells = self.cells_selected();
         let room = if text.starts_with('=') {
             has_room_for(0, cells)
         } else {
@@ -48,13 +55,8 @@ impl GridState {
         }
         let (sheet, active) = (self.sheet, self.active);
         let mut edits = Vec::new();
-        let filtered = self.book.filtered_rows_in(sheet, selection);
-        for row in selection.start.row..=selection.end.row {
-            if filtered.binary_search(&row).is_ok() {
-                continue;
-            }
-            for col in selection.start.col..=selection.end.col {
-                let to = CellRef::new(row, col);
+        for part in self.shown_parts() {
+            for to in cells_of(part) {
                 if self.merge_anchor(to) != to {
                     continue;
                 }
@@ -79,6 +81,7 @@ impl GridState {
         let cells: Vec<CellRef> = edits.iter().map(|(_, at, _)| *at).collect();
         self.apply(edits);
         self.all_entered(&cells);
+        self.did(Repeat::EntryInAll(text));
     }
 
     /// Ctrl+; and Ctrl+Shift+;: types today's date (`2026-11-09`) or the
@@ -162,15 +165,12 @@ impl GridState {
         if self.editor.is_some() || !self.commit() {
             return;
         }
-        let (sheet, range) = (self.sheet, self.selection());
+        let sheet = self.sheet;
         // Only what a filter shows is cleared.
-        let filtered = self.book.filtered_rows_in(sheet, range);
-        let shown = range.rows_but(&filtered);
-        let edits: Vec<(SheetId, CellRef, String)> = self
-            .book
-            .inputs_in(sheet, range)
-            .into_iter()
-            .filter(|(at, _)| filtered.binary_search(&at.row).is_err())
+        let shown = self.shown_parts();
+        let edits: Vec<(SheetId, CellRef, String)> = shown
+            .iter()
+            .flat_map(|part| self.book.inputs_in(sheet, *part))
             .map(|(at, _)| (sheet, at, String::new()))
             .collect();
         let undo_len = self.undo.len();
@@ -192,7 +192,7 @@ impl GridState {
             .map(|notes| {
                 notes
                     .keys()
-                    .filter(|at| range.contains(**at) && filtered.binary_search(&at.row).is_err())
+                    .filter(|at| shown.iter().any(|part| part.contains(**at)))
                     .copied()
                     .collect()
             })
@@ -203,6 +203,7 @@ impl GridState {
         self.record_links(links_before, undo_len);
         self.record_notes(notes_before, undo_len);
         self.clip = None;
+        self.did(Repeat::ClearAll);
     }
 }
 

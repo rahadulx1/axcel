@@ -294,6 +294,7 @@ impl GridState {
         };
         if change.lines.is_some()
             || change.sheet.is_some()
+            || !change.also.is_empty()
             || change.batch.is_some()
             || change.table_made.is_some()
             || change.data.is_some()

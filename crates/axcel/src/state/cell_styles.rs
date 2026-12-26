@@ -37,10 +37,14 @@ impl GridState {
                 (clear, Some(NumberFormat::general()))
             }
         };
-        let range = self.selection();
-        self.book.set_style(self.sheet, range, patch);
-        if let Some(format) = format {
-            self.book.set_format(self.sheet, range, format);
+        self.did(super::repeat::Repeat::CellStyle(
+            style.cloned().map(Box::new),
+        ));
+        for range in self.areas() {
+            self.book.set_style(self.sheet, range, patch);
+            if let Some(format) = &format {
+                self.book.set_format(self.sheet, range, format.clone());
+            }
         }
         self.revision += 1;
         self.push_change(Change {

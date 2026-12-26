@@ -21,11 +21,41 @@
 //! is listed with all the cells it spills into. Excel does the same
 //! (`Range.DirectPrecedents`, `Range.DirectDependents`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use super::special_cells::{areas, disjoint};
 use super::{Addr, Book, Cell, cells_of};
 use crate::formula::Expr;
 use crate::{CellRange, CellRef, CellValue, SheetId};
+
+/// `found` by sheet, in the sheets' order, each as blocks that do not
+/// overlap: single cells gathered into blocks, and those in a larger block
+/// not listed again.
+fn by_sheet(found: HashSet<(SheetId, CellRange)>) -> Vec<(SheetId, Vec<CellRange>)> {
+    let mut sheets: BTreeMap<SheetId, (Vec<CellRef>, Vec<CellRange>)> = BTreeMap::new();
+    for (sheet, range) in found {
+        let (cells, blocks) = sheets.entry(sheet).or_default();
+        if range.is_single() {
+            cells.push(range.start);
+        } else {
+            blocks.push(range);
+        }
+    }
+    let size = |r: &CellRange| u64::from(r.rows()) * u64::from(r.cols());
+    sheets
+        .into_iter()
+        .map(|(sheet, (mut cells, mut blocks))| {
+            // The largest first: the rest mostly lie in them.
+            blocks.sort_unstable_by_key(|r| (std::cmp::Reverse(size(r)), r.start));
+            let mut out = disjoint(blocks);
+            cells.retain(|at| !out.iter().any(|r| r.contains(*at)));
+            cells.sort_unstable_by_key(|at| (at.row, at.col));
+            out.extend(areas(cells));
+            out.sort_unstable_by_key(|r| (r.start.row, r.start.col));
+            (sheet, out)
+        })
+        .collect()
+}
 
 /// How many names deep a definition is followed, as when evaluating.
 const MAX_NAME_DEPTH: u8 = 32;
@@ -151,6 +181,90 @@ impl Book {
             levels.push(level);
         }
         levels
+    }
+
+    /// What the formulas in `areas` of `sheet` read, directly or with
+    /// `all` at every remove, as blocks that do not overlap, by sheet.
+    pub fn precedents_of(
+        &self,
+        sheet: SheetId,
+        areas: &[CellRange],
+        all: bool,
+    ) -> Vec<(SheetId, Vec<CellRange>)> {
+        let mut front: Vec<Addr> = areas
+            .iter()
+            .flat_map(|area| self.formula_cells_in(sheet, *area))
+            .collect();
+        let mut seen: HashSet<Addr> = front.iter().copied().collect();
+        let mut read: HashSet<(SheetId, CellRange)> = HashSet::new();
+        while !front.is_empty() {
+            let mut next = Vec::new();
+            for formula in front {
+                for area in self.direct_precedents(formula.sheet, formula.at) {
+                    if !read.insert(area) || !all {
+                        continue;
+                    }
+                    for cell in self.formula_cells_in(area.0, area.1) {
+                        if seen.insert(cell) {
+                            next.push(cell);
+                        }
+                    }
+                }
+            }
+            front = next;
+        }
+        by_sheet(read)
+    }
+
+    /// The formulas that read a cell in `areas` of `sheet`, directly or
+    /// with `all` at every remove, as [`Book::precedents_of`] gives what
+    /// is read.
+    pub fn dependents_in(
+        &self,
+        sheet: SheetId,
+        areas: &[CellRange],
+        all: bool,
+    ) -> Vec<(SheetId, Vec<CellRange>)> {
+        // An empty cell may be read too, but there is no going through all
+        // those of a whole column: past what is used, only those of a
+        // small block are looked at.
+        let used = self.used_range(sheet);
+        let mut front: Vec<Addr> = areas
+            .iter()
+            .flat_map(|area| {
+                let few = u64::from(area.rows()) * u64::from(area.cols()) <= 4096;
+                let part = if few {
+                    Some(*area)
+                } else {
+                    used.and_then(|u| u.intersection(area))
+                };
+                part.into_iter()
+                    .flat_map(|p| cells_of(&p).collect::<Vec<_>>())
+            })
+            .map(|at| Addr { sheet, at })
+            .collect();
+        let mut seen: HashSet<Addr> = HashSet::new();
+        let mut readers: HashSet<(SheetId, CellRange)> = HashSet::new();
+        while !front.is_empty() {
+            let mut next = Vec::new();
+            for cell in front {
+                for (on, area) in self.direct_dependents(cell.sheet, cell.at) {
+                    let formula = Addr {
+                        sheet: on,
+                        at: area.start,
+                    };
+                    if !seen.insert(formula) {
+                        continue;
+                    }
+                    readers.insert((on, area));
+                    if all {
+                        next.extend(cells_of(&area).map(|at| Addr { sheet: on, at }));
+                    }
+                }
+            }
+            front = next;
+        }
+        by_sheet(readers)
     }
 
     /// The cell holding the formula that shows in `cell`: itself, or the

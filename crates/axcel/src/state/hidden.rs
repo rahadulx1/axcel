@@ -102,15 +102,25 @@ impl GridState {
         if !self.commit() {
             return Ok(());
         }
-        let (start, count) = self.selected_lines(axis);
-        let lines = start..start + count;
+        let runs = self.line_runs(axis);
+        let count: u32 = runs.iter().map(|r| r.end() - r.start() + 1).sum();
+        let last = runs.iter().map(|r| *r.end()).max().unwrap_or(0);
         let size = axis.size();
-        let hidden_inside = self.book.hidden_lines_in(self.sheet, axis, lines.clone());
+        let hidden_inside: u32 = runs
+            .iter()
+            .map(|r| {
+                self.book
+                    .hidden_lines_in(self.sheet, axis, *r.start()..r.end() + 1)
+            })
+            .sum();
         let hidden_total = self.book.hidden_lines_in(self.sheet, axis, 0..size);
         if size - count - (hidden_total - hidden_inside) == 0 {
             return Err(HideError(axis));
         }
-        let changed: Vec<(u32, bool)> = lines
+        let changed: Vec<(u32, bool)> = runs
+            .iter()
+            .cloned()
+            .flatten()
             .filter(|line| !self.book.is_line_hidden(self.sheet, axis, *line))
             .map(|line| (line, false))
             .collect();
@@ -118,19 +128,22 @@ impl GridState {
             return Ok(());
         }
         let view = self.view();
+        self.did(super::repeat::Repeat::HideLines(axis));
         // Groups keep their collapsed marks in step with what is hidden.
         let grouped = self.book.outline_depth(self.sheet, axis) > 0;
         if grouped {
-            self.hide_grouped_lines(axis, start..=start + count - 1, true, view);
+            if runs.len() > 1 {
+                self.refuse(super::ONE_AREA);
+                return Ok(());
+            }
+            self.hide_grouped_lines(axis, runs[0].clone(), true, view);
         } else {
             for (line, _) in &changed {
                 self.book.set_line_hidden(self.sheet, axis, *line, true);
             }
             self.revision += 1;
         }
-        let to = self
-            .book
-            .step_visible(self.sheet, axis, start + count - 1, 0);
+        let to = self.book.step_visible(self.sheet, axis, last, 0);
         let (whole_cols, whole_rows) = self.whole_lines();
         match axis {
             Axis::Rows if whole_rows => self.select_rows(to, false),
@@ -150,12 +163,11 @@ impl GridState {
         if !self.commit() {
             return;
         }
-        let (start, count) = self.selected_lines(axis);
-        let lines = start..start + count;
+        let runs = self.line_runs(axis);
         let changed: Vec<(u32, bool)> = self
             .book
             .hidden_lines(self.sheet, axis)
-            .filter(|line| lines.contains(line))
+            .filter(|line| runs.iter().any(|run| run.contains(line)))
             .map(|line| (line, true))
             .collect();
         if changed.is_empty() {
@@ -163,8 +175,12 @@ impl GridState {
         }
         let grouped = self.book.outline_depth(self.sheet, axis) > 0;
         if grouped {
+            if runs.len() > 1 {
+                self.refuse(super::ONE_AREA);
+                return;
+            }
             let view = self.view();
-            self.hide_grouped_lines(axis, start..=start + count - 1, false, view);
+            self.hide_grouped_lines(axis, runs[0].clone(), false, view);
         } else {
             for (line, _) in &changed {
                 self.book.set_line_hidden(self.sheet, axis, *line, false);
@@ -172,6 +188,7 @@ impl GridState {
             self.revision += 1;
         }
         // Lines shown again just before the view scroll into it.
+        self.did(super::repeat::Repeat::UnhideLines(axis));
         let first = changed[0].0;
         if first < axis.of(self.origin) {
             self.origin = axis.with(self.origin, first);

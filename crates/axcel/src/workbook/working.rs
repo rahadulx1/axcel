@@ -80,6 +80,7 @@ impl Workbook {
         self.most_held = self.most_held.max(self.state.cells_held());
         if self.most_held.max(std::mem::take(&mut self.expected)) <= AT_ONCE {
             let result = f(&mut self.state);
+            self.state.carry_to_group();
             self.applied(revision, cx);
             then(self, result, window, cx);
             return;
@@ -91,6 +92,7 @@ impl Workbook {
         self.hold_others(true, cx);
         let work = cx.background_executor().spawn(async move {
             let result = f(&mut state);
+            state.carry_to_group();
             (state, result)
         });
         cx.spawn_in(window, async move |this, cx| {

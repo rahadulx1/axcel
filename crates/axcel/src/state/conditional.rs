@@ -69,8 +69,9 @@ impl GridState {
         stop_if_true: bool,
     ) -> Result<(), String> {
         let mut result = Ok(());
-        self.restyle_if(|book, sheet, range| {
-            let mut rule = ConditionalRule::new(vec![range], rule, format);
+        let areas = self.areas();
+        self.restyle_if(|book, sheet, _| {
+            let mut rule = ConditionalRule::new(areas, rule, format);
             rule.stop_if_true = stop_if_true && rule.rule.has_format();
             match book.add_conditional_rule(sheet, rule) {
                 Ok(()) => true,
@@ -140,8 +141,16 @@ impl GridState {
     /// `whole_sheet`, removes every rule of the sheet), as one undoable
     /// step. Returns whether there was anything to clear.
     pub fn clear_conditional_rules(&mut self, whole_sheet: bool) -> bool {
-        self.restyle_if(|book, sheet, range| {
-            book.clear_conditional_rules(sheet, (!whole_sheet).then_some(range))
+        let areas = self.areas();
+        self.restyle_if(|book, sheet, _| {
+            if whole_sheet {
+                return book.clear_conditional_rules(sheet, None);
+            }
+            let mut cleared = false;
+            for area in areas {
+                cleared |= book.clear_conditional_rules(sheet, Some(area));
+            }
+            cleared
         })
     }
 }

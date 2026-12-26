@@ -136,10 +136,7 @@ const STATS_DELAY: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// The selection whose statistics are due, and the task that will work
 /// them out.
-pub(super) type StatsDue = (
-    (u64, axcel_core::SheetId, axcel_core::CellRange),
-    gpui::Task<()>,
-);
+pub(super) type StatsDue = (crate::state::StatsKey, gpui::Task<()>);
 
 pub(super) fn key_bindings() -> Vec<KeyBinding> {
     let ctx = Some(CONTEXT);
@@ -193,11 +190,7 @@ impl Workbook {
             self.stats_due = None;
             return;
         }
-        let key = (
-            self.state.revision(),
-            self.state.sheet(),
-            self.state.selection(),
-        );
+        let key = self.state.stats_key();
         if self.stats_due.as_ref().is_some_and(|(due, _)| *due == key) {
             return;
         }
@@ -484,6 +477,7 @@ impl Workbook {
                     .whitespace_nowrap()
                     // Not "Ready" while a file is read: the notice says so.
                     .children(self.loading.is_none().then(|| self.state.mode_label()))
+                    .children(self.state.select_mode_label())
                     .children(self.calculate_hint())
                     .children(self.circular_hint().map(|h| {
                         div()
