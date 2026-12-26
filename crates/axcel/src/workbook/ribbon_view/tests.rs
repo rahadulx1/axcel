@@ -1335,6 +1335,24 @@ fn the_badges_go_when_the_window_loses_the_keyboard(cx: &mut TestAppContext) {
 
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]
+fn alt_h_v_v_pastes_values(cx: &mut TestAppContext) {
+    let (wb, vcx) = open(cx, 1900.);
+    wb.update(vcx, |wb, _| {
+        wb.state.set_cell(CellRef::new(0, 0), "=1+2").unwrap();
+        wb.state.select(CellRef::new(0, 0), false);
+    });
+    vcx.simulate_keystrokes("ctrl-c down");
+    vcx.simulate_keystrokes("alt-h v");
+    assert!(wb.read_with(vcx, |wb, _| wb.menu_from("home.clipboard.paste")));
+    vcx.simulate_keystrokes("v");
+    vcx.run_until_parked();
+    assert!(!wb.read_with(vcx, |wb, _| wb.menu_open()));
+    let pasted = wb.read_with(vcx, |wb, _| wb.state.input(CellRef::new(1, 0)));
+    assert_eq!(pasted.as_deref(), Some("3"));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
 fn a_menu_a_keytip_opens_takes_excels_letters(cx: &mut TestAppContext) {
     let (wb, vcx) = open(cx, 1900.);
     press(&wb, vcx, Item::Control("home.font.bold"), Half::Main);

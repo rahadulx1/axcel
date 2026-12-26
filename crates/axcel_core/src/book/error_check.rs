@@ -25,7 +25,7 @@
 
 use super::{Addr, Book, Cell, Content, Grid, cells_of};
 use crate::formula::{self, Expr};
-use crate::{CellRange, CellRef, CellValue, LineEdit, SheetId};
+use crate::{CellRange, CellRef, CellValue, LinesMap, SheetId};
 
 /// A rule of error checking. The numbers are Excel's `XlErrorChecks`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -521,9 +521,10 @@ fn is_two_digit_year_date(text: &str) -> bool {
 }
 
 /// Moves the sheet's ignored ranges with inserted and deleted lines.
-pub(super) fn shift_lines(grid: &mut Grid, edit: &LineEdit) {
+pub(super) fn shift_lines(grid: &mut Grid, moves: &impl LinesMap) {
     grid.ignored_errors.retain_mut(|ignored| {
-        edit.map_range(ignored.range)
+        moves
+            .range(ignored.range)
             .map(|range| ignored.range = range)
             .is_some()
     });
@@ -532,7 +533,7 @@ pub(super) fn shift_lines(grid: &mut Grid, edit: &LineEdit) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Axis;
+    use crate::{Axis, LineEdit};
 
     fn at(s: &str) -> CellRef {
         s.parse().unwrap()

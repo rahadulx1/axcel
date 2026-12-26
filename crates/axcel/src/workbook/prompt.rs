@@ -16,7 +16,8 @@
 //!
 //! The keys are a dialog's (`dialog_keys.rs`): Tab, Shift+Tab and the
 //! arrows move between the buttons, Space and Enter press the one with
-//! the focus, and Escape answers Cancel where there is one.
+//! the focus, and Escape answers Cancel where there is one, or the only
+//! button of a message that has just one.
 
 use gpui::accesskit::{Action as A11yAction, Role};
 use gpui::{
@@ -115,7 +116,12 @@ fn step(count: usize, at: usize, cancel: Option<usize>, key: &str, shift: bool) 
         "right" | "down" => moved(true),
         "left" | "up" => moved(false),
         "enter" | "space" if at < count => Step::Answer(at),
-        "escape" => cancel.map_or(Step::Nothing, Step::Answer),
+        "escape" => match cancel {
+            Some(at) => Step::Answer(at),
+            // A message with one button has one answer.
+            None if count == 1 => Step::Answer(0),
+            None => Step::Nothing,
+        },
         _ => Step::Nothing,
     }
 }
@@ -331,6 +337,8 @@ mod tests {
         // With no Cancel to answer, Escape leaves the question open.
         assert_eq!(step(2, 0, None, "escape", false), Step::Nothing);
         assert_eq!(step(2, 0, None, "x", false), Step::Nothing);
+        // A message with only an OK is closed by it.
+        assert_eq!(step(1, 0, None, "escape", false), Step::Answer(0));
     }
 
     fn open(cx: &mut TestAppContext) -> (Entity<Workbook>, &mut VisualTestContext) {

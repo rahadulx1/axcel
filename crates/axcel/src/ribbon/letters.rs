@@ -9,6 +9,17 @@
 /// Excel's letters for the items of the menus of each control, by the
 /// control's id and the item's name (without a trailing ellipsis).
 const LETTERS: &[(&str, &[(&str, char)])] = &[
+    // Excel's Paste menu is a gallery of pictures; these are its badges,
+    // not read over UI Automation as the others were.
+    (
+        "home.clipboard.paste",
+        &[
+            ("Paste Special", 's'),
+            ("Paste Values", 'v'),
+            ("Paste Formats", 'r'),
+            ("Paste Transposed", 't'),
+        ],
+    ),
     (
         "home.clipboard.copy",
         &[("Copy", 'c'), ("Copy as Picture", 'p')],
