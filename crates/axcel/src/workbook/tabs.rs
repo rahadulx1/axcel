@@ -14,6 +14,7 @@ use gpui::{
 use super::a11y_shell::{Access, Press, on_press};
 use super::chrome::{self, BarButton, icon};
 use super::document::Notice;
+use super::excel_keys::{SelectAllSheets, UngroupSheets};
 use super::text_input::{Surface, TextTarget};
 use super::{
     Cancel, Confirm, DeleteSheet, Drag, InsertSheet, LINE_H, RenameSheet, TabNext, TabPrev,
@@ -231,6 +232,13 @@ impl Workbook {
             MenuItem::separator(),
             MenuItem::action("Hide Sheet", HideSheet),
         ];
+        if self.state.book.visible_sheet_ids().len() > 1 {
+            let all = MenuItem::action("Select All Sheets", SelectAllSheets);
+            items.push(all);
+        }
+        if !self.state.grouped().is_empty() {
+            items.push(MenuItem::action("Ungroup Sheets", UngroupSheets));
+        }
         let hidden = self.state.hidden_sheets();
         if !hidden.is_empty() {
             items.push(MenuItem::submenu(gpui::Menu {
@@ -436,7 +444,7 @@ impl Workbook {
                 this.update(cx, |s| s.switch_sheet(sheet));
             });
             let el = Access::new(Role::Tab, name.clone())
-                .selected(active)
+                .selected(active || self.state.is_grouped(sheet))
                 .place(index, count)
                 .apply(el);
             on_press(el, cx, switch)
@@ -453,6 +461,11 @@ impl Workbook {
             // underline.
             .when(!active, |d| {
                 d.h_full()
+                    // Selected with the one shown.
+                    .when(self.state.is_grouped(sheet), |d| {
+                        d.bg(colors::cell_bg())
+                            .text_color(colors::sheet_tab_active_text())
+                    })
                     .pb(px(ACTIVE_BOTTOM))
                     .when(parted, |d| {
                         d.child(
@@ -527,7 +540,12 @@ impl Workbook {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     window.focus(&this.focus, cx);
-                    this.update(cx, |s| s.switch_sheet(sheet));
+                    // The sheets selected with it stay so.
+                    this.update(cx, |s| {
+                        if !s.is_grouped(sheet) {
+                            s.switch_sheet(sheet);
+                        }
+                    });
                     let items = this.tab_menu_items();
                     this.open_menu(items, event.position, cx);
                 }),
@@ -538,6 +556,14 @@ impl Workbook {
                     // Keep the root from refocusing itself after we choose focus.
                     cx.stop_propagation();
                     window.focus(&this.focus, cx);
+                    if event.modifiers.secondary(cx) || event.modifiers.control {
+                        this.update(cx, |s| s.toggle_grouped(sheet));
+                        return;
+                    }
+                    if event.modifiers.shift {
+                        this.update(cx, |s| s.group_through(sheet));
+                        return;
+                    }
                     this.update(cx, |s| s.switch_sheet(sheet));
                     if event.click_count >= 2 {
                         this.start_rename(window, cx);

@@ -28,6 +28,7 @@ pub use super::duplicates::RemoveDuplicatesDialog;
 pub use super::edit_ranges::AllowEditRanges;
 pub use super::error_checking::ErrorChecking;
 pub use super::evaluate::EvaluateFormula;
+pub use super::excel_keys::{AccountingStyle, CommaStyle, CreateNames, PasteName};
 pub use super::format_cells::{FormatCells, FormatCellsOn, Tab as FormatCellsPage};
 pub use super::format_painter::FormatPainter;
 pub use super::function_dialogs::InsertFunction;
@@ -58,6 +59,7 @@ pub use super::sparkline_edit::{
     SetSparklineKind, SparklineStyles, ToggleSparklinePoint, UngroupSparklines,
 };
 pub use super::special_dialog::{GoToSpecial, SelectSpecial};
+pub use super::spelling::Spelling;
 pub use super::split::{RemoveSplit, SplitPanes};
 pub use super::status::ZoomActual;
 pub use super::styling::{

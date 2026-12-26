@@ -404,6 +404,48 @@ impl GridState {
         Ok(())
     }
 
+    /// F11: a chart of the selection on a sheet of its own, as one
+    /// undoable step.
+    pub fn chart_on_new_sheet(&mut self, kind: ChartType) -> Result<(), &'static str> {
+        /// The chart's size, in pixels at 100%.
+        const SIZE: (f32, f32) = (864., 504.);
+        if !self.commit() {
+            return Err("Finish the entry first");
+        }
+        let from = self.sheet;
+        let chart = self
+            .book
+            .chart_from_range(from, self.chart_scope(), kind)
+            .ok_or("Select the numbers to chart, with their headings if they have them")?;
+        let chart = axcel_io::chart_in_its_style(&chart, &self.book, from);
+        self.add_sheet();
+        let sheet = self.sheet;
+        if sheet == from {
+            return Ok(());
+        }
+        // The rest goes and comes with the sheet, which is the step.
+        let _ = (1..1000).find(|n| self.book.rename_sheet(sheet, &format!("Chart{n}")).is_ok());
+        self.book.set_show_gridlines(sheet, false);
+        let zoom = self.zoom();
+        let rect = Rect {
+            x: self.col_span(0, 1),
+            y: self.row_span(0, 1),
+            w: SIZE.0 * zoom,
+            h: SIZE.1 * zoom,
+        };
+        let like = Anchor::TwoCell {
+            from: Marker::default(),
+            to: Marker::default(),
+            follows: Follows::MoveAndSize,
+            size: None,
+        };
+        let anchor = self.anchor_at(&like, rect);
+        let kind = DrawingKind::Chart(Arc::new(chart));
+        self.drawing = self.book.add_drawing(sheet, anchor, kind, None);
+        self.revision += 1;
+        Ok(())
+    }
+
     /// The selected drawing's chart, if it is one.
     pub fn selected_chart(&self) -> Option<(DrawingId, Arc<Chart>)> {
         let drawing = self.selected_drawing()?;

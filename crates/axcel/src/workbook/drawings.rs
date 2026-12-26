@@ -59,6 +59,8 @@ pub(super) struct DrawingUi {
     /// The sparklines on screen laid out, by cell and cell size (in
     /// pixels at 100%), for the revision of the book they were made at.
     sparklines: (u64, HashMap<SparklineKey, Rc<[Mark]>>),
+    /// Ctrl+6: pictures and charts are not drawn, in this window.
+    pub(super) hidden: bool,
 }
 
 impl DrawingUi {
@@ -266,7 +268,7 @@ impl Workbook {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<Div> {
-        if self.state.drawings().next().is_none() {
+        if self.drawings.hidden || self.state.drawings().next().is_none() {
             self.drawings.charts.clear();
             return Vec::new();
         }

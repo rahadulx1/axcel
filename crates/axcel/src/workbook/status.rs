@@ -22,7 +22,7 @@ use super::chrome::{BarButton, Look, icon};
 use super::shell_keys::Control;
 use super::title_bar::CornerSides;
 use super::tokens::{self, TokenStyle};
-use super::{CONTEXT, Drag, Workbook, colors, dialog, document, primary};
+use super::{CONTEXT, Drag, Workbook, colors, dialog, document};
 use crate::state::{MAX_ZOOM, MIN_ZOOM};
 
 actions!(axcel, [ZoomIn, ZoomOut, ZoomActual]);
@@ -141,9 +141,8 @@ pub(super) type StatsDue = (crate::state::StatsKey, gpui::Task<()>);
 pub(super) fn key_bindings() -> Vec<KeyBinding> {
     let ctx = Some(CONTEXT);
     vec![
-        KeyBinding::new(primary("="), ZoomIn, ctx),
-        KeyBinding::new(primary("_"), ZoomOut, ctx),
-        KeyBinding::new(primary("shift--"), ZoomOut, ctx),
+        KeyBinding::new("ctrl-alt-=", ZoomIn, ctx),
+        KeyBinding::new("ctrl-alt--", ZoomOut, ctx),
     ]
 }
 

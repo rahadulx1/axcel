@@ -1,8 +1,8 @@
 //! Keeps `docs/shortcuts.md` in step with [`super::key_bindings`]. The
-//! page is generated from the Windows and Linux bindings: run `just docs`
-//! (or this test with `AXCEL_UPDATE_DOCS=1`) to rewrite it after changing a
-//! shortcut. On macOS, where the bindings differ, the test does nothing;
-//! the differences are written out by hand in [`MACOS`] below.
+//! page is generated from the Windows and Linux bindings, on any system
+//! ([`super::mac_keys`]): run `just docs` (or this test with
+//! `AXCEL_UPDATE_DOCS=1`) to rewrite it after changing a shortcut. How a
+//! Mac differs is written out by hand in [`MACOS`] below.
 
 use std::path::PathBuf;
 
@@ -13,27 +13,59 @@ use gpui::{KeyBinding, KeybindingKeystroke, Menu, MenuItem};
 const MACOS: &str = "\
 ## On macOS
 
-Shortcuts use Cmd where the tables show Ctrl, with these exceptions:
+The same keys do the same on a Mac, with either Ctrl or Cmd held where the \
+tables show Ctrl. Option is the Mac's Alt. What differs is what macOS keeps \
+for itself:
 
-- Ctrl stays Ctrl for <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> \
-(array formula), <kbd>Ctrl</kbd>+<kbd>Page Up</kbd> and \
-<kbd>Ctrl</kbd>+<kbd>Page Down</kbd> (previous and next sheet), \
-<kbd>Ctrl</kbd>+<kbd>`</kbd> (show formulas), \
-<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F9</kbd> (calculate all), \
-<kbd>Ctrl</kbd>+<kbd>F3</kbd> (name manager) and \
-<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F5</kbd> (refresh all pivot tables).
-- The Ctrl keys of the tables work too, but for Ctrl with an arrow or Space, \
-which the system keeps, and <kbd>Ctrl</kbd>+<kbd>Q</kbd>.
-- Paste Special is <kbd>Cmd</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> or \
-<kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd>.
-- Replace is <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>, since \
-<kbd>Cmd</kbd>+<kbd>H</kbd> hides the app.
-- Strikethrough is <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>, as in \
-Excel for Mac, instead of <kbd>Ctrl</kbd>+<kbd>5</kbd>.
-- Delete the previous word is <kbd>Alt</kbd>+<kbd>Backspace</kbd>.
-- Search is <kbd>Cmd</kbd>+<kbd>Ctrl</kbd>+<kbd>U</kbd>, as in Excel for \
-Mac, instead of <kbd>Alt</kbd>+<kbd>Q</kbd>.
+- Ctrl with an arrow, with Space or with <kbd>F1</kbd> to <kbd>F8</kbd> \
+belongs to the system: hold Cmd. \
+<kbd>Cmd</kbd>+<kbd>Q</kbd>, <kbd>Cmd</kbd>+<kbd>H</kbd>, \
+<kbd>Cmd</kbd>+<kbd>M</kbd>, <kbd>Cmd</kbd>+<kbd>Space</kbd>, \
+<kbd>Cmd</kbd>+<kbd>Tab</kbd> and <kbd>Cmd</kbd>+<kbd>`</kbd> do too: hold \
+Ctrl for the command of the table.
+- For the ribbon's letters tap Option and let go, then type them \
+(<kbd>Option</kbd>, <kbd>H</kbd>, <kbd>K</kbd>). Option held with a letter \
+types a character, as in every Mac app.
+- F1 to F12 need <kbd>Fn</kbd> on a keyboard set to control brightness and \
+sound with them, and <kbd>F11</kbd> shows the desktop until it is freed in \
+System Settings > Keyboard > Keyboard Shortcuts.
+- Excel for Mac's own keys work as well: <kbd>Cmd</kbd>+<kbd>Alt</kbd>+\
+<kbd>F</kbd> replaces, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> strikes \
+through, <kbd>Cmd</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> is Paste Special, \
+<kbd>Cmd</kbd>+<kbd>Ctrl</kbd>+<kbd>U</kbd> searches and \
+<kbd>Alt</kbd>+<kbd>Backspace</kbd> deletes the previous word.
 ";
+
+/// What Excel for Windows has on these keys and Axcel has not.
+const NOTES: &str = "\
+## The ribbon's letters
+
+Tap <kbd>Alt</kbd> and let go, then type the letters shown on the ribbon: \
+<kbd>Alt</kbd>, <kbd>H</kbd>, <kbd>K</kbd> is Comma Style. The letters of \
+Excel's old menus work too, tapped or with Alt held on the first: \
+<kbd>Alt</kbd>, <kbd>D</kbd>, <kbd>S</kbd> sorts and <kbd>Alt</kbd>, \
+<kbd>E</kbd>, <kbd>S</kbd> is Paste Special.
+
+## What a key cannot do
+
+- <kbd>Alt</kbd>+<kbd>F8</kbd> and <kbd>Alt</kbd>+<kbd>F11</kbd> say that \
+Axcel has no macros, and <kbd>Shift</kbd>+<kbd>F7</kbd> that it has no \
+thesaurus.
+- <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>0</kbd> may never reach Axcel: \
+Windows takes it to switch keyboard layouts, from Excel too. To free it, set \
+Switch Keyboard Layout to Not Assigned under Settings > Time & language > \
+Typing > Advanced keyboard settings > Input language hot keys. Home > \
+Format > Hide & Unhide > Unhide Columns works either way.
+";
+
+thread_local! {
+    static RENDERING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the page is being made on this thread.
+pub(super) fn rendering() -> bool {
+    RENDERING.get()
+}
 
 /// One command and the keys bound to it, in the order first bound.
 struct Command {
@@ -46,15 +78,19 @@ struct Command {
 fn render() -> String {
     let labels = menu_labels(&super::menus());
     let mut commands: Vec<Command> = Vec::new();
-    for binding in super::key_bindings() {
+    RENDERING.set(true);
+    let bindings = super::key_bindings();
+    RENDERING.set(false);
+    for binding in bindings {
         let action = short_name(binding.action().name());
         let keys = keys(&binding);
         match commands.iter_mut().find(|c| c.action == action) {
+            Some(command) if command.keys.contains(&keys) => {}
             Some(command) => command.keys.push(keys),
             None => {
                 let (menu, label) = match labels.iter().find(|(_, _, a)| *a == action) {
                     Some((menu, label, _)) => (Some(menu.clone()), label.clone()),
-                    None => (None, sentence(action)),
+                    None => (None, said(action)),
                 };
                 commands.push(Command {
                     action,
@@ -67,6 +103,8 @@ fn render() -> String {
     }
     for command in &mut commands {
         drop_shifted_aliases(&mut command.keys);
+        // The usual key is bound last, as the menus show it.
+        command.keys.reverse();
     }
 
     let mut out = String::from(
@@ -107,6 +145,8 @@ fn render() -> String {
             ));
         }
     }
+    out.push('\n');
+    out.push_str(NOTES);
     out.push('\n');
     out.push_str(MACOS);
     out
@@ -152,6 +192,20 @@ fn short_name(name: &'static str) -> &'static str {
     name.rsplit("::").next().unwrap_or(name)
 }
 
+/// What the page calls a command of no menu: its name, or more where its
+/// key does more.
+fn said(action: &str) -> String {
+    match action {
+        "ToggleAbsolute" => "Repeat the last command; in a formula, step through `$`".into(),
+        "FormatCellsOn" => "Format Cells, on its Font page".into(),
+        "ShowListChoices" => "Choose from the column's entries, or a cell's list".into(),
+        "InsertLines" => "Insert cells, rows or columns".into(),
+        "DeleteLines" => "Delete cells, rows or columns".into(),
+        "End" => "End mode: the next arrow goes to the edge of the data".into(),
+        _ => sentence(action),
+    }
+}
+
 /// `FillDown` becomes `Fill down`.
 fn sentence(action: &str) -> String {
     let mut out = String::new();
@@ -180,10 +234,10 @@ fn keystroke(stroke: &KeybindingKeystroke) -> String {
     let m = inner.modifiers;
     let mut parts = Vec::new();
     for (on, name) in [
-        (m.control, "Ctrl"),
+        // Cmd, as a Mac reads the bindings' main key, is Ctrl elsewhere.
+        (m.control || m.platform, "Ctrl"),
         (m.alt, "Alt"),
         (m.shift, "Shift"),
-        (m.platform, "Win"),
         (m.function, "Fn"),
     ] {
         if on {
@@ -222,7 +276,7 @@ fn key_name(key: &str) -> String {
 /// Some platforms report Shift+1 as `!`, so a shortcut on a shifted key is
 /// bound both ways. The page lists only the Shift form.
 fn drop_shifted_aliases(keys: &mut Vec<String>) {
-    const SHIFTED: &str = "~!@#$%^&*()_+:<>";
+    const SHIFTED: &str = "~!@#$%^&*()_+:<>{}\"";
     let has_shift_form = keys.iter().any(|k| k.contains("<kbd>Shift</kbd>"));
     if has_shift_form {
         keys.retain(|k| {
@@ -235,10 +289,6 @@ fn drop_shifted_aliases(keys: &mut Vec<String>) {
 
 #[test]
 fn shortcuts_page_is_up_to_date() {
-    // The page records the Windows and Linux bindings.
-    if cfg!(target_os = "macos") {
-        return;
-    }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/shortcuts.md");
     let expected = render();
     if std::env::var_os("AXCEL_UPDATE_DOCS").is_some() {

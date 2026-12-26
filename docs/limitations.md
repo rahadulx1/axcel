@@ -521,9 +521,17 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   rows. The search looks for the words in axcel's own names and
   descriptions. The Function Library's menus name the functions in
   English whatever the formula language.
-- **Go To Special.** Of several areas found one is selected: the one
-  with the active cell, or the first. Objects, Precedents and Dependents
-  are disabled. Last cell does not count cells that are only formatted.
+- **Go To Special.** Objects are disabled. Last cell does not count cells
+  that are only formatted.
+- **Several blocks selected.** Formats, Delete, Clear, Ctrl+Enter, the
+  status bar and Copy (of blocks that line up) take them all. The other
+  commands work on one block and say so, some of them where Excel would
+  take several.
+- **Grouped sheets.** Entries, Delete, fills and formats go to every sheet
+  of the group. Inserting and deleting rows, columns or cells, sorting and
+  what else changes a sheet's shape work on the sheet shown alone.
+- **Spelling.** F7 uses the system's dictionary, in the system's language.
+  Windows before 8 has none. There is no thesaurus.
 - **Formula bar.** The bar grows with an entry of several lines even when it
   is not expanded, which Excel's does not, and has no scroll arrows.
 - **Sheet tabs.** The tab scroll buttons move one tab; Ctrl+click and

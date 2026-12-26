@@ -398,7 +398,14 @@ impl Workbook {
         } else {
             ""
         };
-        format!("{}{}{edited}", self.display_name(), self.window_number())
+        // As Excel says that several sheets are selected.
+        let group = if self.state.grouped().is_empty() {
+            ""
+        } else {
+            " \u{2014} Group"
+        };
+        let (name, number) = (self.display_name(), self.window_number());
+        format!("{name}{number}{group}{edited}")
     }
 
     pub(super) fn new_window(&mut self, cx: &mut Context<Self>) {

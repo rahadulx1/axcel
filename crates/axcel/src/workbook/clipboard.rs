@@ -82,7 +82,7 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
     ];
     // Cmd+Ctrl+V is Excel for Mac's Paste Special. Elsewhere the primary
     // key is Ctrl itself, so the same pattern would take Ctrl+V from Paste.
-    if cfg!(target_os = "macos") {
+    if super::mac_keys() {
         bindings.push(KeyBinding::new("cmd-ctrl-v", PasteSpecialDialog, ctx));
     }
     bindings

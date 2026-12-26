@@ -15,6 +15,14 @@ impl GridState {
         self.own_style(self.active).named_style
     }
 
+    /// [`GridState::apply_cell_style`] with one of Excel's styles.
+    pub fn apply_style_named(&mut self, name: &str) {
+        let styles = self.book.all_named_styles();
+        if let Some(style) = styles.iter().find(|s| s.name.name() == name) {
+            self.apply_cell_style(Some(style));
+        }
+    }
+
     /// Puts the selection in `style`, or in Normal without one. The style
     /// gives the cells the parts it has and leaves the others; Normal has
     /// them all, so it clears what the cells had. A cell's checkbox is no

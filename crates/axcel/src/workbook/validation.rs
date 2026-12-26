@@ -365,6 +365,7 @@ pub(super) fn on_actions(root: Div, cx: &mut Context<Workbook>) -> Div {
             || !(this.open_filter_menu_at_active(window, cx)
                 || this.open_pivot_filter_at_active(window, cx))
         {
+            // Elsewhere, the entries of the column.
             this.open_validation_list(window, cx);
         }
     }))
@@ -782,12 +783,21 @@ impl Workbook {
             self.close_validation_list(window, cx);
             return;
         }
-        if !self.state.has_list_dropdown() || !self.state.commit() {
+        if self.is_modal() || !self.state.commit() {
             cx.notify();
             return;
         }
         let at = self.state.active();
-        let items = self.state.list_choices();
+        let items = if self.state.has_list_dropdown() {
+            self.state.list_choices()
+        } else {
+            let entries = self.state.column_entries();
+            if entries.is_empty() {
+                cx.notify();
+                return;
+            }
+            entries
+        };
         let current = self.state.display(at).unwrap_or_default();
         let highlighted = items.iter().position(|i| *i == current).unwrap_or(0);
         let scroll = UniformListScrollHandle::new();

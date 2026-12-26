@@ -42,6 +42,27 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# The spelling checker Windows has (`workbook/dictionary.rs`): already in
+# the graph through gpui-pre.
+windows = { version = "0.62.2", features = [
+    "Win32_Globalization",
+    "Win32_System_Com",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The one macOS has: already in the graph through gpui-pre.
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSSpellChecker",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSRange",
+    "NSString",
+] }
+
 [lints]
 workspace = true
 

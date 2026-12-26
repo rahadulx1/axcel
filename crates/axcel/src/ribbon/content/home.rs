@@ -441,10 +441,19 @@ pub const HOME: Tab = Tab {
                     "Accounting Number Format",
                     "AN",
                     fluent("money"),
-                    Run::Missing,
-                    no_menu,
+                    act!(ra::AccountingStyle),
+                    |_| {
+                        let page = ra::FormatCellsPage::Number;
+                        vec![
+                            MenuItem::action("$ Accounting", ra::AccountingStyle),
+                            MenuItem::action(
+                                "More Accounting Formats\u{2026}",
+                                ra::FormatCellsOn { page },
+                            ),
+                        ]
+                    },
                 )
-                .missing(),
+                .says("Show the number as money, the signs and points in line."),
                 button(
                     "home.number.percent",
                     "Percent Style",
@@ -458,9 +467,9 @@ pub const HOME: Tab = Tab {
                     "Comma Style",
                     "K",
                     fluent("comma"),
-                    Run::Missing,
+                    act!(ra::CommaStyle),
                 )
-                .missing(),
+                .says("Show the number with a separator for thousands and two decimals."),
                 button(
                     "home.number.increase_decimal",
                     "Increase Decimal",
@@ -579,7 +588,7 @@ pub const HOME: Tab = Tab {
                     "Insert",
                     "I",
                     fluent("table_cell_add"),
-                    act!(wb::InsertLines),
+                    act!(wb::InsertCellsDown),
                     |_| {
                         vec![
                             MenuItem::action("Insert Cells\u{2026}", wb::InsertLines),
@@ -597,7 +606,7 @@ pub const HOME: Tab = Tab {
                     "Delete",
                     "D",
                     fluent("table_cell_cross"),
-                    act!(wb::DeleteLines),
+                    act!(wb::DeleteCellsUp),
                     |_| {
                         vec![
                             MenuItem::action("Delete Cells\u{2026}", wb::DeleteLines),

@@ -308,12 +308,14 @@ mod data_tools;
 mod dialog;
 mod dialog_field;
 mod dialog_keys;
+mod dictionary;
 mod document;
 mod drawings;
 mod duplicates;
 mod edit_ranges;
 mod error_checking;
 mod evaluate;
+mod excel_keys;
 mod filter;
 mod find;
 mod flyout;
@@ -367,6 +369,7 @@ mod sort;
 mod sparkline_dialog;
 mod sparkline_edit;
 mod special_dialog;
+mod spelling;
 mod split;
 mod status;
 mod styling;
@@ -3300,7 +3303,6 @@ impl Workbook {
             Confirm => |s| s.confirm(true),
             ConfirmUp => |s| s.confirm(false),
             TabPrev => |s| s.tab(false),
-            ToggleAbsolute => GridState::toggle_absolute,
             Backspace => GridState::backspace,
             PageUp => |s| s.page(false, false),
             PageDown => |s| s.page(true, false),
@@ -3319,8 +3321,10 @@ impl Workbook {
             SelectWordRight => |s| s.word_step(true, true),
             DeleteWordBack => GridState::delete_word_back,
             GoToStart => GridState::go_home,
-            SelectAll => GridState::select_all,
         })
+        .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
+            this.select_all_or_arguments(window, cx);
+        }))
         .on_action(cx.listener(|this, _: &Delete, window, cx| {
             this.work_on_cells("Deleting", window, cx, GridState::delete);
         }))
@@ -3339,6 +3343,15 @@ impl Workbook {
         }))
         .on_action(cx.listener(|this, _: &Undo, window, cx| {
             this.work_unless_modal("Undoing", window, cx, GridState::undo);
+        }))
+        .on_action(cx.listener(|this, _: &ToggleAbsolute, window, cx| {
+            // F4 goes round the dollar signs in an entry, and elsewhere
+            // repeats the last command.
+            if this.state.editor().is_some() {
+                this.update(cx, GridState::toggle_absolute);
+            } else {
+                this.repeat_last(window, cx);
+            }
         }))
         .on_action(cx.listener(|this, _: &Redo, window, cx| {
             this.work_unless_modal("Redoing", window, cx, GridState::redo);
@@ -3463,6 +3476,10 @@ impl Workbook {
                 }),
             )
             .on_action(cx.listener(|this, _: &calc::CalculateNow, window, cx| {
+                if this.state.editor().is_some() {
+                    this.evaluate_entry(cx);
+                    return;
+                }
                 this.work_unless_modal("Calculating", window, cx, GridState::calculate_now);
             }))
             .on_action(cx.listener(|this, _: &calc::CalculateSheet, window, cx| {
@@ -3543,10 +3560,10 @@ impl Workbook {
                 this.shift_cells(false, Axis::Cols, window, cx);
             }))
             .on_action(cx.listener(|this, _: &InsertLines, window, cx| {
-                this.edit_lines(true, None, window, cx)
+                this.insert_or_delete(true, window, cx);
             }))
             .on_action(cx.listener(|this, _: &DeleteLines, window, cx| {
-                this.edit_lines(false, None, window, cx)
+                this.insert_or_delete(false, window, cx);
             }))
             .on_action(cx.listener(|this, _: &HideRows, _, cx| {
                 this.hide_lines(Axis::Rows, true, cx);
@@ -3586,6 +3603,8 @@ impl Workbook {
         let root = Self::on_custom_list_actions(root, cx);
         let root = Self::on_function_actions(root, cx);
         let root = Self::on_special_actions(root, cx);
+        let root = Self::on_excel_keys(root, cx);
+        let root = Self::on_spelling_actions(root, cx);
         let root = Self::on_what_if_actions(root, cx);
         let root = Self::on_filter_actions(root, cx);
         let root = Self::on_evaluate_actions(root, cx);
@@ -3778,11 +3797,24 @@ impl Workbook {
     }
 }
 
+/// Whether [`key_bindings`] has the keys only a Mac has. The page of
+/// shortcuts, which is of the others', is made without them on any system.
+fn mac_keys() -> bool {
+    #[cfg(test)]
+    if shortcut_docs::rendering() {
+        return false;
+    }
+    cfg!(target_os = "macos")
+}
+
 /// Default key bindings, scoped to the workbook.
 pub fn key_bindings() -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
     let ctx = Some(CONTEXT);
-    let mut bindings = vec![
+    // First, so that a menu shows the usual key of a command and not a
+    // second one (Ctrl+B, not Ctrl+2).
+    let mut bindings = excel_keys::key_bindings();
+    bindings.extend([
         KeyBinding::new("up", MoveUp, ctx),
         KeyBinding::new("down", MoveDown, ctx),
         KeyBinding::new("left", MoveLeft, ctx),
@@ -3805,7 +3837,7 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("shift-home", SelectHome, ctx),
         KeyBinding::new("end", End, ctx),
-    ];
+    ]);
     bindings.extend([
         KeyBinding::new("shift-end", SelectEnd, ctx),
         KeyBinding::new("shift-f10", ContextMenu, ctx),
@@ -3817,19 +3849,15 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
         KeyBinding::new("alt-shift-left", SelectWordLeft, Some(TEXT_CONTEXT)),
         KeyBinding::new("alt-shift-right", SelectWordRight, Some(TEXT_CONTEXT)),
         KeyBinding::new("alt-enter", NewLine, ctx),
-        KeyBinding::new(
-            if cfg!(target_os = "macos") {
-                "alt-backspace"
-            } else {
-                "ctrl-backspace"
-            },
-            DeleteWordBack,
-            ctx,
-        ),
+        KeyBinding::new("ctrl-backspace", DeleteWordBack, ctx),
         KeyBinding::new("shift-pageup", SelectPageUp, ctx),
         KeyBinding::new("shift-pagedown", SelectPageDown, ctx),
         KeyBinding::new("shift-space", SelectRow, ctx),
     ]);
+    // The Mac's own key for it.
+    if mac_keys() {
+        bindings.push(KeyBinding::new("alt-backspace", DeleteWordBack, ctx));
+    }
     let m = PRIMARY;
     bindings.extend([
         KeyBinding::new(leak(format!("{m}-up")), JumpUp, ctx),
@@ -3853,7 +3881,6 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
         KeyBinding::new(leak(format!("{m}-a")), SelectAll, ctx),
         KeyBinding::new(leak(format!("{m}-z")), Undo, ctx),
         KeyBinding::new(leak(format!("{m}-shift-z")), Redo, ctx),
-        KeyBinding::new(leak(format!("{m}-y")), Redo, ctx),
         KeyBinding::new(leak(format!("{m}-c")), Copy, ctx),
         KeyBinding::new(leak(format!("{m}-x")), Cut, ctx),
         KeyBinding::new(leak(format!("{m}-v")), Paste, ctx),
@@ -3880,11 +3907,12 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
         KeyBinding::new(leak(format!("{m}-shift-0")), UnhideColumns, ctx),
         KeyBinding::new(leak(format!("{m}-)")), UnhideColumns, ctx),
         KeyBinding::new(leak(format!("{m}-f")), Find, ctx),
-        KeyBinding::new(leak(format!("{m}-g")), FindNext, ctx),
-        KeyBinding::new(leak(format!("{m}-shift-g")), FindPrevious, ctx),
         KeyBinding::new(leak(format!("{m}-shift-l")), ToggleFilter, ctx),
-        KeyBinding::new(leak(format!("{m}-q")), Quit, None),
     ]);
+    // On Windows Ctrl+Q is Excel's Quick Analysis; Alt+F4 closes.
+    if mac_keys() {
+        bindings.push(KeyBinding::new("cmd-q", Quit, None));
+    }
     // Number formats on Cmd/Ctrl+Shift+~ and 1 to 6, as in other
     // spreadsheets. Shift+digit is reported as either key depending on
     // the platform.
@@ -3928,12 +3956,11 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
     bindings.push(KeyBinding::new("alt-f3", FocusNameBox, ctx));
     bindings.push(KeyBinding::new("ctrl-pagedown", NextSheet, ctx));
     bindings.push(KeyBinding::new("ctrl-pageup", PreviousSheet, ctx));
-    // Replace is Ctrl+H elsewhere, but Cmd+H on macOS hides the app.
-    if cfg!(target_os = "macos") {
+    // Cmd+H on macOS hides the app, so there is a second key.
+    if mac_keys() {
         bindings.push(KeyBinding::new("cmd-alt-f", Replace, ctx));
-    } else {
-        bindings.push(KeyBinding::new("ctrl-h", Replace, ctx));
     }
+    bindings.push(KeyBinding::new("ctrl-h", Replace, ctx));
     bindings.push(KeyBinding::new("ctrl-`", ToggleFormulas, ctx));
     bindings.push(KeyBinding::new("f9", calc::CalculateNow, ctx));
     bindings.push(KeyBinding::new("shift-f9", calc::CalculateSheet, ctx));
@@ -3947,8 +3974,9 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
     bindings
 }
 
-/// Every shortcut of the app: [`key_bindings`], and on macOS the same
-/// ones with Ctrl.
+/// Every shortcut of the app: [`key_bindings`], and on macOS those with
+/// Cmd also with Ctrl and those with Ctrl also with Cmd, so that a key
+/// learnt on Windows does the same whichever of the two is held.
 pub fn all_key_bindings(cx: &App) -> Vec<gpui::KeyBinding> {
     let mut bindings = key_bindings();
     if !cfg!(target_os = "macos") {
@@ -3956,29 +3984,43 @@ pub fn all_key_bindings(cx: &App) -> Vec<gpui::KeyBinding> {
     }
     // First, so that a menu shows the Cmd key and any binding of the same
     // keys wins.
-    let mut all = with_ctrl(&bindings, cx);
+    let mut all = with_the_other(&bindings, cx);
     all.append(&mut bindings);
     all
 }
 
-/// The shortcuts of `bindings` made with Cmd, made with Ctrl: Excel for
-/// Mac takes most of Windows' keys as they are. Not those the system
-/// keeps (Ctrl+arrows and Ctrl+Space), nor Ctrl+Q.
-fn with_ctrl(bindings: &[gpui::KeyBinding], cx: &App) -> Vec<gpui::KeyBinding> {
+/// The shortcuts of `bindings` made with Cmd, made with Ctrl, and the
+/// other way round. Not those the system keeps: Ctrl with an arrow or
+/// Space, and Cmd with Q, H, M, Space, Tab or `.
+fn with_the_other(bindings: &[gpui::KeyBinding], cx: &App) -> Vec<gpui::KeyBinding> {
     let taken: Vec<String> = bindings.iter().map(shortcut_text).collect();
-    let kept = ["up", "down", "left", "right", "space", "q"];
+    let kept_with_ctrl = ["up", "down", "left", "right", "space"];
+    let kept_with_cmd = ["q", "h", "m", "space", "tab", "`", "backspace"];
     bindings
         .iter()
         .filter_map(|binding| {
             let text = shortcut_text(binding);
-            let rest = text.strip_prefix("cmd-")?;
-            let ctrl = format!("ctrl-{rest}");
-            let key = binding.keystrokes().first()?.inner().key.clone();
-            if kept.contains(&key.as_str()) || taken.contains(&ctrl) {
+            let stroke = binding.keystrokes().first()?.inner();
+            let key = stroke.key.as_str();
+            let other = if let Some(rest) = text.strip_prefix("cmd-") {
+                if stroke.modifiers.control
+                    || (kept_with_ctrl.contains(&key) && !stroke.modifiers.shift)
+                {
+                    return None;
+                }
+                format!("ctrl-{rest}")
+            } else {
+                let rest = text.strip_prefix("ctrl-")?;
+                if kept_with_cmd.contains(&key) {
+                    return None;
+                }
+                format!("cmd-{rest}")
+            };
+            if taken.contains(&other) {
                 return None;
             }
             gpui::KeyBinding::load(
-                &ctrl,
+                &other,
                 binding.action().boxed_clone(),
                 binding.predicate(),
                 false,
@@ -4131,6 +4173,8 @@ pub fn menus() -> Vec<gpui::Menu> {
                     ],
                 }),
                 MenuItem::separator(),
+                MenuItem::action("Repeat", excel_keys::RepeatLast),
+                MenuItem::separator(),
                 MenuItem::action("Select All", SelectAll),
                 MenuItem::separator(),
                 MenuItem::action("Find…", Find),
@@ -4144,6 +4188,7 @@ pub fn menus() -> Vec<gpui::Menu> {
             .chain(drawings::menu_items())
             .chain(charts::menu_items())
             .chain(names::menu_items())
+            .chain(spelling::menu_items())
             .collect(),
         },
         panes::view_menu(),
@@ -4296,7 +4341,9 @@ mod tests {
             // Alt+Shift+Left and Right are Excel's Ungroup and Group on the
             // grid, and select by word where text is typed: contexts
             // apart (`alt_shift_arrows_group_on_the_grid_alone`).
-            if action.ends_with("::PivotGroup") || action.ends_with("::PivotUngroup") {
+            // So is Shift+Backspace: the active cell alone, or a letter back.
+            let apart = ["::PivotGroup", "::PivotUngroup", "::SelectActiveCell"];
+            if apart.iter().any(|a| action.ends_with(a)) {
                 continue;
             }
             if let Some(earlier) = seen.insert(keys.clone(), action) {
@@ -4796,8 +4843,14 @@ mod walk_tests {
                 assert!(keys.contains(&format!("{held}-{key}")), "{held}-{key}");
             }
         }
+        // And Excel's own with Ctrl are there with Cmd.
+        for key in ["g", "shift-8", "[", "2", "'", "f2", "shift-pagedown"] {
+            for held in ["cmd", "ctrl"] {
+                assert!(keys.contains(&format!("{held}-{key}")), "{held}-{key}");
+            }
+        }
         // The system's own stay the system's.
-        for key in ["ctrl-up", "ctrl-left", "ctrl-space", "ctrl-q"] {
+        for key in ["ctrl-up", "ctrl-left", "ctrl-space", "cmd-h", "cmd-m"] {
             assert!(!keys.contains(&key.to_owned()), "{key}");
         }
     }

@@ -644,17 +644,16 @@ pub(super) fn key_bindings(ctx: Option<&'static str>) -> Vec<gpui::KeyBinding> {
     let mut bindings = vec![KeyBinding::new("ctrl-f1", ToggleRibbon, ctx)];
     if !menu::wants_menu_bar() {
         bindings.push(KeyBinding::new("f10", FocusRibbon, ctx));
-        // Alt pressed and let go on its own, where it is not Option.
-        if cfg!(not(target_os = "macos")) {
-            bindings.push(KeyBinding::new("alt", FocusRibbon, ctx));
-        }
+        // Alt (or Option) pressed and let go on its own.
+        bindings.push(KeyBinding::new("alt", FocusRibbon, ctx));
     }
     bindings
 }
 
-/// Whether KeyTips are offered: where Alt is free for them. On macOS it
-/// is Option and the menu bar has the keyboard, as in Excel for Mac.
-fn keytips_offered() -> bool {
+/// Whether Alt held with a letter is a KeyTip. On macOS Option with a
+/// letter types one (é, ß), so there Option is tapped first; the keys
+/// after it are the same.
+fn alt_letters_offered() -> bool {
     cfg!(not(target_os = "macos"))
 }
 
@@ -788,6 +787,25 @@ impl Workbook {
         )
         .capture_action(cx.listener(|this, _: &super::Undo, _, _| this.ribbon.tabs.restoring()))
         .capture_action(cx.listener(|this, _: &super::Redo, _, _| this.ribbon.tabs.restoring()))
+    }
+
+    /// The command about to run brings something back.
+    pub(super) fn ribbon_restoring(&mut self) {
+        self.ribbon.tabs.restoring();
+    }
+
+    /// Ctrl+Shift+F1: only the cells, or everything again.
+    pub(super) fn toggle_full_screen_ribbon(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = if self.ribbon_mode() == Mode::FullScreen {
+            Mode::Always
+        } else {
+            Mode::FullScreen
+        };
+        self.set_ribbon_mode(mode, window, cx);
     }
 
     /// The ribbon lets the keyboard go: its badges, an old menu's key
@@ -1330,7 +1348,7 @@ impl Workbook {
     ) {
         // In the backstage view Alt shows or hides its KeyTips.
         if self.backstage_open() {
-            self.ribbon.file_tips = tips && keytips_offered() && !self.ribbon.file_tips;
+            self.ribbon.file_tips = tips && !self.ribbon.file_tips;
             cx.notify();
             return;
         }
@@ -1350,7 +1368,7 @@ impl Workbook {
         } else {
             let frame = self.ribbon_frame(window, cx);
             self.ribbon.keys = Some(Item::Tab(frame.tab.id));
-            self.ribbon.tips = (tips && keytips_offered()).then(KeyTips::new);
+            self.ribbon.tips = tips.then(KeyTips::new);
             if !self.ribbon.display.tabs_in_window() {
                 self.ribbon.display.show();
             }
@@ -1397,7 +1415,7 @@ impl Workbook {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !keytips_offered() || self.is_modal() {
+        if !alt_letters_offered() || self.is_modal() {
             return false;
         }
         let frame = self.ribbon_frame(window, cx);
@@ -1551,6 +1569,21 @@ impl Workbook {
             .map(|(tip, _)| tip)
             .collect();
         cx.notify();
+        // Alt tapped and then a letter of one of Excel 2003's menus, as
+        // when both are held (`ribbon_alt_letter`).
+        if let keytips::Key::Char(c) = key
+            && tips.level() == Level::Tabs
+            && tips.typed().is_empty()
+            && !list
+                .iter()
+                .any(|t| t.keys.starts_with(c.to_ascii_uppercase()))
+            && let Some(legacy) = Legacy::begin(c)
+        {
+            self.ribbon.keys = None;
+            self.ribbon.folded = None;
+            self.ribbon.legacy = Some(legacy);
+            return true;
+        }
         match tips.key(key, &list) {
             keytips::Outcome::Handled => self.ribbon.tips = Some(tips),
             keytips::Outcome::Navigate => return false,
