@@ -30,7 +30,7 @@ getrandom = "0.3"
 [dev-dependencies]
 divan = "0.1.21"
 
-[target."cfg(windows)".dev-dependencies]
+[target.'cfg(any(windows, target_os = "macos"))'.dev-dependencies]
 # The app's allocator, so that the `stress` example measures what it does.
 mimalloc.workspace = true
 

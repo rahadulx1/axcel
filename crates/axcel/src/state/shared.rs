@@ -21,9 +21,12 @@ use super::{Change, GridState};
 
 /// Lets go of what may hold the last of a large book on a thread of its
 /// own, as freeing millions of cells would hold up the window.
-fn drop_elsewhere(old: impl Send + 'static) {
+pub fn drop_elsewhere(old: impl Send + 'static) {
     // Without a thread to be had it is dropped here.
-    let _ = std::thread::Builder::new().spawn(move || drop(old));
+    let _ = std::thread::Builder::new().spawn(move || {
+        drop(old);
+        crate::allocator::give_back();
+    });
 }
 
 /// The undo or redo steps of a document, shared between its windows: a

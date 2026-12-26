@@ -587,7 +587,7 @@ impl Workbook {
         let load = cx.background_executor().spawn({
             let path = path.clone();
             async move {
-                match text {
+                let loaded = match text {
                     None => axcel_io::load_reporting(&path, password.as_deref(), &progress)
                         .map(|l| (l, false)),
                     Some((options, bytes)) => {
@@ -598,7 +598,9 @@ impl Workbook {
                         let bom = delimited::has_utf8_bom(&bytes);
                         axcel_io::load_delimited(&path, &bytes, &options).map(|l| (l, bom))
                     }
-                }
+                };
+                crate::allocator::give_back();
+                loaded
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -615,7 +617,8 @@ impl Workbook {
                         // The loaded book keeps the formula language
                         // the window had.
                         let locale = wb.state.formula_locale();
-                        wb.state = GridState::new(book);
+                        let old = std::mem::replace(&mut wb.state, GridState::new(book));
+                        crate::state::drop_elsewhere(old.book);
                         wb.state.set_formula_locale(locale);
                         if let Some((original, copy)) = wb.restoring.take() {
                             // Recovered changes: they belong to the original
@@ -844,6 +847,8 @@ impl Workbook {
                 let more_sheets = csv && book.sheet_count() > 1;
                 let formulas = csv && book.has_formulas(sheet);
                 let kept = book.sheet_name(sheet).to_owned();
+                drop(book);
+                crate::allocator::give_back();
                 (result, saved_notes, more_sheets, formulas, kept)
             }
         });

@@ -6,6 +6,7 @@ use std::fmt;
 use super::deps::{FastMap, FastSet};
 use super::{Addr, Book, Cell, Grid, Note};
 use crate::formula;
+use crate::threads::{in_parts, joined, thread_count};
 use crate::{
     CellRange, CellRef, CellStyle, CellValue, Color, MAX_COLS, MAX_ROWS, NumberFormat, SheetId,
     StylePatch,
@@ -357,12 +358,10 @@ impl Book {
             .iter()
             .filter_map(|at| Some((*at, self.take(Addr { sheet, at: *at })?)))
             .collect();
-        let mut touched: Vec<Addr> = Vec::with_capacity(taken.len() * 2);
         let mut rejoin = Vec::new();
         for (from, cell) in &taken {
             let to = CellRef::new(dest[&from.row], from.col);
             let addr = Addr { sheet, at: to };
-            touched.push(addr);
             let rows = i64::from(to.row) - i64::from(from.row);
             if let Some((copy, join)) = cell.copy_moved(rows) {
                 self.put_cell(addr, copy, false);
@@ -387,7 +386,7 @@ impl Book {
         }
         self.join_runs(rejoin);
         // Where they were changes too, some of it left empty.
-        touched.extend(cells.iter().map(|at| Addr { sheet, at: *at }));
+        let touched = with_landed(&cells, dest);
 
         let cols = (range.start.col, range.end.col);
         if let Some(grid) = self.grid_mut(sheet) {
@@ -441,8 +440,6 @@ impl Book {
                 super::outline::sort_rows(grid, dest);
             }
         }
-        touched.sort_unstable();
-        touched.dedup();
         let landed = kept.iter().map(|at| CellRef::new(dest[&at.row], at.col));
         self.recalculate_moved(touched, sheet, landed);
         SortUndo {
@@ -505,7 +502,9 @@ impl Book {
                 })
                 .then_some(at)
         };
-        cells.iter().filter_map(|at| keeps(*at)).collect()
+        joined(in_parts(cells, CELLS_AT_ONCE, thread_count(), |cells| {
+            cells.iter().filter_map(|at| keeps(*at)).collect()
+        }))
     }
 
     /// Recalculates after the cells in `moved` traded places. Those in
@@ -513,25 +512,33 @@ impl Book {
     /// cell that moved does not.
     fn recalculate_moved(
         &mut self,
-        moved: Vec<Addr>,
+        moved: Vec<CellRef>,
         sheet: SheetId,
         kept: impl Iterator<Item = CellRef>,
     ) {
         let kept: FastSet<CellRef> = kept.collect();
         if kept.is_empty() {
+            let moved: Vec<Addr> = moved.iter().map(|at| Addr { sheet, at: *at }).collect();
             self.recalculate(&moved);
             return;
         }
         let stays = |a: &Addr| a.sheet == sheet && kept.contains(&a.at);
-        let mut changed: FastSet<Addr> = FastSet::default();
-        for cell in moved {
-            changed.extend(self.dependents_of(cell).into_iter().filter(|a| !stays(a)));
-            if !stays(&cell) && self.cell(cell).is_some_and(|c| c.formula().is_some()) {
-                changed.insert(cell);
+        let parts = in_parts(&moved, CELLS_AT_ONCE, thread_count(), |cells| {
+            let mut changed: FastSet<Addr> = FastSet::default();
+            let mut readers = Vec::new();
+            for &at in cells {
+                let cell = Addr { sheet, at };
+                self.add_dependents_of(cell, &mut readers);
+                changed.extend(readers.drain(..).filter(|a| !stays(a)));
+                if !stays(&cell) && self.cell(cell).is_some_and(|c| c.formula().is_some()) {
+                    changed.insert(cell);
+                }
             }
-        }
-        let mut changed: Vec<Addr> = changed.into_iter().collect();
+            changed
+        });
+        let mut changed: Vec<Addr> = parts.into_iter().flatten().collect();
         changed.sort_unstable();
+        changed.dedup();
         self.recalculate(&changed);
     }
 
@@ -564,10 +571,11 @@ impl Book {
             .map(|(at, _)| at)
             .filter(in_rows)
             .collect();
-        let mut touched: Vec<Addr> = current.iter().map(|at| Addr { sheet, at: *at }).collect();
+        let landed: Vec<CellRef> = before.iter().map(|(at, _)| *at).collect();
+        let touched = merged(&current, &landed);
         self.leave_runs_where(sheet, |at| in_rows(&at));
-        for addr in &touched {
-            self.remove(*addr);
+        for at in &current {
+            self.remove(Addr { sheet, at: *at });
         }
         let mut rejoin = Vec::new();
         for (at, cell) in before {
@@ -576,7 +584,6 @@ impl Book {
                 rejoin.push((addr, tree, offset));
             }
             self.put_cell(addr, cell, false);
-            touched.push(addr);
         }
         self.join_runs(rejoin);
         if let Some(grid) = self.grid_mut(sheet) {
@@ -594,8 +601,6 @@ impl Book {
                 lines.restore(grid);
             }
         }
-        touched.sort_unstable();
-        touched.dedup();
         let kept = if self.may_keep_values() {
             kept
         } else {
@@ -658,6 +663,47 @@ impl Book {
         is_text(value(first, col))
             && all_text
             && (over_data(col) || (range.start.col..=range.end.col).any(over_data))
+    }
+}
+
+/// How many cells a thread takes at a time.
+const CELLS_AT_ONCE: usize = 4096;
+
+/// The cells `cells`, in order, and where `dest` moves them, in order.
+fn with_landed(cells: &[CellRef], dest: &FastMap<u32, u32>) -> Vec<CellRef> {
+    let mut rows: Vec<(u32, &[CellRef])> = cells
+        .chunk_by(|a, b| a.row == b.row)
+        .map(|row| (dest[&row[0].row], row))
+        .collect();
+    rows.sort_unstable_by_key(|(to, _)| *to);
+    let landed: Vec<CellRef> = rows
+        .into_iter()
+        .flat_map(|(to, row)| row.iter().map(move |at| CellRef::new(to, at.col)))
+        .collect();
+    merged(cells, &landed)
+}
+
+/// Two lists of cells in order as one, each cell once.
+fn merged(a: &[CellRef], b: &[CellRef]) -> Vec<CellRef> {
+    let mut out = Vec::with_capacity(a.len().max(b.len()));
+    let (mut a, mut b) = (a.iter().peekable(), b.iter().peekable());
+    loop {
+        let next = match (a.peek(), b.peek()) {
+            (Some(x), Some(y)) => match x.cmp(y) {
+                Ordering::Less => a.next(),
+                Ordering::Greater => b.next(),
+                Ordering::Equal => {
+                    a.next();
+                    b.next()
+                }
+            },
+            (Some(_), None) => a.next(),
+            (None, _) => b.next(),
+        };
+        match next {
+            Some(at) => out.push(*at),
+            None => return out,
+        }
     }
 }
 

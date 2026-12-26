@@ -93,6 +93,7 @@ mod formula_aids;
 mod print;
 mod repeat;
 mod shared;
+pub use shared::drop_elsewhere;
 mod split;
 pub use split::{SPLIT_BAR, Split};
 mod entry_width;
