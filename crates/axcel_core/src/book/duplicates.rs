@@ -22,9 +22,10 @@
 //! - A list with grouped rows is refused, as are merged cells that are
 //!   not alike in every row.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 
+use super::deps::FastMap;
 use super::filter::FilterSnapshot;
 use super::sort::SortUndo;
 use super::{Addr, Book, SheetEdit, Table};
@@ -213,7 +214,7 @@ impl Book {
         let gone = (rows.start.row..=rows.end.row).filter(|row| !kept.contains(row));
         // The rows that go trade places with those kept, and are emptied
         // there; one that stays in place is named too, for the undo.
-        let dest: HashMap<u32, u32> = keep
+        let dest: FastMap<u32, u32> = keep
             .iter()
             .copied()
             .chain(gone)

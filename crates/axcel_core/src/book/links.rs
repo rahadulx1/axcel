@@ -3,6 +3,7 @@
 //! of a sheet never overlap. The HYPERLINK function makes a link too, from
 //! its first argument, without being stored here.
 
+use super::deps::FastMap;
 use super::{Book, Grid, validation::subtract};
 use crate::formula::{self, Expr};
 use crate::{Axis, CellRange, CellRef, CellValue, LineEdit, MAX_COLS, MAX_ROWS, SheetId};
@@ -411,11 +412,7 @@ fn place(links: &mut Vec<(CellRange, Hyperlink)>, range: CellRange, link: Hyperl
 /// whose columns lie in the range (`cols`) goes where its row goes
 /// (`dest`, for the rows that move); one over several rows, or reaching
 /// out of the range's columns, stays, as in Excel.
-pub(super) fn sort_rows(
-    grid: &mut Grid,
-    cols: (u32, u32),
-    dest: &std::collections::HashMap<u32, u32>,
-) {
+pub(super) fn sort_rows(grid: &mut Grid, cols: (u32, u32), dest: &FastMap<u32, u32>) {
     let moves = |r: &CellRange| {
         r.start.row == r.end.row
             && cols.0 <= r.start.col
