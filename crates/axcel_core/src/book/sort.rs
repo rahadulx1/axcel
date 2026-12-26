@@ -1,9 +1,9 @@
 //! Sorting the rows of a range, and finding the data a sort applies to.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::fmt;
 
+use super::deps::FastMap;
 use super::{Addr, Book, Cell, Grid, Note};
 use crate::formula;
 use crate::{
@@ -281,7 +281,7 @@ impl Book {
                 .unwrap_or(Ordering::Equal)
         });
         // Where each row that moves goes.
-        let dest: HashMap<u32, u32> = order
+        let dest: FastMap<u32, u32> = order
             .iter()
             .flat_map(|&unit| units[unit].rows.clone())
             .enumerate()
@@ -300,7 +300,7 @@ impl Book {
         sheet: SheetId,
         range: CellRange,
         keys: &[SortKey],
-        dest: &HashMap<u32, u32>,
+        dest: &FastMap<u32, u32>,
         outlined: bool,
         rules: bool,
     ) -> SortUndo {
@@ -357,7 +357,6 @@ impl Book {
         for (from, cell) in &taken {
             let to = CellRef::new(dest[&from.row], from.col);
             let addr = Addr { sheet, at: to };
-            touched.push(Addr { sheet, at: *from });
             touched.push(addr);
             let rows = i64::from(to.row) - i64::from(from.row);
             if let Some((copy, join)) = cell.copy_moved(rows) {
@@ -382,7 +381,7 @@ impl Book {
             }
         }
         self.join_runs(rejoin);
-        // Cells left empty by rows moving away change too.
+        // Where they were changes too, some of it left empty.
         touched.extend(cells.iter().map(|at| Addr { sheet, at: *at }));
 
         let cols = (range.start.col, range.end.col);
@@ -584,7 +583,7 @@ pub(super) fn permute_layer(
     layer: CellRange,
     cols: (u32, u32),
     moved: &[u32],
-    dest: &HashMap<u32, u32>,
+    dest: &FastMap<u32, u32>,
 ) -> Option<Vec<CellRange>> {
     let (c0, c1) = (layer.start.col.max(cols.0), layer.end.col.min(cols.1));
     let (r0, r1) = (layer.start.row, layer.end.row);
@@ -1010,7 +1009,7 @@ mod tests {
 
     #[test]
     fn layers_split_where_rows_leave_them() {
-        let dest: HashMap<u32, u32> = [(0, 2), (2, 0)].into();
+        let dest: FastMap<u32, u32> = [(0, 2), (2, 0)].into_iter().collect();
         // B1:D2 with columns A..C sorting rows 1 and 3 swapped.
         let parts = permute_layer(range("B1:D2"), (0, 2), &[0, 2], &dest).unwrap();
         let parts: Vec<String> = parts.iter().map(ToString::to_string).collect();

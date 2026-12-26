@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::RangeInclusive;
 
+use super::deps::FastMap;
 use super::{Book, Grid};
 use crate::{Axis, CellRange, LineEdit, SheetId};
 
@@ -1158,7 +1159,7 @@ pub(super) struct SortUnit {
 
 /// Moves each sorted row's level, collapsed mark and hidden state with
 /// it: `dest` says where each row that moved went.
-pub(super) fn sort_rows(grid: &mut Grid, dest: &std::collections::HashMap<u32, u32>) {
+pub(super) fn sort_rows(grid: &mut Grid, dest: &FastMap<u32, u32>) {
     let outline = &mut grid.outline.rows;
     let levels: Vec<(u32, Option<u8>)> = dest
         .keys()

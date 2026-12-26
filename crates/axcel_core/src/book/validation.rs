@@ -7,8 +7,7 @@
 //! anchor cell, and relative references in them move for every other cell,
 //! as if each cell had the formula copied to it.
 
-use std::collections::HashMap;
-
+use super::deps::FastMap;
 use super::{Book, Grid, sort};
 use crate::formula::{self, Expr};
 use crate::validation::{self, DataValidation, ValidationError, ValidationKind};
@@ -527,7 +526,7 @@ pub(super) fn sort_rows(
     grid: &mut Grid,
     cols: (u32, u32),
     moved: &[u32],
-    dest: &HashMap<u32, u32>,
+    dest: &FastMap<u32, u32>,
 ) {
     for rule in &mut grid.validations {
         rule.ranges = rule
