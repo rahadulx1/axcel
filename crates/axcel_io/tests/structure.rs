@@ -868,3 +868,49 @@ fn write_files_for_excel() {
         .unwrap();
     save_into(&moved, &source, &out, "advanced-filter-moved.xlsx");
 }
+
+/// Copies of one formula are looked at once when they are written and
+/// read; each kind must still come back as it was typed, and its results
+/// be stored with every digit, as Excel stores them.
+#[test]
+fn filled_formulas_come_back_as_typed_with_every_digit() {
+    const ROWS: u32 = 40;
+    let mut book = Book::new();
+    let sheet = book.first_sheet();
+    let typed = |n: u32| {
+        [
+            format!("={n}/7"),
+            format!("=A{n}*0.18+$A$1"),
+            // Worded otherwise in files.
+            format!("=IFNA(XLOOKUP(A{n},$A$1:$A${ROWS},$B$1:$B${ROWS}),0)"),
+            // One value here, an array to older rules.
+            format!("=@$A$1:$A${ROWS}+A{n}"),
+            format!("=SUM($A$1:A{n})"),
+            // The first reads one cell, the others several.
+            format!("=ROWS(A$1:A{n})&\"x\""),
+            // Alike to look at, but no copies.
+            format!("=A{}+B{n}", (n * 7) % ROWS + 1),
+        ]
+    };
+    for n in 1..=ROWS {
+        for (col, input) in typed(n).iter().enumerate() {
+            let cell = CellRef::new(n - 1, col as u32);
+            book.set_input(sheet, cell, input).unwrap();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("filled.xlsx");
+    axcel_io::save(&book, sheet, &path).unwrap();
+    let xml = zip_part(&path, "xl/worksheets/sheet1.xml").unwrap();
+    // 1/7 is 0.14285714285714285: seventeen digits.
+    assert!(xml.contains(&format!("<v>{}</v>", 1. / 7.)), "{xml}");
+    let again = axcel_io::load(&path).unwrap().book;
+    let other = again.first_sheet();
+    for n in 1..=ROWS {
+        for col in 0..7 {
+            let cell = CellRef::new(n - 1, col);
+            assert_eq!(again.input(other, cell), book.input(sheet, cell), "{cell}");
+            assert_eq!(again.get(other, cell), book.get(sheet, cell), "{cell}");
+        }
+    }
+}

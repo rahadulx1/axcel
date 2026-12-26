@@ -677,18 +677,27 @@ impl Book {
             .iter()
             .map(|(col, f)| (*col, f, self.column_stats(sheet, *col, &data, f)))
             .collect();
+        // Made once for the column: a list may hold as many values as the
+        // column has rows.
+        let listed: Vec<_> = stats.iter().map(|(_, f, _)| f.matcher()).collect();
         let bounds: Vec<(u32, Option<FilterBounds>)> = stats
             .iter()
             .map(|(col, f, st)| (*col, self.bounds_of(f, st)))
             .collect();
         let hidden: Vec<(u32, bool)> = (data.start.row..=data.end.row)
             .map(|row| {
-                let shows = stats.iter().all(|(col, f, st)| {
-                    self.passes_filter(sheet, &eval, CellRef::new(row, *col), f, st)
+                let shows = stats.iter().zip(&listed).all(|((col, f, st), listed)| {
+                    let at = CellRef::new(row, *col);
+                    match &f.criteria {
+                        None => listed(self.display(sheet, at).as_deref()),
+                        Some(criteria) => self.passes_criteria(sheet, &eval, at, criteria, st),
+                    }
                 });
                 (row, !shows)
             })
             .collect();
+        drop(listed);
+        drop(stats);
         let rows = |hide: bool| {
             hidden
                 .iter()
@@ -785,17 +794,14 @@ impl Book {
     }
 
     /// Whether the cell at `at` passes `filter`.
-    fn passes_filter(
+    fn passes_criteria(
         &self,
         sheet: SheetId,
         eval: &super::ConditionalEval,
         at: CellRef,
-        filter: &ColumnFilter,
+        criteria: &Criteria,
         stats: &ColumnStats,
     ) -> bool {
-        let Some(criteria) = &filter.criteria else {
-            return filter.matches(self.display(sheet, at).as_deref());
-        };
         let value = self.get(sheet, at);
         let number = match value {
             Some(CellValue::Number(n)) => Some(*n),
@@ -1051,6 +1057,34 @@ pub(super) fn shift_lines(grid: &mut Grid, edit: &LineEdit) {
 mod tests {
     use super::*;
     use crate::{LineEdit, SortKey};
+
+    /// Half of many different values ticked: each row is looked up in the
+    /// list, which is gone through once and not for every row.
+    #[test]
+    fn a_long_list_of_values_filters_at_once() {
+        const ROWS: u32 = 20_000;
+        let mut book = Book::new();
+        let sheet = book.first_sheet();
+        let cells = (0..=ROWS).map(|r| (CellRef::new(r, 0), format!("User{r}")));
+        for (at, input) in cells {
+            book.set_input(sheet, at, &input).unwrap();
+        }
+        book.add_auto_filter(
+            sheet,
+            CellRange::new(CellRef::new(0, 0), CellRef::new(ROWS, 0)),
+        );
+        let ticked = (1..=ROWS)
+            .filter(|r| r % 2 == 0)
+            .map(|r| format!("user{r}"))
+            .collect();
+        let start = std::time::Instant::now();
+        book.set_column_filter(sheet, 0, Some(ColumnFilter::values(ticked, false)));
+        // A list made for each row takes minutes here.
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        for r in 1..=ROWS {
+            assert_eq!(book.is_row_hidden(sheet, r), r % 2 == 1, "row {r}");
+        }
+    }
 
     #[test]
     fn criteria_judge_numbers_text_dates_colours_and_icons() {

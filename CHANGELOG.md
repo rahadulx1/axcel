@@ -65,6 +65,34 @@ and their files can rely on.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-26
+
+Faster with large workbooks. The times are for one of 3 million cells and
+950,000 formulas, on an Apple M2 with 8 GB.
+
+### Added
+
+- Dark Cells in the View tab, so it is at hand on Windows too.
+- [Testing on Windows](docs/testing-on-windows.md): what to try by hand.
+- Each release opens a workbook, filters and copies on Windows before it is
+  published.
+
+### Changed
+
+- Filtering by a long list of values is done at once. Fifty thousand of a
+  hundred thousand took 24 seconds.
+- Sorting 100,000 rows of 20 columns takes 1.7 seconds where it took 7.5.
+- Opening takes 3.0 seconds where it took 4.6, and saving 5.0 where it took
+  7.6.
+- Fitting every column to ten million values takes a second where it took
+  about five.
+
+### Fixed
+
+- Formula results are saved with every digit they have. They were rounded to
+  fifteen, which programs that read a file without calculating it could see.
+- Clear and Reapply work in Home > Sort & Filter.
+
 ## [0.3.0] - 2026-12-26
 
 The first release of Axcel. Times are single runs on an Apple M2 with 8 GB.
@@ -1525,7 +1553,8 @@ The first release candidate: everything to date.
 - A resaved workbook with a table header reference opens in Excel without
   repair.
 
-[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/rahadulx1/axcel/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/rahadulx1/axcel/releases/tag/v0.3.0
 [0.2.0]: https://github.com/RAGTUX-COM/ZCEL/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/RAGTUX-COM/ZCEL/compare/v0.1.0-rc.1...v0.1.0

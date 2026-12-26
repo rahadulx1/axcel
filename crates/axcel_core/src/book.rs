@@ -98,6 +98,7 @@ pub use cell_styles::{
 };
 pub(crate) use conditional::transposed_rule;
 pub use conditional::{ConditionalEval, RuleError};
+pub use copies::PlainCopies;
 pub use data_table_calc::{DataTableEdit, MakeDataTableError};
 pub use data_tables::{DataTable, DataTableError, DataTableInput};
 pub use drawings::{
@@ -336,6 +337,32 @@ struct Extra {
 }
 
 impl Cell {
+    /// For a copy linked through its run, its tree and how far it is from
+    /// the tree's formula, as [`Book::join_runs`] takes them.
+    fn run_of_copy(&self) -> Option<(Arc<formula::SharedTree>, (i32, i32))> {
+        match &self.content {
+            Content::Copy(c) if c.deps.is_none() => Some((c.tree.clone(), c.offset)),
+            _ => None,
+        }
+    }
+
+    /// For a copy linked through its run, the cell that copying it `rows`
+    /// down writes, holding the value it has here, and its place in the
+    /// runs. `None` for any other cell, and when a reference would leave
+    /// the sheet.
+    #[allow(clippy::type_complexity)]
+    fn copy_moved(&self, rows: i64) -> Option<(Self, (Arc<formula::SharedTree>, (i32, i32)))> {
+        let (tree, (r, c)) = self.run_of_copy()?;
+        let r = i32::try_from(i64::from(r) + rows).ok()?;
+        tree.references_at(r.into(), c.into())?;
+        let mut cell = self.clone();
+        let Content::Copy(copy) = &mut cell.content else {
+            return None;
+        };
+        copy.offset = (r, c);
+        Some((cell, (tree, (r, c))))
+    }
+
     /// A cell typed as `text`, which is not kept when `content` says it.
     fn new(text: &str, content: Content, implicit: Option<NumberFormat>) -> Self {
         let mut cell = Self {
@@ -770,6 +797,9 @@ pub struct Book {
     /// Whether a kept formula was ever written, so edits that rewrite
     /// them look for them (see `kept.rs`).
     has_kept: bool,
+    /// Copies written while several cells are, to join their runs together
+    /// at the end (see [`Book::join_waiting`]).
+    joining: Option<Vec<Addr>>,
     /// The Normal style's font, and the height rows take in it.
     default_font: crate::DefaultFont,
     /// The named cell styles but Normal, and the built-in ones deleted
@@ -821,6 +851,7 @@ impl Book {
             loaded_notes: None,
             chart_accents: crate::chart::OFFICE_ACCENTS,
             has_kept: false,
+            joining: None,
             default_font: crate::DefaultFont::calibri(),
             named_styles: Vec::new(),
             deleted_styles: BTreeSet::new(),
@@ -1328,6 +1359,20 @@ impl Book {
             .is_some_and(|c| matches!(c.content, Content::Copy(_)))
     }
 
+    /// For a formula that shares its tree with copies of it and reads
+    /// nothing but references: a number the copies have in common, and
+    /// whether each reads single cells only, as every other one does. What
+    /// holds for the wording of one (which functions it calls and how they
+    /// are spelt) holds for all; so does, of single cells, whether it
+    /// computes an array.
+    pub fn copies_of(&self, sheet: SheetId, at: CellRef) -> Option<(usize, bool)> {
+        let (tree, _) = self.cell(Addr { sheet, at })?.run_of_copy()?;
+        if tree.reads_more() {
+            return None;
+        }
+        Some((Arc::as_ptr(&tree) as usize, tree.reads_single_cells()))
+    }
+
     pub fn has_formulas(&self, sheet: SheetId) -> bool {
         self.grid(sheet)
             .is_some_and(|g| g.cells.values().any(|c| c.formula().is_some()))
@@ -1520,6 +1565,8 @@ impl Book {
     ) -> Vec<(SheetId, CellRef, CellInput)> {
         let mut previous = Vec::with_capacity(edits.len());
         let mut changed = Vec::with_capacity(edits.len());
+        // Copies written together join their runs together.
+        self.joining = Some(Vec::new());
         for (sheet, at, input) in edits {
             if !self.contains_sheet(*sheet) {
                 continue;
@@ -1535,6 +1582,7 @@ impl Book {
             self.write_cell_input(addr, input);
             changed.push(addr);
         }
+        self.join_waiting();
         // Header cells name their table's columns.
         changed.extend(self.follow_table_headers(&changed));
         self.recalculate_written(&changed);
@@ -1753,7 +1801,10 @@ impl Book {
                 implicit = self.infer_format(addr.sheet, &expr);
                 drop(expr);
                 let (tree, offset) = (c.tree.clone(), c.offset);
-                self.join_run(addr, &tree, offset);
+                match &mut self.joining {
+                    Some(waiting) => waiting.push(addr),
+                    None => self.join_run(addr, &tree, offset),
+                }
             }
             Content::Kept(_) => self.has_kept = true,
             _ => {}

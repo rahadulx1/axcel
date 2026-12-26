@@ -737,7 +737,7 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   dialog and the macOS proxy icon are not available.
 - **Themes.** Office Theme offers Excel's Use system setting, White and
   Black; Colorful and Dark Gray are not offered. The sheet is dark in
-  the dark theme unless View > Dark Cells in Black Theme is off; its
+  the dark theme unless Dark Cells in the View tab is off; its
   colours are axcel's, and charts keep the background their file gives
   them. A filter's search has no "Add current selection to filter".
 - **Contrast themes.** Only Windows' contrast themes are followed, read

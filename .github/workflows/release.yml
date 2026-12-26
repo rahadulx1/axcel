@@ -83,6 +83,16 @@ jobs:
           Start-Process $setup -ArgumentList '/VERYSILENT','/CURRENTUSER','/DIR=C:\axcel-test' -Wait
           if (-not (Test-Path C:\axcel-test\axcel.exe)) { throw 'axcel.exe was not installed' }
           (Get-Item C:\axcel-test\axcel.exe).VersionInfo | Format-List ProductName, ProductVersion
+      # It opens a workbook on Windows, stays open, and filters and
+      # copies. The pictures are for a person to look at.
+      - name: Try the app
+        shell: pwsh
+        run: tools/release/try-windows.ps1 -Exe C:\axcel-test\axcel.exe -Out target\pictures
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-pictures
+          path: target/pictures
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -102,6 +112,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
+          # Not the pictures.
+          pattern: "@(macos|windows)"
           path: dist
           merge-multiple: true
       - env:

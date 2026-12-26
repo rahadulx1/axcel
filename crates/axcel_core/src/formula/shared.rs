@@ -287,6 +287,17 @@ impl SharedTree {
         self.reads_more
     }
 
+    /// Whether every copy reads nothing but single cells, each copy as
+    /// many as the others.
+    pub fn reads_single_cells(&self) -> bool {
+        !self.reads_more
+            && self.reads_all
+            && self.reads.iter().all(|r| {
+                let [r0, c0, r1, c1] = r.moves;
+                r.range.is_single() && r0 == r1 && c0 == c1
+            })
+    }
+
     /// How the references of the copy `(rows, cols)` away move, to
     /// evaluate it from this tree.
     pub(crate) fn moved(&self, rows: i64, cols: i64) -> Moved<'_> {

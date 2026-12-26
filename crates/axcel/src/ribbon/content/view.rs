@@ -44,6 +44,15 @@ pub const VIEW: Tab = Tab {
                     no_menu,
                 )
                 .missing(),
+                // Excel's Switch Modes, which has a group of its own there.
+                check(
+                    "view.show.dark_cells",
+                    "Dark Cells",
+                    "D",
+                    act!(ra::ToggleDarkCells),
+                )
+                .with(st::dark_cells)
+                .says("Show dark cells when the theme is dark. The file is not changed."),
             ],
             launcher: None,
             templates: &[Template(&[
@@ -56,6 +65,7 @@ pub const VIEW: Tab = Tab {
                         Lab("formula_bar"),
                         Lab("headings"),
                         Lab("focus_cell"),
+                        Lab("dark_cells"),
                     ],
                 ),
             ])],

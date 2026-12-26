@@ -686,8 +686,8 @@ pub const HOME: Tab = Tab {
                             MenuItem::action("Custom Sort\u{2026}", ra::SortDialog),
                             MenuItem::separator(),
                             MenuItem::action("Filter", wb::ToggleFilter),
-                            ra::missing_item("Clear"),
-                            ra::missing_item("Reapply"),
+                            MenuItem::action("Clear", ra::ClearFilter),
+                            MenuItem::action("Reapply", ra::ReapplyFilter),
                         ]
                     },
                 )

@@ -47,6 +47,7 @@ pub use book::{
 };
 pub use book::{PasswordHash, ProtectedRange, SPIN_COUNT, SheetProtection, WorkbookProtection};
 
+pub use book::PlainCopies;
 pub use book::{AdvancedFilter, AdvancedFilterError, AdvancedFilterUndo, FlashFillError};
 pub use book::{
     Aggregate, BaseItem, CalculatedItem, DataField, DateUnit, FieldGroup, FieldKind, FieldLayout,

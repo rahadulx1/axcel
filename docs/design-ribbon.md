@@ -1617,20 +1617,21 @@ KeyTip W.
 | 14 |  | Headings | checkbox (on) | small | W, V H | missing | disabled | none (check box) |
 | 15 |  | Data Type Icons | checkbox (on) | small | W, V I | out of scope (online data types) | left out | none (check box) |
 | 16 |  | Focus Cell | split | small | W, E | missing | disabled | compose: table + target |
-| 17 | Zoom | Zoom... | button | large | W, Q | missing | disabled | `zoom_in` 32/16 |
-| 18 |  | 100% | button | large | W, J | `status::ZoomActual` | yes | text: 100, our own SVG |
-| 19 |  | Zoom to Selection | toggle | large | W, G | missing | disabled | `zoom_fit` 24→32/16, filled |
-| 20 | Window | New Window | button | large | W, N | `windows::NewWindowOnBook` | yes | `window_new` 32/16 |
-| 21 |  | Arrange All | button | large | W, A | missing | disabled | compose: window_multiple |
-| 22 |  | Freeze Panes | dropdown | large | W, F | menu: Freeze Panes or Unfreeze Panes (`FreezePanes`, `UnfreezePanes`), Freeze Top Row (`FreezeTopRow`), Freeze First Column (`FreezeFirstColumn`) | yes | `table_freeze_column_and_row` 28→32/16 |
-| 23 |  | Split | toggle | small | W, S | `split::SplitPanes`, or `split::RemoveSplit` while split; toggled while split | yes | `split_horizontal` 16, filled |
-| 24 |  | Hide | button | small | W, H | missing | disabled | `eye_off` 16 |
-| 25 |  | Unhide... | button | small | W, U | missing | disabled | `eye` 16 |
-| 26 |  | View Side by Side | toggle | small | W, B | missing | disabled | compose: window_multiple + split_vertical |
-| 27 |  | Synchronous Scrolling | toggle | small | W, V S | missing | disabled | draw our own |
-| 28 |  | Reset Window Position | button | small | W, T | missing | disabled | draw our own |
-| 29 |  | Switch Windows | dropdown | large | W, W | menu: the windows of `windows::window_menu()` | yes | `window_multiple` 24→32/16 |
-| 30 | Macros | Macros | split | large | W, M | missing | left out | compose: document + play |
+| 17 |  | Dark Cells | checkbox (on) | small | W, D | `ToggleDarkCells`; Excel has Switch Modes, in a group of its own | yes | none (check box) |
+| 18 | Zoom | Zoom... | button | large | W, Q | missing | disabled | `zoom_in` 32/16 |
+| 19 |  | 100% | button | large | W, J | `status::ZoomActual` | yes | text: 100, our own SVG |
+| 20 |  | Zoom to Selection | toggle | large | W, G | missing | disabled | `zoom_fit` 24→32/16, filled |
+| 21 | Window | New Window | button | large | W, N | `windows::NewWindowOnBook` | yes | `window_new` 32/16 |
+| 22 |  | Arrange All | button | large | W, A | missing | disabled | compose: window_multiple |
+| 23 |  | Freeze Panes | dropdown | large | W, F | menu: Freeze Panes or Unfreeze Panes (`FreezePanes`, `UnfreezePanes`), Freeze Top Row (`FreezeTopRow`), Freeze First Column (`FreezeFirstColumn`) | yes | `table_freeze_column_and_row` 28→32/16 |
+| 24 |  | Split | toggle | small | W, S | `split::SplitPanes`, or `split::RemoveSplit` while split; toggled while split | yes | `split_horizontal` 16, filled |
+| 25 |  | Hide | button | small | W, H | missing | disabled | `eye_off` 16 |
+| 26 |  | Unhide... | button | small | W, U | missing | disabled | `eye` 16 |
+| 27 |  | View Side by Side | toggle | small | W, B | missing | disabled | compose: window_multiple + split_vertical |
+| 28 |  | Synchronous Scrolling | toggle | small | W, V S | missing | disabled | draw our own |
+| 29 |  | Reset Window Position | button | small | W, T | missing | disabled | draw our own |
+| 30 |  | Switch Windows | dropdown | large | W, W | menu: the windows of `windows::window_menu()` | yes | `window_multiple` 24→32/16 |
+| 31 | Macros | Macros | split | large | W, M | missing | left out | compose: document + play |
 
 ### Table Design (contextual)
 

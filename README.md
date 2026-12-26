@@ -50,10 +50,11 @@ One run each on an Apple M2 with 8 GB of memory:
 
 | | 10 million values | 1 million formulas, 2 million values |
 | --- | --- | --- |
-| Open | 4.0 s | 4.5 s |
+| Open | 3.9 s | 3.1 s |
 | Recalculate everything | | 0.35 s |
+| Fit every column | 1.1 s | |
 | Insert a row in the middle | 0.17 s | 0.75 s |
-| Save | 8.2 s | 8.2 s |
+| Save | 9.0 s | 5.9 s |
 | Memory once open | 620 MB | 940 MB |
 
 ## Building
@@ -77,7 +78,8 @@ made or tested by hand.
 | [`crates/axcel_io`](crates/axcel_io) | File formats |
 
 More for contributors: [architecture](docs/architecture.md),
-[keyboard shortcuts](docs/shortcuts.md), [testing against
+[keyboard shortcuts](docs/shortcuts.md),
+[testing on Windows](docs/testing-on-windows.md), [testing against
 Excel](tools/oracle/README.md), [changelog](CHANGELOG.md). Report security
 problems privately, as [SECURITY.md](SECURITY.md) describes.
 
