@@ -57,7 +57,9 @@ mod duplicates;
 mod filter;
 mod flash_fill;
 mod goal_seek;
+mod held;
 mod hidden;
+pub use held::{HeldCell, KnownTrees};
 mod insert_cells;
 mod kept;
 mod links;
@@ -281,9 +283,11 @@ pub struct KeptFormula {
 /// kept from a file. What [`Book::apply`] returns to undo an edit, since a
 /// kept formula cannot be typed back. Undoing a fill keeps millions of these,
 /// so what is large and rare is boxed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum CellInput {
     Typed(String),
+    /// A cell as it was, to be put back or copied (see `held.rs`).
+    Held(HeldCell),
     Kept(Box<KeptFormula>),
     /// A formula (with its `=`) entered over a block of `rows` by `cols`
     /// cells with Ctrl+Shift+Enter, the cell being the block's top left.
@@ -455,46 +459,6 @@ impl Cell {
         match &self.content {
             Content::Rich(r) => Some(&r.text),
             _ => None,
-        }
-    }
-
-    /// Whether typing the cell's text gives its number `n` and format.
-    fn text_gives_back(&self, n: f64) -> bool {
-        // Most numbers are as short as they were typed, and are told
-        // from those that lost digits without a full reading.
-        let text = self.input();
-        if self.implicit().is_none() && text.len() < 16 && text.parse() == Ok(n) {
-            return true;
-        }
-        match crate::value::parse_number(&text) {
-            // Plain digits imply no format.
-            Some(typed) => typed == n && self.implicit().is_none(),
-            None => true,
-        }
-    }
-
-    /// The input that puts this cell back.
-    fn to_input(&self) -> CellInput {
-        match &self.content {
-            Content::Kept(k) => CellInput::Kept(Box::new((**k).clone())),
-            Content::Formula(f) if f.fixed.is_some() => {
-                let (rows, cols) = f.fixed.expect("checked");
-                CellInput::Array {
-                    formula: self.text().to_owned(),
-                    rows,
-                    cols,
-                }
-            }
-            Content::Rich(r) => CellInput::Rich(Box::new(r.text.clone())),
-            Content::Value(CellValue::Number(n)) if !self.text_gives_back(*n) => {
-                CellInput::Number {
-                    value: *n,
-                    format: self.implicit().cloned(),
-                }
-            }
-            Content::Formula(_) | Content::Copy(_) | Content::Value(_) => {
-                CellInput::Typed(self.input().into_owned())
-            }
         }
     }
 }
@@ -1613,8 +1577,8 @@ impl Book {
                 at: *at,
             };
             let old = self
-                .cell(addr)
-                .map_or_else(|| CellInput::Typed(String::new()), Cell::to_input);
+                .take(addr)
+                .map_or_else(|| CellInput::Typed(String::new()), Cell::into_input);
             previous.push((*sheet, *at, old));
             self.write_cell_input(addr, input);
             changed.push(addr);
@@ -1766,6 +1730,7 @@ impl Book {
     fn write_cell_input(&mut self, addr: Addr, input: &CellInput) {
         match input {
             CellInput::Typed(input) => self.write_input(addr, input),
+            CellInput::Held(held) => self.write_held(addr, held),
             CellInput::Kept(kept) => {
                 let input = format!("={}", kept.formula);
                 let content = Some((Content::Kept(kept.clone()), None));
@@ -1828,16 +1793,14 @@ impl Book {
                 if let Some(deps) = c.deps.clone() {
                     self.link(addr, &deps);
                 }
-                let expr = c.expr();
                 #[cfg(debug_assertions)]
                 {
-                    let parsed = input
-                        .strip_prefix('=')
-                        .and_then(|src| formula::parse_with(src, &|n| self.sheet_by_name(n)).ok());
-                    debug_assert_eq!(parsed.as_ref(), Some(&*expr), "a copy parses as its tree");
+                    let parsed = formula::parse_with(&c.text(), &|n| self.sheet_by_name(n));
+                    debug_assert_eq!(parsed.as_ref(), Ok(&*c.expr()), "a copy parses as its tree");
                 }
-                implicit = self.infer_format(addr.sheet, &expr);
-                drop(expr);
+                let (rows, cols) = c.offset;
+                let moved = c.tree.moved(rows.into(), cols.into());
+                implicit = self.infer_format_of(addr.sheet, c.tree.expr(), Some(&moved));
                 let (tree, offset) = (c.tree.clone(), c.offset);
                 match &mut self.joining {
                     Some(waiting) => waiting.push(addr),
@@ -2829,13 +2792,34 @@ impl Book {
     /// The format a new formula takes from what it computes: a date from
     /// `=A1+7` when A1 is a date, a currency from `=SUM(B1:B9)` over currency.
     fn infer_format(&self, sheet: SheetId, expr: &Expr) -> Option<NumberFormat> {
+        self.infer_format_of(sheet, expr, None)
+    }
+
+    /// [`Book::infer_format`] for the copy of a shared tree `moved` tells.
+    fn infer_format_of(
+        &self,
+        sheet: SheetId,
+        expr: &Expr,
+        moved: Option<&formula::Moved<'_>>,
+    ) -> Option<NumberFormat> {
+        let range = |r: CellRange| match moved {
+            Some(moved) => moved.range(expr, r).ok(),
+            None => Some(r),
+        };
+        let cell = |at: CellRef| match moved {
+            Some(moved) => moved.cell(expr, at).ok(),
+            None => Some(at),
+        };
         match expr {
-            Expr::Ref(at) => self.format_at(sheet, *at).cloned(),
-            Expr::Range(r) => self.format_at(sheet, r.start).cloned(),
-            Expr::SheetRef(other, r) => self.format_at(*other, r.start).cloned(),
-            Expr::Unary(UnaryOp::Neg | UnaryOp::Plus, e) => self.infer_format(sheet, e),
+            Expr::Ref(at) => self.format_at(sheet, cell(*at)?).cloned(),
+            Expr::Range(r) => self.format_at(sheet, range(*r)?.start).cloned(),
+            Expr::SheetRef(other, r) => self.format_at(*other, range(*r)?.start).cloned(),
+            Expr::Unary(UnaryOp::Neg | UnaryOp::Plus, e) => self.infer_format_of(sheet, e, moved),
             Expr::Binary(op @ (BinaryOp::Add | BinaryOp::Sub), l, r) => {
-                let (l, r) = (self.infer_format(sheet, l), self.infer_format(sheet, r));
+                let (l, r) = (
+                    self.infer_format_of(sheet, l, moved),
+                    self.infer_format_of(sheet, r, moved),
+                );
                 // The difference of two dates is a number of days.
                 let both_dates = l
                     .as_ref()
@@ -2848,7 +2832,9 @@ impl Book {
                 }
             }
             Expr::Call(name, args) => match name.as_str() {
-                "SUM" | "MIN" | "MAX" | "AVERAGE" => self.infer_format(sheet, args.first()?),
+                "SUM" | "MIN" | "MAX" | "AVERAGE" => {
+                    self.infer_format_of(sheet, args.first()?, moved)
+                }
                 "DATE" | "TODAY" | "EDATE" | "EOMONTH" | "WORKDAY" => {
                     Some(NumberFormat::new("yyyy-mm-dd"))
                 }

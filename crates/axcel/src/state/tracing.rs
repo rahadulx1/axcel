@@ -285,12 +285,7 @@ impl GridState {
             return;
         }
         let formula = |(sheet, at, was): &(SheetId, CellRef, CellInput)| {
-            self.book.is_formula(*sheet, *at)
-                || match was {
-                    CellInput::Typed(text) => text.starts_with('='),
-                    CellInput::Number { .. } | CellInput::Rich(_) => false,
-                    _ => true,
-                }
+            self.book.is_formula(*sheet, *at) || was.is_formula()
         };
         if change.other_way
             || change.lines.is_some()

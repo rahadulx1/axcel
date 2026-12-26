@@ -23,6 +23,7 @@ pub use arguments::{ArgumentKind, CallText, call_text, call_to_edit};
 pub use catalog::{Category, FunctionInfo, function_info, functions};
 pub use legacy::{NameIsMany, with_implicit_intersections};
 pub use locale::FormulaLocale;
+pub(crate) use shared::{Moved, translated};
 pub use shared::{SharedTree, may_be_copy};
 pub use structured::{
     map_structured, rename_in_structured, structured_to_file, with_table_brackets,

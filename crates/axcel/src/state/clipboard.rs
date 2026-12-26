@@ -13,8 +13,9 @@ use axcel_core::formula::{
 };
 use axcel_core::paint::{CopiedFormats, PaintConditional, PaintOptions, painted_range};
 use axcel_core::print::absolute_range;
+use axcel_core::threads::{in_parts, joined, thread_count};
 use axcel_core::{
-    CellError, CellInput, CellRange, CellRef, CellValue, ColWidth, Hyperlink, KeptFormula,
+    Book, CellError, CellInput, CellRange, CellRef, CellValue, ColWidth, Hyperlink, KeptFormula,
     MAX_COLS, MAX_ROWS, MergeError, Note, SheetId, SparklineGroup, ValidationRule, delimited,
 };
 
@@ -42,9 +43,9 @@ pub struct Clip {
     /// Occupied cells and their raw inputs, at their source positions.
     /// Shared, as `values` are: the window, the app's other windows and a
     /// paste each hold the copy, which can be of millions of cells.
-    pub(super) cells: Arc<Vec<(CellRef, String)>>,
-    /// The cells' computed values typed back as inputs, for Paste Values.
-    pub(super) values: Arc<Vec<(CellRef, String)>>,
+    pub(super) cells: Arc<Vec<(CellRef, CellInput)>>,
+    /// The cells' computed values as inputs, for Paste Values.
+    pub(super) values: Arc<Vec<(CellRef, CellInput)>>,
     /// The styles, number formats, merged cells and conditional formats
     /// of the source; text from elsewhere has none.
     pub(super) formats: Option<CopiedFormats>,
@@ -87,7 +88,7 @@ impl Clip {
     pub fn from_text(text: &str) -> Self {
         let rows = delimited::parse(text, '\t');
         let width = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
-        let cells: Vec<(CellRef, String)> = rows
+        let cells: Vec<(CellRef, CellInput)> = rows
             .iter()
             .enumerate()
             .flat_map(|(r, row)| {
@@ -96,7 +97,10 @@ impl Clip {
                     .filter(|(_, v)| !v.is_empty())
                     .map(move |(c, v)| {
                         // Row/column counts come from clipboard text, far below u32::MAX.
-                        (CellRef::new(r as u32, c as u32), v.clone())
+                        (
+                            CellRef::new(r as u32, c as u32),
+                            CellInput::Typed(v.clone()),
+                        )
                     })
             })
             .collect();
@@ -155,6 +159,12 @@ impl Clip {
         self.cut = false;
         self.verbatim = false;
         self.merges.clear();
+        // What dates and percentages were typed as is typed there.
+        let implied = |(_, input): &(CellRef, CellInput)| input.implies_format();
+        if self.cells.iter().any(implied) {
+            let typed = |(at, input): &(CellRef, CellInput)| (*at, input.typed());
+            self.cells = Arc::new(self.cells.iter().map(typed).collect());
+        }
         // Their ranges name sheets of the other book.
         self.sparklines.clear();
         self
@@ -216,8 +226,10 @@ impl Clip {
     fn transposed(&self) -> Self {
         let origin = self.source.start;
         let flip = |at: CellRef| at.transposed(origin);
-        let flip_all = |v: &[(CellRef, String)]| -> Vec<(CellRef, String)> {
-            v.iter().map(|(at, s)| (flip(*at), s.clone())).collect()
+        let flip_all = |v: &[(CellRef, CellInput)]| -> Vec<(CellRef, CellInput)> {
+            let mut out: Vec<_> = v.iter().map(|(at, s)| (flip(*at), s.clone())).collect();
+            out.sort_unstable_by_key(|(at, _)| *at);
+            out
         };
         Self {
             id: self.id,
@@ -428,20 +440,30 @@ impl PasteSpecial {
     }
 }
 
-/// A computed value typed back as an input that gives it again.
-fn value_as_input(value: &CellValue) -> String {
+/// A computed value as an input that gives it again.
+fn value_as_input(value: &CellValue) -> CellInput {
     match value {
-        CellValue::Number(n) => axcel_core::fill::number_input(*n),
-        CellValue::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_owned(),
-        CellValue::Error(e) => e.to_string(),
-        CellValue::Text(t) => {
-            // Text that would read as something else keeps its quote.
-            match CellValue::parse_input(t) {
-                Some(CellValue::Text(_)) if !t.starts_with('\'') => t.clone(),
-                _ => format!("'{t}"),
-            }
+        CellValue::Number(_) | CellValue::Bool(_) | CellValue::Error(_) => {
+            CellInput::value(value.clone())
         }
+        // Text that would read as something else keeps its quote.
+        CellValue::Text(t) => match CellValue::parse_input(t) {
+            Some(CellValue::Text(_)) if !t.starts_with('\'') => CellInput::value(value.clone()),
+            _ => CellInput::Typed(format!("'{t}")),
+        },
     }
+}
+
+/// How many rows a thread copies at a time.
+const ROWS_AT_ONCE: usize = 512;
+
+/// What a run of copied rows holds.
+#[derive(Default)]
+struct CopiedRows {
+    cells: Vec<(CellRef, CellInput)>,
+    values: Vec<(CellRef, CellInput)>,
+    rich: Vec<(CellRef, axcel_core::RichText)>,
+    kept: Vec<(CellRef, KeptFormula)>,
 }
 
 impl GridState {
@@ -506,27 +528,54 @@ impl GridState {
                 gone
             }
         };
-        let cells: Vec<(CellRef, String)> = book
-            .inputs_in(sheet, source)
-            .into_iter()
-            .map(|(at, input)| (at, input.into_owned()))
-            .collect();
+        let used = book.used_range(sheet).map_or(source.start, |r| r.end);
+        let rows_used: Vec<u32> = (source.start.row..=source.end.row.min(used.row)).collect();
+        let parts = in_parts(&rows_used, ROWS_AT_ONCE, thread_count(), |rows| {
+            let range = CellRange::new(
+                CellRef::new(rows[0], source.start.col),
+                CellRef::new(rows[rows.len() - 1], source.end.col),
+            );
+            let mut out = CopiedRows {
+                cells: book.inputs_to_copy(sheet, range),
+                ..CopiedRows::default()
+            };
+            for (at, value) in book.values_in(sheet, range) {
+                out.values.push((at, value_as_input(value)));
+            }
+            // Rich text and kept formulas are copied as typed too.
+            for (at, _) in out.cells.iter().filter(|(_, i)| i.is_typed()) {
+                if let Some(rich) = book.rich_text(sheet, *at) {
+                    out.rich.push((*at, rich.clone()));
+                } else if let Some(kept) = book.kept_formula(sheet, *at) {
+                    out.kept.push((*at, kept.clone()));
+                }
+            }
+            out
+        });
+        let (mut cells, mut values) = (Vec::new(), Vec::new());
+        let (mut rich, mut kept) = (Vec::new(), Vec::new());
+        cells.reserve_exact(parts.iter().map(|p| p.cells.len()).sum());
+        values.reserve_exact(cells.capacity());
+        for mut part in parts {
+            cells.append(&mut part.cells);
+            values.append(&mut part.values);
+            rich.append(&mut part.rich);
+            kept.append(&mut part.kept);
+        }
         // Text covers the selection up to its last occupied row and column,
         // so copying whole columns does not produce a million empty lines.
-        let last_row = cells
-            .iter()
-            .map(|(at, _)| at.row)
-            .max()
-            .unwrap_or(source.start.row);
+        let last_row = cells.last().map_or(source.start.row, |(at, _)| at.row);
         let last_col = cells
             .iter()
             .map(|(at, _)| at.col)
             .max()
             .unwrap_or(source.start.col);
-        let text = delimited::write(
-            (source.start.row..=last_row)
-                .filter(|row| gone.binary_search(row).is_err())
-                .map(|row| {
+        let shown: Vec<u32> = (source.start.row..=last_row)
+            .filter(|row| gone.binary_search(row).is_err())
+            .collect();
+        let text = in_parts(&shown, ROWS_AT_ONCE, thread_count(), |rows| {
+            delimited::write(
+                rows.iter().map(|&row| {
                     (source.start.col..=last_col)
                         .filter(|col| cols.binary_search(col).is_err())
                         .map(move |col| {
@@ -534,30 +583,15 @@ impl GridState {
                                 .unwrap_or_default()
                         })
                 }),
-            '\t',
-            "\n",
-        );
-        let values: Vec<(CellRef, String)> = cells
-            .iter()
-            .map(|(at, input)| {
-                let value = book
-                    .get(sheet, *at)
-                    .map_or_else(|| input.clone(), value_as_input);
-                (*at, value)
-            })
-            .collect();
+                '\t',
+                "\n",
+            )
+        })
+        .join("\n");
         let col_widths = (source.start.col..=last_col)
             .map(|col| (col, book.col_width_setting(sheet, col)))
             .collect();
         let merges = self.merges_inside(source);
-        let rich = cells
-            .iter()
-            .filter_map(|(at, _)| Some((*at, book.rich_text(sheet, *at)?.clone())))
-            .collect();
-        let kept = cells
-            .iter()
-            .filter_map(|(at, _)| Some((*at, book.kept_formula(sheet, *at)?.clone())))
-            .collect();
         let clip = Clip {
             id: NEXT_CLIP_ID.fetch_add(1, Ordering::Relaxed),
             sheet: Some(sheet),
@@ -924,7 +958,7 @@ impl GridState {
     /// down and across; says so when there is not.
     fn may_paste(&mut self, clip: &Clip, tiles: (u32, u32)) -> bool {
         let copies = u64::from(tiles.0) * u64::from(tiles.1);
-        let formulas = clip.cells.iter().filter(|(_, i)| i.starts_with('='));
+        let formulas = clip.cells.iter().filter(|(_, i)| i.is_formula());
         let formulas = formulas.count() as u64;
         let values = (clip.cells.len() as u64 - formulas).max(1);
         let room = has_room_for(
@@ -1113,143 +1147,143 @@ impl GridState {
         dest: CellRange,
         special: &PasteSpecial,
     ) -> Vec<(SheetId, CellRef, CellInput)> {
-        let sheet = self.sheet;
+        let (book, sheet) = (&self.book, self.sheet);
         let kept: HashMap<CellRef, &KeptFormula> = match special.what.values() {
             true => HashMap::new(),
             false => clip.kept.iter().map(|(at, k)| (*at, k)).collect(),
         };
-        let source_cells: Vec<&(CellRef, String)> = if special.what.values() {
-            clip.values.iter().collect()
+        let source_cells = match special.what.values() {
+            true => &clip.values,
+            false => &clip.cells,
+        };
+        // One formula pasted many times is one to its copies.
+        let shared: Vec<(CellRef, CellInput)>;
+        let source_cells: &[(CellRef, CellInput)] = if origins.len() > 1 && !clip.verbatim {
+            shared = source_cells
+                .iter()
+                .map(|(at, input)| (*at, self.book.input_to_share(sheet, input.clone())))
+                .collect();
+            &shared
         } else {
-            clip.cells.iter().collect()
+            source_cells
         };
-        let by_cell: HashMap<CellRef, &str> = source_cells
+        let known = self
+            .book
+            .known_trees(sheet, source_cells.iter().map(|(_, input)| input));
+        let rows: Vec<(CellRef, u32)> = origins
             .iter()
-            .map(|(at, s)| (*at, s.as_str()))
+            .flat_map(|o| (clip.source.start.row..=clip.source.end.row).map(|r| (*o, r)))
             .collect();
-        let mut edits = Vec::new();
-        for origin in origins {
-            for from_row in clip.source.start.row..=clip.source.end.row {
-                for from_col in clip.source.start.col..=clip.source.end.col {
-                    let from = CellRef::new(from_row, from_col);
-                    let row = i64::from(origin.row) + i64::from(from.row - clip.source.start.row);
-                    let col = i64::from(origin.col) + i64::from(from.col - clip.source.start.col);
-                    let (Ok(row), Ok(col)) = (u32::try_from(row), u32::try_from(col)) else {
-                        continue;
-                    };
-                    if row >= MAX_ROWS || col >= MAX_COLS {
+        let columns = clip.source.start.col..=clip.source.end.col;
+        let paste_row = |origin: CellRef,
+                         from_row: u32,
+                         edits: &mut Vec<(SheetId, CellRef, CellInput)>| {
+            let Some(row) = origin
+                .row
+                .checked_add(from_row - clip.source.start.row)
+                .filter(|row| *row < MAX_ROWS)
+            else {
+                return;
+            };
+            let first = source_cells.partition_point(|(at, _)| at.row < from_row);
+            let mut cells = source_cells[first..].iter().peekable();
+            for from_col in columns.clone() {
+                let from = CellRef::new(from_row, from_col);
+                let col = u64::from(origin.col) + u64::from(from.col - clip.source.start.col);
+                let input = cells.next_if(|(at, _)| *at == from).map(|(_, input)| input);
+                if col >= u64::from(MAX_COLS) {
+                    return;
+                }
+                let to = CellRef::new(row, col as u32);
+                let Some(input) = input else {
+                    if special.operation != Operation::None {
+                        // A blank counts as nothing to the operation.
+                        if !special.skip_blanks
+                            && let Some(input) = combined(book, sheet, to, "", special.operation)
+                        {
+                            edits.push((sheet, to, CellInput::Typed(input)));
+                        }
                         continue;
                     }
-                    let to = CellRef::new(row, col);
-                    let Some(input) = by_cell.get(&from) else {
-                        if special.operation != Operation::None {
-                            // A blank counts as nothing to the operation.
-                            if !special.skip_blanks
-                                && let Some(input) = self.combined(to, "", special.operation)
-                            {
-                                edits.push((sheet, to, CellInput::Typed(input)));
-                            }
-                            continue;
-                        }
-                        if !special.skip_blanks && self.book.is_occupied(sheet, to) {
-                            edits.push((sheet, to, CellInput::Typed(String::new())));
-                        }
+                    if !special.skip_blanks && book.is_occupied(sheet, to) {
+                        edits.push((sheet, to, CellInput::Typed(String::new())));
+                    }
+                    continue;
+                };
+                let (dr, dc) = (
+                    i64::from(to.row) - i64::from(from.row),
+                    i64::from(to.col) - i64::from(from.col),
+                );
+                // A kept formula pastes as one, as Excel pastes the
+                // formula, unless the paste computes with it.
+                if let Some(k) = kept.get(&from) {
+                    if special.operation != Operation::None {
                         continue;
-                    };
-                    let (dr, dc) = (
-                        i64::from(to.row) - i64::from(from.row),
-                        i64::from(to.col) - i64::from(from.col),
-                    );
-                    // A kept formula pastes as one, as Excel pastes the
-                    // formula, unless the paste computes with it.
-                    if let Some(k) = kept.get(&from) {
-                        if special.operation != Operation::None {
-                            continue;
-                        }
-                        let k = if !clip.verbatim {
-                            k.copied(dr, dc)
-                        } else if clip.cut && clip.sheet.is_some() {
-                            let text = if clip.follow {
-                                let moved = self.moved_formula(clip, input, dest);
-                                moved.strip_prefix('=').unwrap_or(&moved).to_owned()
-                            } else {
-                                k.formula.clone()
-                            };
-                            k.moved(text, dr, dc)
+                    }
+                    let k = if !clip.verbatim {
+                        k.copied(dr, dc)
+                    } else if clip.cut && clip.sheet.is_some() {
+                        let text = if clip.follow {
+                            let moved = moved_formula(book, sheet, clip, &input.text(), dest);
+                            moved.strip_prefix('=').unwrap_or(&moved).to_owned()
                         } else {
-                            (*k).clone()
+                            k.formula.clone()
                         };
-                        edits.push((sheet, to, CellInput::Kept(Box::new(k))));
-                        continue;
-                    }
-                    let input = match input.strip_prefix('=') {
-                        Some(src) if !clip.verbatim && !special.what.values() => {
-                            let text = if clip.turned {
-                                let was = from.transposed(clip.source.start);
-                                transpose_references(src, was, to)
-                            } else {
-                                shift_references(src, dr, dc)
-                            };
-                            format!("={text}")
-                        }
-                        Some(_) if clip.cut && clip.sheet.is_some() && clip.follow => {
-                            self.moved_formula(clip, input, dest)
-                        }
-                        _ => (*input).to_owned(),
+                        k.moved(text, dr, dc)
+                    } else {
+                        (*k).clone()
                     };
-                    let input = match special.operation {
-                        Operation::None => input,
-                        op => match self.combined(to, &input, op) {
-                            Some(input) => input,
-                            None => continue,
-                        },
-                    };
-                    edits.push((sheet, to, CellInput::Typed(input)));
+                    edits.push((sheet, to, CellInput::Kept(Box::new(k))));
+                    continue;
                 }
-            }
-        }
-        edits
-    }
-
-    /// What a pasted input combined by `op` with what the cell holds
-    /// makes of the cell, as Excel has it: numbers compute, a formula on
-    /// either side makes a formula, a blank counts as 0. `None` leaves the
-    /// cell as it is: text and logical values on either side do, and
-    /// nothing pasted on nothing.
-    fn combined(&self, at: CellRef, pasted: &str, op: Operation) -> Option<String> {
-        enum Operand {
-            Number(f64),
-            Formula(String),
-        }
-        let operand = |input: &str| match input.strip_prefix('=') {
-            Some(body) => Some(Operand::Formula(format!("({body})"))),
-            None if input.is_empty() => Some(Operand::Number(0.)),
-            None => match CellValue::parse_input(input) {
-                Some(CellValue::Number(n)) => Some(Operand::Number(n)),
-                _ => None,
-            },
-        };
-        let here = self.book.input(self.sheet, at).unwrap_or_default();
-        if here.is_empty() && pasted.is_empty() {
-            return None;
-        }
-        let text = |o: Operand| match o {
-            Operand::Number(n) => axcel_core::fill::number_input(n),
-            Operand::Formula(f) => f,
-        };
-        Some(match (operand(&here)?, operand(pasted)?) {
-            (Operand::Number(a), Operand::Number(b)) => {
-                let n = op.apply(a, b);
-                if n.is_finite() {
-                    axcel_core::fill::number_input(n)
-                } else if op == Operation::Divide && b == 0. {
-                    CellError::Div0.to_string()
+                let formula = input.is_formula();
+                let copies = formula && !clip.verbatim && !special.what.values();
+                let moves = formula && clip.cut && clip.sheet.is_some() && clip.follow;
+                let quick = if copies && clip.turned {
+                    None
+                } else if copies {
+                    input.copied(dr, dc, &known)
+                } else if moves {
+                    let stays = clip.sheet == Some(sheet);
+                    input.moved(clip.source, (dr, dc), stays, &known)
                 } else {
-                    CellError::Num.to_string()
+                    input.copied(0, 0, &known)
+                };
+                if let (Some(quick), Operation::None) = (quick, special.operation) {
+                    edits.push((sheet, to, quick));
+                    continue;
                 }
+                let text = input.text();
+                let input = match text.strip_prefix('=') {
+                    Some(src) if copies => {
+                        let text = if clip.turned {
+                            let was = from.transposed(clip.source.start);
+                            transpose_references(src, was, to)
+                        } else {
+                            shift_references(src, dr, dc)
+                        };
+                        format!("={text}")
+                    }
+                    Some(_) if moves => moved_formula(book, sheet, clip, &text, dest),
+                    _ => text.into_owned(),
+                };
+                let input = match special.operation {
+                    Operation::None => input,
+                    op => match combined(book, sheet, to, &input, op) {
+                        Some(input) => input,
+                        None => continue,
+                    },
+                };
+                edits.push((sheet, to, CellInput::Typed(input)));
             }
-            (a, b) => format!("={}{}{}", text(a), op.symbol(), text(b)),
-        })
+        };
+        joined(in_parts(&rows, ROWS_AT_ONCE, thread_count(), |rows| {
+            let mut edits = Vec::new();
+            for &(origin, from_row) in rows {
+                paste_row(origin, from_row, &mut edits);
+            }
+            edits
+        }))
     }
 
     /// Paste Special > Formats: what the Format Painter paints, over the
@@ -1338,22 +1372,21 @@ impl GridState {
         let dest_sheet = self.sheet;
         let mut edits = Vec::new();
         for sheet in self.book.sheet_ids() {
-            let Some(used) = self.book.used_range(sheet) else {
-                continue;
-            };
             let on_source = |prefix: Option<&str>| match prefix {
                 None => sheet == source_sheet,
                 Some(name) => self.book.sheet_by_name(name) == Some(source_sheet),
             };
             let dest_prefix = (dest_sheet != sheet).then(|| self.book.sheet_name(dest_sheet));
-            for (at, input) in self.book.inputs_in(sheet, used) {
-                // The cut cells move on their own; the landing area is
-                // overwritten anyway.
-                if (sheet == source_sheet && clip.source.contains(at))
+            // The cut cells move on their own; the landing area is
+            // overwritten anyway.
+            let skip = |at| {
+                (sheet == source_sheet && clip.source.contains(at))
                     || (sheet == dest_sheet && dest.contains(at))
-                {
-                    continue;
-                }
+            };
+            let naming = self
+                .book
+                .formulas_naming(sheet, source_sheet, clip.source, skip);
+            for (at, input) in naming {
                 let Some(body) = input.strip_prefix('=') else {
                     continue;
                 };
@@ -1367,31 +1400,78 @@ impl GridState {
         }
         edits
     }
+}
 
-    /// A cut formula as it lands: references to other cut cells follow
-    /// them, and on another sheet its references to cells that stayed
-    /// keep naming the old sheet.
-    fn moved_formula(&self, clip: &Clip, input: &str, dest: CellRange) -> String {
-        let Some(source_sheet) = clip.sheet else {
-            return input.to_owned();
-        };
-        let Some(body) = input.strip_prefix('=') else {
-            return input.to_owned();
-        };
-        let delta = (
-            i64::from(dest.start.row) - i64::from(clip.source.start.row),
-            i64::from(dest.start.col) - i64::from(clip.source.start.col),
-        );
-        let on_source = |prefix: Option<&str>| match prefix {
-            None => true,
-            Some(name) => self.book.sheet_by_name(name) == Some(source_sheet),
-        };
-        let stay = (self.sheet != source_sheet).then(|| self.book.sheet_name(source_sheet));
-        format!(
-            "={}",
-            move_references(body, &on_source, clip.source, delta, None, stay)
-        )
+/// What a pasted input combined by `op` with what the cell holds
+/// makes of the cell, as Excel has it: numbers compute, a formula on
+/// either side makes a formula, a blank counts as 0. `None` leaves the
+/// cell as it is: text and logical values on either side do, and
+/// nothing pasted on nothing.
+fn combined(
+    book: &Book,
+    sheet: SheetId,
+    at: CellRef,
+    pasted: &str,
+    op: Operation,
+) -> Option<String> {
+    enum Operand {
+        Number(f64),
+        Formula(String),
     }
+    let operand = |input: &str| match input.strip_prefix('=') {
+        Some(body) => Some(Operand::Formula(format!("({body})"))),
+        None if input.is_empty() => Some(Operand::Number(0.)),
+        None => match CellValue::parse_input(input) {
+            Some(CellValue::Number(n)) => Some(Operand::Number(n)),
+            _ => None,
+        },
+    };
+    let here = book.input(sheet, at).unwrap_or_default();
+    if here.is_empty() && pasted.is_empty() {
+        return None;
+    }
+    let text = |o: Operand| match o {
+        Operand::Number(n) => axcel_core::fill::number_input(n),
+        Operand::Formula(f) => f,
+    };
+    Some(match (operand(&here)?, operand(pasted)?) {
+        (Operand::Number(a), Operand::Number(b)) => {
+            let n = op.apply(a, b);
+            if n.is_finite() {
+                axcel_core::fill::number_input(n)
+            } else if op == Operation::Divide && b == 0. {
+                CellError::Div0.to_string()
+            } else {
+                CellError::Num.to_string()
+            }
+        }
+        (a, b) => format!("={}{}{}", text(a), op.symbol(), text(b)),
+    })
+}
+
+/// A cut formula as it lands: references to other cut cells follow
+/// them, and on another sheet its references to cells that stayed
+/// keep naming the old sheet.
+fn moved_formula(book: &Book, sheet: SheetId, clip: &Clip, input: &str, dest: CellRange) -> String {
+    let Some(source_sheet) = clip.sheet else {
+        return input.to_owned();
+    };
+    let Some(body) = input.strip_prefix('=') else {
+        return input.to_owned();
+    };
+    let delta = (
+        i64::from(dest.start.row) - i64::from(clip.source.start.row),
+        i64::from(dest.start.col) - i64::from(clip.source.start.col),
+    );
+    let on_source = |prefix: Option<&str>| match prefix {
+        None => true,
+        Some(name) => book.sheet_by_name(name) == Some(source_sheet),
+    };
+    let stay = (sheet != source_sheet).then(|| book.sheet_name(source_sheet));
+    format!(
+        "={}",
+        move_references(body, &on_source, clip.source, delta, None, stay)
+    )
 }
 
 #[cfg(test)]
