@@ -106,7 +106,7 @@ const SMALL_BADGE_X: f32 = 12.;
 const LOW_BADGE_DOWN: f32 = 1.7;
 /// The menus this file opens say who opened them by these names.
 const OPTIONS_MENU: &str = "ribbon.options";
-const MISSING: &str = "Not available in axcel yet";
+const MISSING: &str = "Not available in Axcel yet";
 /// An arrow that scrolls the groups, at an end of the band.
 const SCROLL_ARROW_W: f32 = 24.;
 /// The galleries drawn with previews in the ribbon.

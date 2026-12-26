@@ -591,7 +591,7 @@ mod tests {
         let (wb, vcx) = open(cx);
         assert_eq!(of_role(Role::MenuBar).len(), 1);
         let titles = of_role(Role::MenuItem);
-        assert_eq!(titles[0].label, "axcel");
+        assert_eq!(titles[0].label, "Axcel");
         assert_eq!(titles[1].label, "File");
         assert!(
             titles
@@ -601,13 +601,13 @@ mod tests {
 
         // F10: the first title has the focus; Right moves it along.
         vcx.simulate_keystrokes("f10");
-        assert!(find("axcel").current);
+        assert!(find("Axcel").current);
         assert_eq!(
             wb.read_with(vcx, |wb, _| wb.root_focus()),
             RootFocus::MenuBar
         );
         vcx.simulate_keystrokes("right");
-        assert!(find("File").current && !find("axcel").current);
+        assert!(find("File").current && !find("Axcel").current);
 
         // Down opens File, which takes the focus with its first item.
         vcx.simulate_keystrokes("down");

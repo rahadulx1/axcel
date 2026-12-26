@@ -72,10 +72,10 @@ impl Category {
     /// The sentence at the head of its page.
     fn summary(self) -> &'static str {
         match self {
-            Self::General => "General options for working with axcel.",
+            Self::General => "General options for working with Axcel.",
             Self::Formulas => "Change options related to formula calculation and language.",
             Self::Save => "Customize how workbooks are saved.",
-            Self::Advanced => "Advanced options for working with axcel.",
+            Self::Advanced => "Advanced options for working with Axcel.",
         }
     }
 }
@@ -547,7 +547,7 @@ impl Workbook {
                 "Show the &ribbon:",
                 ribbon,
             )]))
-            .child(dialog::section("Personalize your copy of axcel"))
+            .child(dialog::section("Personalize your copy of Axcel"))
             .child(Self::options_section([Self::options_row(
                 "Office &Theme:",
                 theme,

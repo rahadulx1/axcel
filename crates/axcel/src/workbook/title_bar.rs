@@ -86,7 +86,7 @@ fn system_title_bar() -> bool {
 pub(super) fn window_options(options: &mut WindowOptions) {
     let own = !system_title_bar();
     options.titlebar = Some(TitlebarOptions {
-        title: Some("axcel".into()),
+        title: Some("Axcel".into()),
         appears_transparent: own,
         traffic_light_position: own.then(|| point(px(TRAFFIC_LIGHTS), px(TRAFFIC_LIGHTS))),
     });

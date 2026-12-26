@@ -1,198 +1,96 @@
-# axcel
+<img src="assets/icon/hicolor/128.png" width="96" alt="">
 
-An open-source functional clone of Microsoft Excel: fast, native, written
-in Rust with [GPUI](https://gpui.rs).
+# Axcel
 
-axcel aims to open your Excel files, compute what Excel computes, keep
-everything in the file on save, and look and behave like Excel 365 for
-Windows, down to its Fluent design. What Excel does not do, axcel does not
-try to do.
-
-> **Status:** early prototype. Expect everything to change. The engine and
-> file handling are well ahead of the interface. The ribbon is in place
-> (File is still a menu, and KeyTips and the contextual tabs' rules are
-> to come); the screenshots below show it as it is.
-> See [ROADMAP.md](ROADMAP.md) for what is planned and in what order,
-> including "The Fluent plan" for the interface.
+A fast, native spreadsheet for macOS and Windows, written in Rust. It opens
+your Excel files, computes what Excel computes, and keeps what is in the file
+when it saves.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dark.png">
-  <img alt="axcel showing a workbook with a table, formulas, conditional formatting and a stacked column chart" src="assets/screenshots/light.png">
+  <img alt="A workbook with a table, formulas, conditional formatting and a stacked column chart" src="assets/screenshots/light.png">
 </picture>
 
-## Documentation
+> **Early software.** Keep a copy of workbooks that matter, and read
+> [Known limitations](docs/limitations.md) first: it lists what is missing and
+> what can be lost on save.
 
-- [Supported functions](docs/functions.md): the 514 worksheet functions
-  axcel evaluates, with their arguments.
-- [Keyboard shortcuts](docs/shortcuts.md), with the macOS differences.
-- [Known limitations](docs/limitations.md): what axcel does not do yet or
-  does differently from Excel, including what can be lost on save. Read
-  this before trusting axcel with a workbook.
-- [Architecture](docs/architecture.md): the crates, cell storage,
-  recalculation and spilling, for contributors.
-- [Design](docs/design.md): measurements of Excel's interface and the
-  tokens axcel's interface is drawn from, for contributors.
-- [CHANGELOG.md](CHANGELOG.md): what changed in each release, and the
-  versioning policy.
+## Download
 
-The function and shortcut pages are generated from the code; `just docs`
-rewrites them, and the tests fail when they fall behind.
-`tools/screenshots/capture.ps1` retakes the screenshots above on Windows.
+From the [latest release](https://github.com/rahadulx1/axcel/releases/latest):
 
-## Layout
+- **macOS** (Apple silicon and Intel): the `.dmg`. Drag Axcel to Applications.
+- **Windows** (64-bit): the `-setup.exe`, or the `.zip` to run without installing.
 
-| Crate | Purpose |
-| --- | --- |
-| [`crates/axcel`](crates/axcel) | The desktop app (GPUI window, grid UI) |
-| [`crates/axcel_core`](crates/axcel_core) | UI-agnostic engine: cell addressing, sheet storage, formulas and recalculation |
-| [`crates/axcel_io`](crates/axcel_io) | File formats: CSV and xlsx |
+The builds are not signed with a paid certificate, so the system warns the
+first time. On macOS, try to open it, then choose Open Anyway in System
+Settings > Privacy & Security. On Windows, choose More info > Run anyway.
+`SHA256SUMS` in the release lets you check the download.
+
+## What it does
+
+- 514 worksheet functions, dynamic arrays, LET and LAMBDA, structured
+  references ([the list](docs/functions.md))
+- Charts, PivotTables, tables, sparklines, conditional formatting, data
+  validation, filters, subtotals, Goal Seek
+- `.xlsx`, `.xlsm`, `.csv` and `.tsv`, and `.xls`, `.xlsb` and `.ods` to read
+- Workbooks encrypted with a password, which stay encrypted
+- What it does not model, such as VBA projects, is kept in the file
+- Saves that are checked on disk before they replace your file, and recovery
+  of unsaved work
+
+It does not run macros, and it does not do everything Excel does.
+
+## Large files
+
+One run each on an Apple M2 with 8 GB of memory:
+
+| | 10 million values | 1 million formulas, 2 million values |
+| --- | --- | --- |
+| Open | 3.7 s | 4.7 s |
+| Recalculate everything | | 0.34 s |
+| Insert a row in the middle | 0.15 s | 0.8 s |
+| Save | 8.3 s | 8.3 s |
+| Memory once open | 620 MB | 940 MB |
 
 ## Building
 
+Rust 1.89 or newer:
+
 ```sh
-cargo run                      # launch the app
-cargo run -- path/to/book.xlsx # open a file (.xlsx, .xlsm or .csv)
+cargo run --release -- book.xlsx
 cargo test --workspace
 ```
 
-With [just](https://github.com/casey/just) installed, `just` lists shortcuts
-for these and more: `just run book.xlsx`, `just test`, `just lint`, and
-`just ci` to run everything CI checks.
+On a Mac without the full Xcode, add `--features gpui_platform/runtime_shaders`.
+`tools/bundle/macos.sh --dmg` makes the Mac app and `tools/bundle/windows.sh`
+the Windows installer. The code also builds on Linux, but no Linux release is
+made or tested by hand.
 
-### macOS app bundle
+| Crate | Purpose |
+| --- | --- |
+| [`crates/axcel`](crates/axcel) | The desktop app, drawn with [GPUI](https://gpui.rs) |
+| [`crates/axcel_core`](crates/axcel_core) | The engine: cells, formulas, recalculation |
+| [`crates/axcel_io`](crates/axcel_io) | File formats |
 
-```sh
-just bundle          # or tools/bundle/macos.sh
-just bundle --zip    # also pack it as a zip (--dmg for a disk image)
-just bundle --universal  # Apple silicon and Intel in one binary
-open target/release/bundle/axcel.app
-```
-
-`tools/bundle/macos.sh` builds the release binary and wraps it in
-`target/release/bundle/axcel.app` with an icon and the document types axcel
-handles, so Finder offers it under "Open With" for .xlsx, .xlsm, .csv and
-.tsv (to edit) and .xls, .xlsb and .ods (to view) without taking them over
-from Excel or Numbers. It needs only the tools macOS ships with. The bundle
-is signed ad-hoc, which runs on the Mac that built it; set
-`AXCEL_CODESIGN_IDENTITY` to a Developer ID identity to sign it for others
-(notarisation is not automated yet), or `AXCEL_CODESIGN=0` to skip signing.
-The icon is a placeholder drawn by `tools/bundle/make_icon.py` into
-`assets/icon/axcel-1024.png`.
-
-### Linux packages
-
-```sh
-just appimage        # or tools/bundle/linux.sh; needs appimagetool
-just archive         # the tarball, with install.sh
-nix-build            # the Nix package, in ./result
-```
-
-`tools/bundle/linux.sh` builds `axcel-<version>-linux-x86_64.AppImage`, a
-single file that runs without installing (`chmod +x` it first; without
-FUSE, add `--appimage-extract-and-run`). The tarball's `install.sh` copies
-axcel, its desktop entry, icons and AppStream metadata into `~/.local` (or
-`--prefix /usr/local` for everyone, `--uninstall` to remove them), which
-adds axcel to the application menu and to "Open With" for the formats it
-reads without making it the default. Both use the system's graphics and
-font libraries, listed under [Notes](#notes), and need a glibc at least as
-new as Ubuntu 22.04's. `nix/package.nix` installs the same files and can
-be added to a NixOS configuration with `pkgs.callPackage`.
-
-### Releases
-
-Pushing a tag `vX.Y.Z` runs the [Release workflow](.forgejo/workflows/release.yml):
-it checks the tag matches the workspace version, builds a universal macOS
-`axcel.app` (zip and dmg), a Linux x86_64 AppImage and tarball, a Linux
-arm64 tarball, and Windows x86_64 and arm64 zips and installers,
-and publishes a Forgejo release with a `SHA256SUMS` file and that version's
-[CHANGELOG.md](CHANGELOG.md) section as its notes. Running the workflow by
-hand builds the same artefacts without publishing. `just archive` packs the
-Linux or Windows archive locally, and `just notes 0.2.0` prints the notes a
-release will carry. The versioning policy and the steps to cut a release are
-in the changelog.
-
-GitHub is axcel's public home. The [Push to GitHub workflow](.forgejo/workflows/github.yml)
-copies `main` and the tags there after every push to Forgejo, without ever
-forcing or deleting a branch. Copy each published release to GitHub by hand,
-with the same files and notes:
-`gh release create vX.Y.Z -R rahadulx1/axcel --verify-tag --title "axcel X.Y.Z" --notes-file <(just notes X.Y.Z) <files>`.
-
-## Testing against Excel
-
-Excel is the oracle for file compatibility. `crates/axcel_io/tests/fixtures/corpus/`
-holds workbooks saved by Excel for Mac, one per feature; the tests load
-each, compare every value axcel computes with the value Excel saved, and
-save and load it again. On a Mac with Excel, `tools/oracle/oracle` (or
-`just oracle`) opens a file and reports whether Excel wanted to repair it,
-dumps Excel's recalculated values as JSON, or saves a file through Excel;
-`just fixtures` rebuilds the corpus that way, and `just compare book.xlsx`
-lists where axcel and Excel disagree. See [tools/oracle/README.md](tools/oracle/README.md).
-
-xlsx files keep every sheet, formulas (including references between
-sheets, and dynamic arrays: formulas that spill, such as `=SORT(A1:A9)`, and
-spill references such as `=SUM(B1#)`, in the form Excel reads and writes),
-defined names (book-wide and per-sheet), number formats, cell styles (font family and
-size, bold, italic, underline, strikethrough, font and fill colours, alignment,
-borders), conditional
-formatting (rules comparing values or text, formulas, top/bottom and
-above/below average, duplicates, blanks, errors and dates, with their
-formats, and colour scales, data bars and icon sets), data validation
-rules (whole numbers, decimals, lists, dates, times, text lengths and custom
-formulas, with their input messages and error alerts, including the
-extension form Excel uses for lists read from other sheets), column widths,
-row heights, hidden rows and columns, frozen panes, hidden sheets, merged
-cells, hyperlinks, notes, every kind of AutoFilter criterion, theme colours
-and the 1904 date system. It also opens .xls, .xlsb and .ods files read
-only, and delimited text in any common delimiter or encoding. Saving a
-file writes into the package it
-came from, so what axcel does not model (the VBA project, charts, pictures,
-comments, tables, pivot tables, print settings and anything else) stays
-as it was. Opening a file reports what axcel holds but does not show, and
-what it did not understand, so nothing is lost in silence.
-Column widths are kept in the file's unit (characters),
-so a column holds the same number of digits in axcel as in other
-spreadsheets.
-
-CSV files hold one sheet of values (no formatting or merged cells): fields are always loaded as data
-(never as formulas), and saving to CSV writes the current sheet's
-displayed values.
-
-Running axcel on Linux (the AppImage or the tarball) needs xkbcommon's X11
-library and a Vulkan driver, which most desktops already have; on a minimal
-Debian/Ubuntu system:
-
-```sh
-sudo apt-get install -y libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers
-```
-
-Building it needs a few more (Debian/Ubuntu):
-
-```sh
-sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev \
-  libx11-xcb-dev libxcb1-dev libvulkan1 libssl-dev
-```
-
-On NixOS, run `nix-shell` first to get them.
-
-## Contributing
-
-Issues and pull requests are welcome at <https://github.com/rahadulx1/axcel>. Report security
+More for contributors: [architecture](docs/architecture.md),
+[keyboard shortcuts](docs/shortcuts.md), [testing against
+Excel](tools/oracle/README.md), [changelog](CHANGELOG.md). Report security
 problems privately, as [SECURITY.md](SECURITY.md) describes.
 
-## License
+## Credits
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option.
+Axcel is a fork of [**ZCEL**](https://github.com/RAGTUX-COM/ZCEL) by the zcel
+authors, who wrote nearly all of it: the engine, the file formats and the
+interface. Its history is kept here in full. The changes made since are in the
+[changelog](CHANGELOG.md).
 
-### Third-party assets
+## Licence
 
-Icons from Fluent UI System Icons, Copyright (c) 2020 Microsoft
-Corporation, MIT licence; see
-[`assets/icons/fluent/LICENSE`](assets/icons/fluent/LICENSE). The files
-are unmodified, and [`assets/icons/fluent/SOURCE`](assets/icons/fluent/SOURCE)
-names the commit they come from. Some of axcel's own icons in
-`assets/icons/axcel/` are composed from two of them;
-[`assets/icons/axcel/SOURCE`](assets/icons/axcel/SOURCE) lists which.
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option, as ZCEL.
+Icons are from Microsoft's Fluent UI System Icons
+([MIT](assets/icons/fluent/LICENSE)); some of those in `assets/icons/axcel/`
+are [composed from them](assets/icons/axcel/SOURCE).
 
-axcel is an independent project, not affiliated with, endorsed or sponsored
-by Microsoft. Microsoft and Excel are trademarks of Microsoft Corporation.
+Axcel is an independent project, not affiliated with, endorsed or sponsored by
+Microsoft. Microsoft and Excel are trademarks of Microsoft Corporation.

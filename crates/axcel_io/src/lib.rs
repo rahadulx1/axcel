@@ -103,7 +103,7 @@ impl fmt::Display for Error {
             Self::ReadOnlyFormat(ext) => {
                 write!(
                     f,
-                    "axcel reads .{ext} files but cannot write them; save as .xlsx instead"
+                    "Axcel reads .{ext} files but cannot write them; save as .xlsx instead"
                 )
             }
             Self::PackageTooLarge(limit) => write!(f, "{limit}"),
