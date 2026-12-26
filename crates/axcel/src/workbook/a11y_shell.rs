@@ -311,6 +311,9 @@ impl Workbook {
     /// holds the bars and the grid), and any while the
     /// question box asks.
     pub(super) fn press_waits(&self, part: Option<Part>, window: &Window) -> bool {
+        if self.is_working() {
+            return true;
+        }
         let reading = self.loading.is_some().then_some(Part::TaskPane);
         keyboard::press_waits(part, self.modal_part(window).or(reading))
     }

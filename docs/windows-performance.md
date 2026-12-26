@@ -87,12 +87,26 @@ so roughly); the PC above has yet to time them.
 | The mimalloc allocator on Windows, in the app and in `stress`, for the millions of small strings and lists a workbook makes | Opening, sorting, saving; watch the memory too |
 | Windows share a copy's cells instead of each copying every text (`Clip`) | Copying and pasting: time and memory |
 
+## Changed in 0.3.3
+
+Sorting, inserting, deleting, undo and redo no longer freeze the window:
+they run in the background (`workbook/working.rs`). Measured with
+`AXCEL_TIME_COMMANDS=1` on an Apple M2:
+
+| Command | 1.4 million cells | Frozen | 7 million cells | Frozen |
+| --- | ---: | ---: | ---: | ---: |
+| Sort | 1,495 ms | 33 ms | 12,060 ms | 116 ms |
+| Undo it | 1,360 ms | 33 ms | 8,744 ms | 15 ms |
+| Insert a row | 764 ms | 47 ms | 4,295 ms | 6 ms |
+| Undo it | 776 ms | 28 ms | 4,226 ms | 4 ms |
+
+`tools/perf/windows.ps1` measures the same on Windows.
+
 ## Left to do, in this order
 
-1. **Sort, insert, delete and large copies off the drawing thread.** The book
-   is cheap to clone, so work on a clone in the background as saving does, put
-   the result in when it is done, and hold the grid meanwhile as loading does.
-   The panel in `loading.rs` can say what is going on.
+1. **Large copies, pastes and fills off the drawing thread.** The book
+   is cheap to clone: `Workbook::work` runs a command on a clone in the
+   background and puts the result in when it is done.
 2. **Do not compute formulas that only moved.** Inserting a row recalculates
    every formula below it (`touched` in `Book::shift_lines_as`). One that
    moved together with all it reads has the same result. Those that ask where

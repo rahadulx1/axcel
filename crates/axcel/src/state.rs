@@ -503,7 +503,7 @@ impl Point {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct GridState {
     pub book: Book,
     /// The sheet on screen.

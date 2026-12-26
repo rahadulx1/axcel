@@ -388,6 +388,7 @@ mod validation;
 mod what_if;
 mod widgets;
 mod windows;
+mod working;
 
 use formula_aids::ToggleAbsolute;
 use keyboard::Part;
@@ -683,6 +684,10 @@ pub struct Workbook {
     loading: Option<PathBuf>,
     /// What the window shows meanwhile (see `loading.rs`).
     loading_ui: loading::LoadingUi,
+    /// The command being worked out in the background (see `working.rs`),
+    /// here or in another window on the book.
+    working: Option<working::Working>,
+    held: bool,
     /// The book is being written to its file.
     saving: bool,
     /// When the file was last written, as far as this window knows, to
@@ -856,6 +861,8 @@ impl Workbook {
             saved_revision: 0,
             loading: None,
             loading_ui: loading::LoadingUi::default(),
+            working: None,
+            held: false,
             saving: false,
             file_modified: None,
             watcher: None,
@@ -944,8 +951,16 @@ impl Workbook {
         })
     }
 
-    /// Whether a dialog is open over the grid, which then waits.
+    /// Whether a dialog is open over the grid, or a command is being
+    /// worked out: the grid then waits.
     fn is_modal(&self) -> bool {
+        self.is_working() || self.shows_modal()
+    }
+
+    /// Whether the window looks as if the grid waits. While a command is
+    /// worked out it does not: greying the ribbon for a moment would only
+    /// flicker.
+    fn shows_modal(&self) -> bool {
         self.loading.is_some() || self.backstage_open() || self.modal_dialog_open()
     }
 
@@ -1003,8 +1018,18 @@ impl Workbook {
 
     /// Runs `f` on the grid state and re-renders, dialog or no dialog.
     fn apply(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut GridState)) {
+        // What is shown is about to be replaced.
+        if self.is_working() {
+            return;
+        }
         let revision = self.state.revision();
         f(&mut self.state);
+        self.applied(revision, cx);
+    }
+
+    /// Says what came of a command on the grid state, which was at
+    /// `revision` before it.
+    fn applied(&mut self, revision: u64, cx: &mut Context<Self>) {
         if self.state.revision() != revision {
             self.notice = None;
         }
@@ -1545,22 +1570,30 @@ impl Workbook {
 
     /// Inserts or deletes the rows or columns the selection spans. With no
     /// axis given, columns when whole columns are selected, otherwise rows.
-    fn edit_lines(&mut self, insert: bool, axis: Option<Axis>, cx: &mut Context<Self>) {
+    fn edit_lines(
+        &mut self,
+        insert: bool,
+        axis: Option<Axis>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let axis = axis.unwrap_or(match self.state.whole_lines() {
             (true, false) => Axis::Cols,
             _ => Axis::Rows,
         });
-        let mut result = Ok(());
-        self.update(cx, |s| {
-            result = if insert {
+        let what = match (insert, axis) {
+            (true, Axis::Rows) => "Inserting rows",
+            (true, Axis::Cols) => "Inserting columns",
+            (false, Axis::Rows) => "Deleting rows",
+            (false, Axis::Cols) => "Deleting columns",
+        };
+        self.work_refusable(what, window, cx, move |s| {
+            if insert {
                 s.insert_lines(axis)
             } else {
                 s.delete_lines(axis)
-            };
+            }
         });
-        if let Err(e) = result {
-            self.notice = Some(Notice::error(e.to_string()));
-        }
     }
 
     // ---- Rendering -------------------------------------------------------
@@ -3055,10 +3088,12 @@ impl Render for Workbook {
         let root = Self::file_handlers(root, cx);
         let root = self.late_handlers(root, cx);
         self.print_start_up(window, cx);
+        self.time_commands(window, cx);
         let mut layers = Layers::default();
         self.render_bars(&mut layers, window, cx);
         self.render_dialogs(&mut layers, window, cx);
         self.render_shell(&mut layers, window, cx);
+        layers.top.extend(layer(|| self.render_working()));
         self.end_dialog_frame(window, cx);
         let formula_bar = keyboard::drawing(Part::Entry, || self.render_formula_bar(window, cx))
             .into_any_element();
@@ -3145,7 +3180,7 @@ impl Workbook {
         let menus = self.menu.focus.as_ref();
         if (self.focus.is_focused(window) || menus.is_some_and(|f| f.is_focused(window)))
             && self.state.editor().is_none()
-            && !self.is_modal()
+            && !self.shows_modal()
         {
             context.add(GRID);
         }
@@ -3249,9 +3284,13 @@ impl Workbook {
             FormatTime => |s| s.set_number_format(NumberFormat::new("h:mm:ss")),
             IncreaseDecimal => |s| s.change_decimals(1),
             DecreaseDecimal => |s| s.change_decimals(-1),
-            Undo => GridState::undo,
-            Redo => GridState::redo,
         })
+        .on_action(cx.listener(|this, _: &Undo, window, cx| {
+            this.work_unless_modal("Undoing", window, cx, GridState::undo);
+        }))
+        .on_action(cx.listener(|this, _: &Redo, window, cx| {
+            this.work_unless_modal("Redoing", window, cx, GridState::redo);
+        }))
     }
 
     fn early_handlers(root: Div, cx: &mut Context<Self>) -> Div {
@@ -3412,32 +3451,36 @@ impl Workbook {
             .on_action(cx.listener(|this, _: &PreviousSheet, _, cx| {
                 this.update(cx, |s| s.cycle_sheet(-1));
             }))
-            .on_action(cx.listener(|this, _: &InsertRows, _, cx| {
-                this.edit_lines(true, Some(Axis::Rows), cx);
+            .on_action(cx.listener(|this, _: &InsertRows, window, cx| {
+                this.edit_lines(true, Some(Axis::Rows), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &InsertColumns, _, cx| {
-                this.edit_lines(true, Some(Axis::Cols), cx);
+            .on_action(cx.listener(|this, _: &InsertColumns, window, cx| {
+                this.edit_lines(true, Some(Axis::Cols), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &DeleteRows, _, cx| {
-                this.edit_lines(false, Some(Axis::Rows), cx);
+            .on_action(cx.listener(|this, _: &DeleteRows, window, cx| {
+                this.edit_lines(false, Some(Axis::Rows), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &DeleteColumns, _, cx| {
-                this.edit_lines(false, Some(Axis::Cols), cx);
+            .on_action(cx.listener(|this, _: &DeleteColumns, window, cx| {
+                this.edit_lines(false, Some(Axis::Cols), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &InsertCellsDown, _, cx| {
-                this.refusable(cx, |s| s.shift_cells(true, Axis::Rows));
+            .on_action(cx.listener(|this, _: &InsertCellsDown, window, cx| {
+                this.shift_cells(true, Axis::Rows, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &InsertCellsRight, _, cx| {
-                this.refusable(cx, |s| s.shift_cells(true, Axis::Cols));
+            .on_action(cx.listener(|this, _: &InsertCellsRight, window, cx| {
+                this.shift_cells(true, Axis::Cols, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &DeleteCellsUp, _, cx| {
-                this.refusable(cx, |s| s.shift_cells(false, Axis::Rows));
+            .on_action(cx.listener(|this, _: &DeleteCellsUp, window, cx| {
+                this.shift_cells(false, Axis::Rows, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &DeleteCellsLeft, _, cx| {
-                this.refusable(cx, |s| s.shift_cells(false, Axis::Cols));
+            .on_action(cx.listener(|this, _: &DeleteCellsLeft, window, cx| {
+                this.shift_cells(false, Axis::Cols, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &InsertLines, _, cx| this.edit_lines(true, None, cx)))
-            .on_action(cx.listener(|this, _: &DeleteLines, _, cx| this.edit_lines(false, None, cx)))
+            .on_action(cx.listener(|this, _: &InsertLines, window, cx| {
+                this.edit_lines(true, None, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DeleteLines, window, cx| {
+                this.edit_lines(false, None, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &HideRows, _, cx| {
                 this.hide_lines(Axis::Rows, true, cx);
             }))
@@ -3450,8 +3493,12 @@ impl Workbook {
             .on_action(cx.listener(|this, _: &UnhideColumns, _, cx| {
                 this.hide_lines(Axis::Cols, false, cx);
             }))
-            .on_action(cx.listener(|this, _: &SortAscending, _, cx| this.sort(false, cx)))
-            .on_action(cx.listener(|this, _: &SortDescending, _, cx| this.sort(true, cx)))
+            .on_action(
+                cx.listener(|this, _: &SortAscending, window, cx| this.sort(false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SortDescending, window, cx| this.sort(true, window, cx)),
+            )
             .on_action(cx.listener(|this, _: &ToggleFilter, _, cx| this.toggle_filter(cx)))
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
                 this.close_window(window, cx);

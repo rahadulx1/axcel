@@ -40,7 +40,7 @@ pub enum TableOption {
 /// Worked out while cells are drawn and kept until the sheet changes: each
 /// table's style, and how many data rows that show come before a row (for
 /// the stripes), by table id and row.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct TableLookCache {
     key: Option<(u64, SheetId)>,
     styles: HashMap<u32, Option<Arc<TableStyleDef>>>,

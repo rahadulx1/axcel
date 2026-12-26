@@ -44,7 +44,7 @@ impl Workbook {
     }
 
     /// The other windows on this book that are still open.
-    fn others(&self, cx: &Context<Self>) -> Vec<WeakEntity<Workbook>> {
+    pub(super) fn others(&self, cx: &Context<Self>) -> Vec<WeakEntity<Workbook>> {
         let me = cx.entity().downgrade();
         self.siblings
             .as_ref()
@@ -143,7 +143,8 @@ impl Workbook {
     /// Hands the document to the other windows on the book if it changed
     /// here since it last did, and whether it is saved if that changed.
     pub(super) fn sync_siblings(&mut self, cx: &mut Context<Self>) {
-        if self.siblings.is_none() {
+        // While a command is worked out, the document is being replaced.
+        if self.siblings.is_none() || self.is_working() {
             return;
         }
         let stamp = self.state.doc_stamp();

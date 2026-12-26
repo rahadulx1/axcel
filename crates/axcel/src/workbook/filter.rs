@@ -963,10 +963,8 @@ fn presets(kind: FilterKind) -> Vec<(&'static str, Preset)> {
 
 impl Workbook {
     /// Data > Sort: by the active cell's column.
-    pub(super) fn sort(&mut self, descending: bool, cx: &mut Context<Self>) {
-        let mut result = Ok(());
-        self.update(cx, |s| result = s.sort_by_active(descending));
-        self.report(result);
+    pub(super) fn sort(&mut self, descending: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.work_refusable("Sorting", window, cx, move |s| s.sort_by_active(descending));
     }
 
     /// Data > Filter: turns the AutoFilter on or off.
@@ -1376,11 +1374,9 @@ impl Workbook {
             MenuRow::SortAscending | MenuRow::SortDescending => {
                 let descending = row == MenuRow::SortDescending;
                 self.close_filter_menu(window, cx);
-                let mut result = Ok(());
-                self.update(cx, |s| {
-                    result = s.sort_filter_column_in(&scope, col, descending);
+                self.work_refusable("Sorting", window, cx, move |s| {
+                    s.sort_filter_column_in(&scope, col, descending)
                 });
-                self.report(result);
             }
             MenuRow::Clear => self.apply_column_filter(None, window, cx),
             MenuRow::ByColor => self.edit_filter_menu(cx, |m| m.open_sub(Sub::Colors)),

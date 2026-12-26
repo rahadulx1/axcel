@@ -106,7 +106,7 @@ if (-not $SkipApp) {
     }
 
     $were = @{}
-    foreach ($name in @($settings.Keys) + 'AXCEL_FRAME_STATS') {
+    foreach ($name in @($settings.Keys) + 'AXCEL_FRAME_STATS', 'AXCEL_TIME_COMMANDS') {
         $were[$name] = [Environment]::GetEnvironmentVariable($name)
     }
     $app = $null
@@ -141,6 +141,21 @@ if (-not $SkipApp) {
         $app.Kill(); $app.WaitForExit()
         $shown = @(Get-Content $frames | Where-Object { $_ -match '^frames:' } | Select-Object -Last 5)
         if ($shown) { $shown | Out-Host } else { Write-Warning 'No frames were timed: was the window covered?' }
+
+        # Commands over the whole sheet: how long each takes, and the longest
+        # the window did not answer. The app closes itself, saving nothing.
+        $env:AXCEL_FRAME_STATS = $null
+        $env:AXCEL_TIME_COMMANDS = '1'
+        $commands = Join-Path $out 'commands.txt'
+        $app, $null = Start-Axcel @("`"$file`"") $commands
+        if (-not $app.WaitForExit(600000)) { throw 'The commands were not done in ten minutes' }
+        $timed = @(Get-Content $commands | Where-Object { $_ -match '^command: ' })
+        if ($timed.Count -ne 8) { throw "Only $($timed.Count) of 8 commands were timed: see $commands" }
+        foreach ($line in $timed) {
+            $name, $took, $held = ($line -replace '^command: ') -split "`t"
+            $memory["$name (ms)"] = [double]::Parse($took, [Globalization.CultureInfo]::InvariantCulture)
+            $memory["window held by $name (ms)"] = [double]::Parse($held, [Globalization.CultureInfo]::InvariantCulture)
+        }
     }
     finally {
         if ($app -and -not $app.HasExited) { $app.Kill() }
@@ -155,7 +170,7 @@ $table = @("step`tfastest_ms`tmedian_ms") + @($memory.GetEnumerator() | ForEach-
         "$($_.Key)`t$n`t$n"
     })
 [IO.File]::WriteAllLines((Join-Path $out 'app.tsv'), [string[]] $table)
-$memory.GetEnumerator() | ForEach-Object { '{0,-34}{1,12:N1}' -f $_.Key, $_.Value } | Out-Host
+$memory.GetEnumerator() | ForEach-Object { '{0,-42}{1,12:N1}' -f $_.Key, $_.Value } | Out-Host
 
 if ($Against) {
     $was = Join-Path $perf $Against

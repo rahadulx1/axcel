@@ -107,7 +107,7 @@ impl ValidationAlert {
 }
 
 /// Validation state that is not part of the book.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct Validating {
     alert: Option<ValidationAlert>,
     /// An entry the user chose to keep despite its rule.
