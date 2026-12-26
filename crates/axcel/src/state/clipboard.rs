@@ -5,6 +5,7 @@
 //! and moving the references of a cut along with its cells.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use axcel_core::formula::{
@@ -38,9 +39,11 @@ pub struct Clip {
     /// a filter hid some of their rows, which are left out.
     outline: CellRange,
     /// Occupied cells and their raw inputs, at their source positions.
-    pub(super) cells: Vec<(CellRef, String)>,
+    /// Shared, as `values` are: the window, the app's other windows and a
+    /// paste each hold the copy, which can be of millions of cells.
+    pub(super) cells: Arc<Vec<(CellRef, String)>>,
     /// The cells' computed values typed back as inputs, for Paste Values.
-    pub(super) values: Vec<(CellRef, String)>,
+    pub(super) values: Arc<Vec<(CellRef, String)>>,
     /// The styles, number formats, merged cells and conditional formats
     /// of the source; text from elsewhere has none.
     pub(super) formats: Option<CopiedFormats>,
@@ -96,6 +99,7 @@ impl Clip {
                     })
             })
             .collect();
+        let cells = Arc::new(cells);
         let end = CellRef::new(rows.len().max(1) as u32 - 1, width as u32 - 1);
         Self {
             id: NEXT_CLIP_ID.fetch_add(1, Ordering::Relaxed),
@@ -168,7 +172,7 @@ impl Clip {
         if let Some(source) = self.source.without_rows(gone) {
             self.source = source;
         }
-        self.values = moved(self.values, up);
+        self.values = Arc::new(moved(Arc::unwrap_or_clone(self.values), up));
         self.cells = self.values.clone();
         self.formats = self.formats.map(|f| f.without_rows(gone));
         self.merges = self
@@ -202,8 +206,8 @@ impl Clip {
             sheet: self.sheet,
             source: CellRange::new(origin, flip(self.source.end)),
             outline: self.outline,
-            cells: flip_all(&self.cells),
-            values: flip_all(&self.values),
+            cells: Arc::new(flip_all(&self.cells)),
+            values: Arc::new(flip_all(&self.values)),
             formats: self.formats.as_ref().map(CopiedFormats::transposed),
             col_widths: Vec::new(),
             merges: self
@@ -491,7 +495,7 @@ impl GridState {
             '\t',
             "\n",
         );
-        let values = cells
+        let values: Vec<(CellRef, String)> = cells
             .iter()
             .map(|(at, input)| {
                 let value = book
@@ -517,8 +521,8 @@ impl GridState {
             sheet: Some(sheet),
             source,
             outline: source,
-            cells,
-            values,
+            cells: Arc::new(cells),
+            values: Arc::new(values),
             formats: Some(book.copied_formats(sheet, source)),
             col_widths,
             merges,
