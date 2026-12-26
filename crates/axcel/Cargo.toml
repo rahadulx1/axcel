@@ -20,6 +20,9 @@ sys-locale.workspace = true
 same-file = "1.0.6"
 
 [target."cfg(windows)".dependencies]
+# Windows' own allocator is slow with the millions of small allocations a
+# large workbook makes (`main.rs`).
+mimalloc.workspace = true
 # Reads the contrast theme and the animation setting (`workbook/system.rs`):
 # already in the graph through gpui-pre, and safe, where `unsafe` is denied.
 windows-registry = "0.6.1"

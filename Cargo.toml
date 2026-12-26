@@ -18,6 +18,7 @@ axcel_io = { path = "crates/axcel_io" }
 gpui = { package = "gpui-pre", version = "0.3.12" }
 gpui_platform = { package = "gpui-pre-platform", version = "0.3.12", features = ["font-kit", "wayland", "x11"] }
 sys-locale = "0.3.2"
+mimalloc = { version = "0.1", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

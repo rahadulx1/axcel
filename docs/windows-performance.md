@@ -65,7 +65,7 @@ and AutoFit were not tried.
 ## Changed, and still to be measured
 
 Written without a build, so none of these has been compiled, tested or timed
-yet. Each is a commit of its own on `perf/windows`: take out one that does not
+yet. Each is a commit of its own, after `5a30839`: revert one that does not
 show in the numbers.
 
 | Change | Should help |
@@ -74,41 +74,28 @@ show in the numbers.
 | Loading no longer gathers an undo list nobody uses, and drops each formula's text once written (`Book::load_inputs`) | Opening: time and peak memory |
 | Sorting finds rows with the engine's fast hash, and lists each moved cell once | Sorting |
 | Recalculation keeps no entry for cells nothing reads | Sorting, inserting, opening |
+| The mimalloc allocator on Windows, in the app and in `stress`, for the millions of small strings and lists a workbook makes | Opening, sorting, saving; watch the memory too |
 | Windows share a copy's cells instead of each copying every text (`Clip`) | Copying and pasting: time and memory |
 
 ## Left to do, in this order
 
-1. **A faster allocator.** Loading makes millions of small strings and lists,
-   and Windows' own allocator is slow at that. It is a new dependency, so it
-   is the owner's decision. In `crates/axcel/Cargo.toml`, under the Windows
-   dependencies, `mimalloc = { version = "0.1", default-features = false }`,
-   and in `main.rs`:
-
-   ```rust
-   #[cfg(windows)]
-   #[global_allocator]
-   static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
-   ```
-
-   Its licence, MIT, is in `deny.toml` already. Do the same in the `stress`
-   example, or its numbers will not show it. Watch the memory too.
-2. **Sort, insert, delete and large copies off the drawing thread.** The book
+1. **Sort, insert, delete and large copies off the drawing thread.** The book
    is cheap to clone, so work on a clone in the background as saving does, put
    the result in when it is done, and hold the grid meanwhile as loading does.
    The panel in `loading.rs` can say what is going on.
-3. **Do not compute formulas that only moved.** Inserting a row recalculates
+2. **Do not compute formulas that only moved.** Inserting a row recalculates
    every formula below it (`touched` in `Book::shift_lines_as`). One that
    moved together with all it reads has the same result. Those that ask where
    they are (`ROW`, `COLUMN`, `CELL`, `OFFSET`, `INDIRECT`) and those reading a
    range that grew must still be computed.
-4. **Read a sheet on two threads**: one inflating, one reading the XML
+3. **Read a sheet on two threads**: one inflating, one reading the XML
    (`Archive::stream`). Profile first: this pays only if inflating is a good
    part of the time.
-5. **Peak memory when opening**, about 300 bytes a cell. Every formula waits
+4. **Peak memory when opening**, about 300 bytes a cell. Every formula waits
    as text in `formulas` (`read_archive`) until all sheets are read.
-6. **Idle work.** `main.rs` wakes four times a second to look for files other
+5. **Idle work.** `main.rs` wakes four times a second to look for files other
    launches hand over. A channel that wakes the task would need none of it.
-7. **The first start**, 1.8 seconds against 0.13 later. Probably the antivirus
+6. **The first start**, 1.8 seconds against 0.13 later. Probably the antivirus
    reading a new, unsigned program; signing the release would tell.
 
 `tools/release/try-windows.ps1` types into whatever window is in front. It
@@ -117,12 +104,12 @@ should check that this is Axcel before each key.
 ## Check on the building PC
 
 ```powershell
-git switch perf/windows
+git switch main
 cargo test --workspace --locked --no-fail-fast
 cargo clippy --workspace --all-targets --locked -- -D warnings
 # The same PC, before and after
-git switch main;         powershell -ExecutionPolicy Bypass -File tools\perf\windows.ps1 -Label before
-git switch perf/windows; powershell -ExecutionPolicy Bypass -File tools\perf\windows.ps1 -Label after -Against before
+git switch --detach 5a30839; powershell -ExecutionPolicy Bypass -File tools\perf\windows.ps1 -Label before
+git switch main; powershell -ExecutionPolicy Bypass -File tools\perf\windows.ps1 -Label after -Against before
 ```
 
 Then open a large workbook: the panel appears after a fifth of a second,
