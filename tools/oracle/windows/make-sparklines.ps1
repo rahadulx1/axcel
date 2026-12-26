@@ -16,12 +16,12 @@
 #                                  row n given the gallery's nth style;
 #                                  row 1's axis colour set red first
 #
-# The default output is crates/zcel_io/tests/fixtures/excel-oracle.
+# The default output is crates/axcel_io/tests/fixtures/excel-oracle.
 # `sparkline_groups_come_together_and_apart_as_in_excel` and
 # `sparkline_styles_are_the_colours_excel_writes` in
-# crates/zcel_io/tests/excel_oracle.rs compare zcel with them.
+# crates/axcel_io/tests/excel_oracle.rs compare axcel with them.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

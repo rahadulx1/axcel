@@ -1,10 +1,10 @@
 # /// script
 # dependencies = ["pillow"]
 # ///
-"""Draws zcel's placeholder app icon: a rounded square holding a sheet grid.
+"""Draws axcel's placeholder app icon: a rounded square holding a sheet grid.
 
 Run with `uv run tools/bundle/make_icon.py [out.png]`; the result is
-committed as assets/icon/zcel-1024.png, which tools/bundle/macos.sh turns
+committed as assets/icon/axcel-1024.png, which tools/bundle/macos.sh turns
 into an .icns. Replace both when real artwork exists.
 """
 
@@ -43,7 +43,7 @@ def gradient(top: tuple, bottom: tuple) -> Image.Image:
 
 
 def main() -> None:
-    out = sys.argv[1] if len(sys.argv) > 1 else "assets/icon/zcel-1024.png"
+    out = sys.argv[1] if len(sys.argv) > 1 else "assets/icon/axcel-1024.png"
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
 
     # The body follows Apple's icon grid: an 824pt rounded square centred

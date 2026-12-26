@@ -1,14 +1,14 @@
-# The open check, end to end: saves files through zcel and has Excel for
+# The open check, end to end: saves files through axcel and has Excel for
 # Windows open every one, failing on a repair or an open error. Run by
 # .forgejo/workflows/excel-oracle.yml on the w11 runner, and by hand:
 #
 #   pwsh tools/oracle/windows/resave-check.ps1 [-Out dir] [-Timeout 60]
 #
 # Into $Out it writes
-#   resaved/corpus/        each corpus file loaded and saved by zcel, unedited
+#   resaved/corpus/        each corpus file loaded and saved by axcel, unedited
 #   resaved/excel-oracle/  the same for the files Excel made
-#   zcel/                  the files write_files_for_excel makes (charts,
-#                          threads, header pictures, pivots edited by zcel),
+#   axcel/                  the files write_files_for_excel makes (charts,
+#                          threads, header pictures, pivots edited by axcel),
 #                          and the app's write_table_files_for_excel (tables
 #                          given header, totals and new rows by the grid),
 #                          write_insert_cells_files_for_excel (Insert and
@@ -17,14 +17,14 @@
 #   canary/broken.xlsx     a file with a truncated sheet, which must fail
 #   failed/                a copy of every file that did not open cleanly
 #   summary.txt            open-check's verdict on each file
-# and exits 1 if any zcel file fails or the canary opens.
+# and exits 1 if any axcel file fails or the canary opens.
 param(
-    [string] $Out = "$env:TEMP\zcel-oracle",
+    [string] $Out = "$env:TEMP\axcel-oracle",
     [int] $Timeout = 60
 )
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath("$PSScriptRoot\..\..\..")
-$fixtures = "$root\crates\zcel_io\tests\fixtures"
+$fixtures = "$root\crates\axcel_io\tests\fixtures"
 $Out = [IO.Path]::GetFullPath($Out)
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -32,8 +32,8 @@ $summary = "$Out\summary.txt"
 
 Push-Location $root
 try {
-    # ---- Files written by zcel --------------------------------------------
-    cargo build --locked -q -p zcel_io --example resave
+    # ---- Files written by axcel --------------------------------------------
+    cargo build --locked -q -p axcel_io --example resave
     if ($LASTEXITCODE) { throw 'cargo build failed' }
     $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
     $resave = "$target\debug\examples\resave.exe"
@@ -41,19 +41,19 @@ try {
         $dir = New-Item -ItemType Directory -Force "$Out\resaved\$set"
         foreach ($f in Get-ChildItem "$fixtures\$set\*" -Include *.xlsx, *.xlsm) {
             & $resave $f.FullName "$dir\$($f.Name)"
-            if ($LASTEXITCODE) { throw "zcel could not resave $($f.Name)" }
+            if ($LASTEXITCODE) { throw "axcel could not resave $($f.Name)" }
         }
     }
-    $env:ZCEL_ORACLE_DIR = $Out
-    cargo test --locked -q -p zcel_io --test excel_oracle -- --ignored write_files_for_excel
+    $env:AXCEL_ORACLE_DIR = $Out
+    cargo test --locked -q -p axcel_io --test excel_oracle -- --ignored write_files_for_excel
     if ($LASTEXITCODE) { throw 'write_files_for_excel failed' }
-    cargo test --locked -q -p zcel_io --test structure -- --ignored write_files_for_excel
+    cargo test --locked -q -p axcel_io --test structure -- --ignored write_files_for_excel
     if ($LASTEXITCODE) { throw 'write_files_for_excel (structure) failed' }
-    cargo test --locked -q -p zcel --bin zcel -- --ignored write_table_files_for_excel
+    cargo test --locked -q -p axcel --bin axcel -- --ignored write_table_files_for_excel
     if ($LASTEXITCODE) { throw 'write_table_files_for_excel failed' }
-    cargo test --locked -q -p zcel --bin zcel -- --ignored write_insert_cells_files_for_excel
+    cargo test --locked -q -p axcel --bin axcel -- --ignored write_insert_cells_files_for_excel
     if ($LASTEXITCODE) { throw 'write_insert_cells_files_for_excel failed' }
-    cargo test --locked -q -p zcel --bin zcel -- --ignored write_rich_edit_files_for_excel
+    cargo test --locked -q -p axcel --bin axcel -- --ignored write_rich_edit_files_for_excel
     if ($LASTEXITCODE) { throw 'write_rich_edit_files_for_excel failed' }
 
     # ---- The canary: a sheet cut off mid-way, which Excel must refuse -----
@@ -76,7 +76,7 @@ try {
 $groups = [ordered]@{
     'resaved/corpus'       = "$Out\resaved\corpus"
     'resaved/excel-oracle' = "$Out\resaved\excel-oracle"
-    'zcel'                 = "$Out\zcel"
+    'axcel'                 = "$Out\axcel"
 }
 $failures = 0
 foreach ($name in $groups.Keys) {
@@ -97,4 +97,4 @@ if ($failures -or $canaryOpened) {
     "FAILED: see $summary and $Out\failed" | Tee-Object -Append $summary
     exit 1
 }
-"PASSED: Excel opened every file zcel wrote without repair" | Tee-Object -Append $summary
+"PASSED: Excel opened every file axcel wrote without repair" | Tee-Object -Append $summary

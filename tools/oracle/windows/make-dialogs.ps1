@@ -1,6 +1,6 @@
 # Has Excel for Windows make dialogs.xlsx in
-# crates/zcel_io/tests/fixtures/excel-oracle (or $Out), each sheet set
-# through Excel's automation as one of the dialogs zcel 0.3 added would:
+# crates/axcel_io/tests/fixtures/excel-oracle (or $Out), each sheet set
+# through Excel's automation as one of the dialogs axcel 0.3 added would:
 #   Fill*, Font*, Icon*, NoIcon  filtered by colour or icon. Every sheet
 #           holds 10..80 in A2:A9 under "N": A2, A3 and A6 filled yellow,
 #           A4 red, A5 in a red font and A6 in a blue one; a conditional
@@ -14,7 +14,7 @@
 #           (E1:E4 and G5) under none
 # Scrub it with scrub.py before committing. A desktop Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

@@ -32,15 +32,15 @@
 #
 # Excel keeps one cache in every case, adding a field to (or taking it
 # from) every table that reads it. The default output is
-# crates/zcel_io/tests/fixtures/excel-oracle, where
+# crates/axcel_io/tests/fixtures/excel-oracle, where
 # `a_shared_cache_is_changed_for_every_table_that_reads_it` in
-# crates/zcel_io/tests/excel_oracle.rs makes the same changes in zcel and
+# crates/axcel_io/tests/excel_oracle.rs makes the same changes in axcel and
 # compares what is saved.
 #
 # The files carry the name of the account that ran Excel: scrub them with
 # scrub.py before committing. PowerShell 7 and a desktop Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'
@@ -179,7 +179,7 @@ try {
     Keep $wb 'pivot-shared-numbers'
     Done $wb
 
-    # A format naming a field that comes after fields zcel may take away.
+    # A format naming a field that comes after fields axcel may take away.
     $wb, $pt, $pt2 = Book @('Date') $null
     $cell = Busy { $pt.PivotFields('Date').DataRange.Cells(1) }
     Busy { $cell.Group($true, $true, $no, $MonthsYears) } | Out-Null

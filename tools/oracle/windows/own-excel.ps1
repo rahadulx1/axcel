@@ -13,8 +13,8 @@
 # desktop may hold somebody else's Excel with unsaved work, and a COM
 # Quit alone can leave the process behind.
 
-if (-not ('ZcelOracle.Win32' -as [type])) {
-    Add-Type -Namespace ZcelOracle -Name Win32 -MemberDefinition @'
+if (-not ('AxcelOracle.Win32' -as [type])) {
+    Add-Type -Namespace AxcelOracle -Name Win32 -MemberDefinition @'
 [DllImport("user32.dll")]
 public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint processId);
 '@
@@ -23,7 +23,7 @@ public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint 
 function Start-OwnExcel([int] $Seconds = 0) {
     $x = New-Object -ComObject Excel.Application
     [uint32] $processId = 0
-    [void] [ZcelOracle.Win32]::GetWindowThreadProcessId([IntPtr] $x.Hwnd, [ref] $processId)
+    [void] [AxcelOracle.Win32]::GetWindowThreadProcessId([IntPtr] $x.Hwnd, [ref] $processId)
     if ($processId -eq 0) { throw 'could not find the process of the Excel just started' }
     $script:OwnExcelPid = [int] $processId
     $script:OwnExcelStarted = $started = (Get-Process -Id $processId).StartTime.Ticks

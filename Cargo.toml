@@ -1,18 +1,18 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-default-members = ["crates/zcel"]
+default-members = ["crates/axcel"]
 
 [workspace.package]
 version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/RAGTUX-COM/ZCEL"
+repository = "https://github.com/rahadulx1/axcel"
 rust-version = "1.89"
 
 [workspace.dependencies]
-zcel_core = { path = "crates/zcel_core" }
-zcel_io = { path = "crates/zcel_io" }
+axcel_core = { path = "crates/axcel_core" }
+axcel_io = { path = "crates/axcel_io" }
 # gpui-pre: snapshot of Zed's main branch published as crates; renamed
 # back to `gpui` so the code keeps its imports.
 gpui = { package = "gpui-pre", version = "0.3.12" }

@@ -1,14 +1,14 @@
 #!/bin/sh
-# Packs a release build of zcel for Linux or Windows into an archive with
+# Packs a release build of axcel for Linux or Windows into an archive with
 # the readme, changelog and licences:
 #
 #   tools/release/archive.sh [--target <triple>] [--no-build]
 #
-# Writes <target-dir>/dist/zcel-<version>-<os>-<arch>.tar.gz on Linux and
+# Writes <target-dir>/dist/axcel-<version>-<os>-<arch>.tar.gz on Linux and
 # .zip on Windows (Git Bash, using 7-Zip or PowerShell), and prints its
 # path last. The Linux archive also holds install.sh and the desktop entry,
 # icons and AppStream metadata it installs. macOS releases use
-# tools/bundle/macos.sh instead, which wraps the binary in zcel.app.
+# tools/bundle/macos.sh instead, which wraps the binary in axcel.app.
 set -eu
 
 triple=""
@@ -34,9 +34,9 @@ cd "$root"
 
 if [ "$build" = 1 ]; then
     if [ -n "$triple" ]; then
-        cargo build --release --locked -p zcel --target "$triple"
+        cargo build --release --locked -p axcel --target "$triple"
     else
-        cargo build --release --locked -p zcel
+        cargo build --release --locked -p axcel
     fi
 fi
 
@@ -65,14 +65,14 @@ case "$arch" in
     arm64) arch=aarch64 ;;
 esac
 
-binary="$release/zcel$exe"
+binary="$release/axcel$exe"
 [ -f "$binary" ] || { echo "archive.sh: no release binary at $binary" >&2; exit 1; }
 
-pkgid=$(cargo pkgid -p zcel)
+pkgid=$(cargo pkgid -p axcel)
 version=${pkgid##*#}
 version=${version##*@}
 
-name="zcel-$version-$os-$arch"
+name="axcel-$version-$os-$arch"
 dist="$target/dist"
 stage="$dist/$name"
 rm -rf "$stage"

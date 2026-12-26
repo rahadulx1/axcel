@@ -1,24 +1,24 @@
 #!/bin/sh
-# Builds zcel.app: a release build of the zcel binary, wrapped in a macOS
+# Builds axcel.app: a release build of the axcel binary, wrapped in a macOS
 # application bundle with its Info.plist (document types, so Finder offers
-# zcel under "Open With") and icon, then signed.
+# axcel under "Open With") and icon, then signed.
 #
 #   tools/bundle/macos.sh [--zip] [--dmg] [--universal] [--no-build]
 #
-# The bundle lands in <target>/release/bundle/zcel.app; --zip and --dmg
-# also pack it next to the bundle as zcel-<version>-macos-<arch>.zip/.dmg.
+# The bundle lands in <target>/release/bundle/axcel.app; --zip and --dmg
+# also pack it next to the bundle as axcel-<version>-macos-<arch>.zip/.dmg.
 # --universal builds for both Apple silicon and Intel (both rustup
 # targets must be installed) and joins them with lipo; <arch> is then
 # "universal".
 # Uses only stock macOS tools (sips, iconutil, plutil, codesign, ditto,
 # hdiutil).
 #
-# Signing: ZCEL_CODESIGN_IDENTITY names the identity to sign with; it
+# Signing: AXCEL_CODESIGN_IDENTITY names the identity to sign with; it
 # defaults to "-", an ad-hoc signature, which runs on this Mac but not
 # past Gatekeeper on another. A real "Developer ID Application: ..."
 # identity also turns on the hardened runtime and a secure timestamp, as
 # notarisation needs (notarytool submission is not done here yet).
-# ZCEL_CODESIGN=0 skips signing altogether.
+# AXCEL_CODESIGN=0 skips signing altogether.
 set -eu
 
 zip=0
@@ -51,30 +51,30 @@ if [ "$universal" = 1 ]; then
     triples="aarch64-apple-darwin x86_64-apple-darwin"
     if [ "$build" = 1 ]; then
         for triple in $triples; do
-            cargo build --release --locked -p zcel --target "$triple"
+            cargo build --release --locked -p axcel --target "$triple"
         done
     fi
     slices=""
     for triple in $triples; do
-        slice="$target/$triple/release/zcel"
+        slice="$target/$triple/release/axcel"
         [ -x "$slice" ] || { echo "macos.sh: no release binary at $slice" >&2; exit 1; }
         slices="$slices $slice"
     done
     mkdir -p "$target/release"
-    binary="$target/release/zcel-universal"
+    binary="$target/release/axcel-universal"
     # shellcheck disable=SC2086 # the slice paths are split on purpose
     lipo -create -output "$binary" $slices
     arch=universal
 else
     if [ "$build" = 1 ]; then
-        cargo build --release --locked -p zcel
+        cargo build --release --locked -p axcel
     fi
-    binary="$target/release/zcel"
+    binary="$target/release/axcel"
     [ -x "$binary" ] || { echo "macos.sh: no release binary at $binary" >&2; exit 1; }
 fi
 
-# The package id ends in "#<version>" (or "#zcel@<version>").
-pkgid=$(cargo pkgid -p zcel)
+# The package id ends in "#<version>" (or "#axcel@<version>").
+pkgid=$(cargo pkgid -p axcel)
 version=${pkgid##*#}
 version=${version##*@}
 # The oldest macOS the binary was linked for, as the loader will check it.
@@ -82,26 +82,26 @@ min_os=$(vtool -show-build "$binary" 2>/dev/null | awk '/minos/ { print $2; exit
 min_os=${min_os:-11.0}
 
 out="$target/release/bundle"
-app="$out/zcel.app"
+app="$out/axcel.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$binary" "$app/Contents/MacOS/zcel"
+cp "$binary" "$app/Contents/MacOS/axcel"
 
 # The icon: every size iconutil wants, scaled from the 1024px source.
-iconset="$out/zcel.iconset"
+iconset="$out/axcel.iconset"
 rm -rf "$iconset"
 mkdir -p "$iconset"
-source_icon="$root/assets/icon/zcel-1024.png"
+source_icon="$root/assets/icon/axcel-1024.png"
 for size in 16 32 128 256 512; do
     double=$((size * 2))
     sips -z "$size" "$size" "$source_icon" --out "$iconset/icon_${size}x${size}.png" > /dev/null
     sips -z "$double" "$double" "$source_icon" --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
 done
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/zcel.icns"
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/axcel.icns"
 rm -rf "$iconset"
 
 # Declares a document type: name, role, then its content types.
-# Rank Alternate: zcel is offered under "Open With" but never takes a
+# Rank Alternate: axcel is offered under "Open With" but never takes a
 # type over from the app that owns it (Excel, Numbers).
 doc_type() {
     name=$1
@@ -118,7 +118,7 @@ doc_type() {
     printf '\t\t\t</array>\n\t\t</dict>\n'
 }
 
-# Declares a type zcel uses but does not own, for Macs without an app
+# Declares a type axcel uses but does not own, for Macs without an app
 # that declares it: identifier, description, extension, then mime type.
 imported_type() {
     printf '\t\t<dict>\n'
@@ -135,7 +135,7 @@ imported_type() {
     printf '\t\t\t</dict>\n\t\t</dict>\n'
 }
 
-# Editor for what zcel saves (zcel_io::Format::is_read_only is false),
+# Editor for what axcel saves (axcel_io::Format::is_read_only is false),
 # Viewer for what it only reads.
 {
     cat << EOF
@@ -146,17 +146,17 @@ imported_type() {
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>zcel</string>
+	<string>axcel</string>
 	<key>CFBundleIconFile</key>
-	<string>zcel</string>
+	<string>axcel</string>
 	<key>CFBundleIdentifier</key>
-	<string>org.zcel.zcel</string>
+	<string>io.github.rahadulx1.axcel</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>zcel</string>
+	<string>axcel</string>
 	<key>CFBundleDisplayName</key>
-	<string>zcel</string>
+	<string>axcel</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -199,8 +199,8 @@ EOF
 plutil -lint -s "$app/Contents/Info.plist"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 
-if [ "${ZCEL_CODESIGN:-1}" != 0 ]; then
-    identity=${ZCEL_CODESIGN_IDENTITY:--}
+if [ "${AXCEL_CODESIGN:-1}" != 0 ]; then
+    identity=${AXCEL_CODESIGN_IDENTITY:--}
     if [ "$identity" = - ]; then
         codesign --force --sign - "$app"
     else
@@ -211,7 +211,7 @@ fi
 
 echo "built $app ($version, $arch, macOS $min_os+)"
 
-name="zcel-$version-macos-$arch"
+name="axcel-$version-macos-$arch"
 if [ "$zip" = 1 ]; then
     rm -f "$out/$name.zip"
     ditto -c -k --keepParent "$app" "$out/$name.zip"
@@ -219,6 +219,6 @@ if [ "$zip" = 1 ]; then
 fi
 if [ "$dmg" = 1 ]; then
     rm -f "$out/$name.dmg"
-    hdiutil create -quiet -volname zcel -srcfolder "$app" -format UDZO "$out/$name.dmg"
+    hdiutil create -quiet -volname axcel -srcfolder "$app" -format UDZO "$out/$name.dmg"
     echo "packed $out/$name.dmg"
 fi

@@ -1,8 +1,8 @@
 # Has Excel for Windows say which cells each formula of a small workbook
 # reads and which formulas read each cell, and writes the workbook and the
-# answers to crates/zcel_core/tests/excel-oracle/precedents.txt, which the
+# answers to crates/axcel_core/tests/excel-oracle/precedents.txt, which the
 # test `precedents_and_dependents_match_excel`
-# (crates/zcel_core/tests/excel_calc.rs) replays.
+# (crates/axcel_core/tests/excel_calc.rs) replays.
 #
 #     pwsh tools/oracle/windows/make-precedents.ps1
 #
@@ -27,7 +27,7 @@
 # sheets). A line is written for every cell that holds something or is
 # spilled into.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_core\tests\excel-oracle\precedents.txt"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_core\tests\excel-oracle\precedents.txt"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'
@@ -56,7 +56,7 @@ $steps = @(
     'set Sheet1!G2 a', 'set Sheet1!H2 2', 'set Sheet1!I2 3', 'set Sheet1!G3 b', 'set Sheet1!H3 4', 'set Sheet1!I3 5',
     'set Sheet1!G4 c', 'set Sheet1!H4 6', 'set Sheet1!I4 7',
     'list Sheet1!G1:J4 Sales',
-    # Excel fills the column from the first; the lines say so for zcel.
+    # Excel fills the column from the first; the lines say so for axcel.
     'set Sheet1!J2 =[@Qty]*[@Price]', 'set Sheet1!J3 =[@Qty]*[@Price]', 'set Sheet1!J4 =[@Qty]*[@Price]',
     'set Sheet1!L1 =SUM(Sales[Qty])', 'set Sheet1!L2 =SUM(Sales[[Qty]:[Price]])', 'set Sheet1!L3 =COUNTA(Sales[#Headers])',
     'set Sheet1!L4 =SUM(Sales[Cost])', 'set Sheet1!L5 =ROWS(Sales[#Data])', 'set Sheet1!L6 =COUNTA(Sales[#All])', 'set Data!D2 =SUM(Sales[Qty])',
@@ -68,7 +68,7 @@ $steps = @(
     'set Sheet1!S5 =SUM(A1:INDEX(A1:A5,3))', 'set Sheet1!S6 =VLOOKUP(2,A1:B3,2,FALSE)',
     # Chains, for the levels.
     'set Sheet1!T1 =A5+1', 'set Sheet1!T2 =T1+1', 'set Sheet1!T3 =T2+T1', 'set Sheet1!T4 =SUM(T1:T3)', 'set Sheet1!T5 =T4+C9',
-    # Copies down a column, which zcel keeps as one shared formula.
+    # Copies down a column, which axcel keeps as one shared formula.
     'set Sheet1!V1 =A1*2', 'set Sheet1!V2 =A2*2', 'set Sheet1!V3 =A3*2', 'set Sheet1!V4 =A4*2', 'set Sheet1!V5 =A5*2',
     'set Sheet1!W1 =SUM($A$1:A1)', 'set Sheet1!W2 =SUM($A$1:A2)', 'set Sheet1!W3 =SUM($A$1:A3)', 'set Sheet1!W4 =SUM($A$1:A4)',
     'set Sheet1!X1 =V1+W1', 'set Sheet1!X2 =V2+W2', 'set Sheet1!X3 =V3+W3'

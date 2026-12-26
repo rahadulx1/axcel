@@ -1,5 +1,5 @@
 # Has Excel for Windows make the fixtures in
-# crates/zcel_io/tests/fixtures/excel-oracle (or $Out):
+# crates/axcel_io/tests/fixtures/excel-oracle (or $Out):
 #   groupby.xlsx       data plus GROUPBY/PIVOTBY formulas, computed by Excel
 #   pivot-<v>.xlsx     the corpus pivot table rearranged and refreshed by Excel,
 #                      and given number formats, captions and a filter on
@@ -29,8 +29,8 @@
 #                      cells, cleared and filled a series over them
 # PowerShell 7 and a desktop Excel; see tools/oracle/README.md.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle",
-    [string] $Corpus = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\corpus"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle",
+    [string] $Corpus = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\corpus"
 )
 $Out = [IO.Path]::GetFullPath($Out); $Corpus = [IO.Path]::GetFullPath($Corpus)
 $ErrorActionPreference = 'Stop'
@@ -532,7 +532,7 @@ $s.Range('A2').Value2 = $osaka + $shi
 $s.Range('A3').Value2 = $yamada + $taro
 $s.Range('A3').Characters(1, 2).Font.Bold = $true
 $s.Range('A4').Value2 = 'plain'
-$base = "$env:TEMP\zcel-phonetic-base.xlsx"
+$base = "$env:TEMP\axcel-phonetic-base.xlsx"
 $wb.SaveAs($base, 51)
 $wb.Close($false)
 Add-Type -AssemblyName System.IO.Compression
@@ -596,7 +596,7 @@ $wb.Close($false)
 "charts-src.xlsx"
 
 # ---- Charts edited: series taken out and added, colours, lines, axes -----
-# Excel's own edits to the charts of charts-src.xlsx, which zcel's are
+# Excel's own edits to the charts of charts-src.xlsx, which axcel's are
 # compared with: the column chart loses North and gets it back last, South
 # turns red, and its axes get titles, bounds, a unit and a format, the
 # value axis losing its gridlines; the line chart's North gets a green
@@ -625,7 +625,7 @@ $wb.SaveAs("$Out\chart-edited.xlsx", 51)
 $wb.Close($false)
 "chart-edited.xlsx"
 
-# ---- A chart with what zcel keeps but does not draw ---------------------
+# ---- A chart with what axcel keeps but does not draw ---------------------
 $wb = $x.Workbooks.Add()
 $s = $wb.Sheets(1); $s.Name = 'Sales'
 $rows = @(@('Month', 'North', 'South', 'Margin', 'Spread'),

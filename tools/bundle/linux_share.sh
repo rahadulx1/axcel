@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs zcel's desktop integration under <prefix>/share: the desktop
+# Installs axcel's desktop integration under <prefix>/share: the desktop
 # entry, the AppStream metadata and the hicolor icons. Shared by the Linux
 # tarball (tools/release/archive.sh), the AppImage (tools/bundle/linux.sh)
 # and the Nix package (nix/package.nix), so they lay files out the same.
@@ -10,7 +10,7 @@ set -eu
 [ $# -eq 1 ] || { echo "usage: linux_share.sh <prefix>" >&2; exit 2; }
 prefix=$1
 root=$(cd "$(dirname "$0")/../.." && pwd)
-id=org.zcel.zcel
+id=io.github.rahadulx1.axcel
 
 install -Dm644 "$root/assets/linux/$id.desktop" "$prefix/share/applications/$id.desktop"
 install -Dm644 "$root/assets/linux/$id.metainfo.xml" "$prefix/share/metainfo/$id.metainfo.xml"

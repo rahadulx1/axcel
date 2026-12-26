@@ -1,16 +1,16 @@
-# Has Excel for Windows make chart-draw.xlsx, charts with what zcel draws
+# Has Excel for Windows make chart-draw.xlsx, charts with what axcel draws
 # beyond the bars and lines: data labels, trendlines, error bars and a
 # secondary value axis, and reports what Excel computes for them:
 #
 #   pwsh tools/oracle/windows/make-chart-draw.ps1 [-Out dir] [-Images dir]
 #
-# The default output is crates/zcel_io/tests/fixtures/excel-oracle. The
+# The default output is crates/axcel_io/tests/fixtures/excel-oracle. The
 # Fit sheet holds LINEST over the scatter data for each trendline type,
 # which Excel caches in the file. Each trendline's equation label as
 # Excel shows it is printed, and with -Images each chart is exported as
-# a PNG there (Chart.Export), to set beside zcel's drawing of the file.
+# a PNG there (Chart.Export), to set beside axcel's drawing of the file.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle",
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle",
     [string] $Images
 )
 $Out = [IO.Path]::GetFullPath($Out)

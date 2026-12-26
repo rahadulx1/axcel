@@ -1,5 +1,5 @@
 # Has Excel for Windows make cell-formats.xlsx: the cell formats a load
-# and save by zcel used to drop (ROADMAP.md, 0.4-B), one to a cell:
+# and save by axcel used to drop (ROADMAP.md, 0.4-B), one to a cell:
 #
 #   pwsh tools/oracle/windows/make-cell-formats.ps1 [-Out dir]
 #
@@ -21,14 +21,14 @@
 #   Checks   A1:A3 cell checkboxes (TRUE, FALSE, empty), A4 a bold one
 #
 # and prints what Excel says of each cell. The default output is
-# crates/zcel_io/tests/fixtures/excel-oracle, where
-# crates/zcel_io/tests/cell_formats.rs loads and saves the book and
+# crates/axcel_io/tests/fixtures/excel-oracle, where
+# crates/axcel_io/tests/cell_formats.rs loads and saves the book and
 # compares.
 #
 # The file carries the name of the account that ran Excel: scrub it with
 # scrub.py before committing. PowerShell 7 and a desktop Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

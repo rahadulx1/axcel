@@ -1,5 +1,5 @@
-"""Compares a UI Automation walk of zcel's ribbon with the same walk of
-Excel's, tab by tab: python compare.py <excel walk dir> <zcel walk dir>.
+"""Compares a UI Automation walk of axcel's ribbon with the same walk of
+Excel's, tab by tab: python compare.py <excel walk dir> <axcel walk dir>.
 Prints, for each tab, the controls whose kind differs, those only one
 side has, and a count of what agrees."""
 import csv, sys, os, collections
@@ -37,7 +37,7 @@ def excel_rows(path):
         out.setdefault((None, norm(r["Name"])), (kind, r))
     return out
 
-def zcel_rows(path):
+def axcel_rows(path):
     rows = [l.rstrip("\n").split("\t") for l in open(path, encoding="utf-8-sig")]
     rows = [r + [""] * (9 - len(r)) for r in rows]
     out = collections.OrderedDict()
@@ -68,22 +68,22 @@ def zcel_rows(path):
         out.setdefault((None, norm(name)), (kind, r))
     return out
 
-def main(excel_dir, zcel_dir):
+def main(excel_dir, axcel_dir):
     total = collections.Counter()
     for tab in TABS:
         e = excel_rows(os.path.join(excel_dir, tab + ".tsv"))
-        z = zcel_rows(os.path.join(zcel_dir, tab + ".tsv"))
+        z = axcel_rows(os.path.join(axcel_dir, tab + ".tsv"))
         same = [k for k in z if k in e and z[k][0] == e[k][0]]
         differ = [(k, e[k][0], z[k][0]) for k in z if k in e and z[k][0] != e[k][0]]
         only_z = [k for k in z if k not in e]
         only_e = [k for k in e if k not in z]
         en = [(k[1], e[k][1]["IsEnabled"], z[k][1][3]) for k in same if k[0] is None and e[k][1]["IsEnabled"] != z[k][1][3]]
-        total.update(same=len(same), differ=len(differ), only_zcel=len(only_z), only_excel=len(only_e))
-        print(f"## {tab}: {len(same)} agree, {len(differ)} differ in kind, {len(only_z)} only in zcel, {len(only_e)} only in Excel")
-        for k, a, b in differ: print(f"  kind: {k[1]}: Excel {a}, zcel {b}")
-        for k in only_z: print(f"  only zcel: {z[k][0]} {k[1]}")
+        total.update(same=len(same), differ=len(differ), only_axcel=len(only_z), only_excel=len(only_e))
+        print(f"## {tab}: {len(same)} agree, {len(differ)} differ in kind, {len(only_z)} only in axcel, {len(only_e)} only in Excel")
+        for k, a, b in differ: print(f"  kind: {k[1]}: Excel {a}, axcel {b}")
+        for k in only_z: print(f"  only axcel: {z[k][0]} {k[1]}")
         print("  only Excel: " + "; ".join(f"{e[k][0]} {k[1]}" for k in only_e))
-        print("  enabled differs (Excel, zcel): " + "; ".join(f"{n} ({a}, {b})" for n, a, b in en))
+        print("  enabled differs (Excel, axcel): " + "; ".join(f"{n} ({a}, {b})" for n, a, b in en))
     print(dict(total))
 
 main(sys.argv[1], sys.argv[2])

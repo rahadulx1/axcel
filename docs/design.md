@@ -1,8 +1,8 @@
-# Design: measurements of Excel and zcel's tokens
+# Design: measurements of Excel and axcel's tokens
 
 This page is the specification the Fluent plan (F1 to F4 in
 [ROADMAP.md](../ROADMAP.md)) is built from. It records what Excel 365 for
-Windows draws, measured on one machine on 2026-12-14, the tokens zcel
+Windows draws, measured on one machine on 2026-12-14, the tokens axcel
 names those values by, and the decisions about fonts, window materials
 and contrast themes. An implementer should be able to build each surface
 from this page alone. Where something could not be measured it says so;
@@ -51,12 +51,12 @@ integer does, the quotient is given to one decimal.
 
 Three things in Excel are not scaled and are always one device pixel:
 gridlines, the lines between and under headers, and the borders of the
-three boxes of the formula bar. zcel should draw these as hairlines of
+three boxes of the formula bar. axcel should draw these as hairlines of
 one device pixel, not one logical pixel.
 
 ## 2. Tokens
 
-zcel's tokens are Fluent 2's, under zcel's names. The names below are
+axcel's tokens are Fluent 2's, under axcel's names. The names below are
 the Rust identifiers the new `Theme` should use (section 8 maps the old
 fields onto them). "Fluent" in a table is the published Fluent 2 web
 token. Where Excel's measured value differs from Fluent's, Excel wins
@@ -64,7 +64,7 @@ and the row says so.
 
 ### 2.1 Neutral ramp
 
-The grey ramp is Fluent 2's, named by lightness. Only the steps zcel
+The grey ramp is Fluent 2's, named by lightness. Only the steps axcel
 uses are listed; the constant is `GREY_n`.
 
 | Step | Hex | Step | Hex | Step | Hex |
@@ -116,7 +116,7 @@ Each token has a light and a dark value. "Measured" means the value was
 read from Excel at the place named; the others are Fluent's values, used
 for states that were not captured.
 
-| zcel token | Fluent token | Light | Dark | Measured at |
+| axcel token | Fluent token | Light | Dark | Measured at |
 | --- | --- | --- | --- | --- |
 | `bg1` | neutralBackground1 | `#FFFFFF` | `#292929` | ribbon body, menus, combo boxes |
 | `bg1_hover` | neutralBackground1Hover | `#F5F5F5` | `#3D3D3D` | ribbon button under the pointer |
@@ -172,7 +172,7 @@ foreground `#B10E1C` light and `#DC626D` dark, warning foreground
 Fluent's dark danger foreground is 4.16 to 1 on the dark `bg1`, under
 the 4.5 to 1 of body text. Decided 2026-12-14 (F4): there is no Excel
 value to follow, since no danger text was measured in Excel's Black
-theme, so zcel lightens Fluent's red toward white by the least that
+theme, so axcel lightens Fluent's red toward white by the least that
 reaches 4.5 on `bg1`: 7%, `#DE6D77`, 4.54 to 1 (5.1 on `bg2`, 5.5 on
 `bg_pane`). The hue stays Fluent's. Every text token now reaches 4.5 on
 the backgrounds it is drawn on (`workbook/theme.rs` tests this).
@@ -188,7 +188,7 @@ Excel's interface type is set in points, so its pixel sizes fall between
 Fluent's steps. Excel wins. Sizes are logical pixels; line height is
 Fluent's for the nearest step and was not measured.
 
-| zcel token | Size | Line | Weight | Fluent step it replaces | Used for |
+| axcel token | Size | Line | Weight | Fluent step it replaces | Used for |
 | --- | --- | --- | --- | --- | --- |
 | `type_caption` | 11 | 14 | 400 | caption2 (10/14) | ribbon group labels, status bar |
 | `type_body` | 12 | 16 | 400 | caption1 (12/16) | ribbon commands, combo boxes, menus, dialogs, title bar, search |
@@ -211,7 +211,7 @@ Spacing is Fluent's scale: `space_0` 0, `space_2` 2, `space_4` 4,
 that are not on the scale (1, 7, 13 and so on) are given as numbers in
 section 3 and should be written as constants of the view, named there.
 
-| zcel token | Value | Used for |
+| axcel token | Value | Used for |
 | --- | --- | --- |
 | `radius_none` | 0 | grid, headers, status bar |
 | `radius_small` | 2 | ends of the tab underline |
@@ -225,7 +225,7 @@ section 3 and should be written as constants of the view, named there.
 The radius of the ribbon body was measured (corner inset of 14 d over 14
 rows, which is 8). The radius of menus and flyouts could not be measured:
 they are separate windows whose corners the system rounds, and a capture
-by handle shows them square. zcel draws menus inside its own window and
+by handle shows them square. axcel draws menus inside its own window and
 uses `radius_medium`, which is what Windows 11 applies to small popups.
 
 ### 2.6 Shadows
@@ -233,7 +233,7 @@ uses `radius_medium`, which is what Windows 11 applies to small popups.
 Each Fluent shadow is two box shadows, an ambient one and a key one,
 both black. In dark themes the alphas double.
 
-| zcel token | Ambient | Key | Used for |
+| axcel token | Ambient | Key | Used for |
 | --- | --- | --- | --- |
 | `shadow2` | 0 0 2 at 12% | 0 1 2 at 14% | title-bar search box |
 | `shadow4` | 0 0 2 at 12% | 0 2 4 at 14% | ribbon body |
@@ -255,7 +255,7 @@ GPUI takes several `BoxShadow` values for one element
 
 Not measured in Excel. These are Fluent 2's values, for F4.
 
-| zcel token | Value |
+| axcel token | Value |
 | --- | --- |
 | `duration_ultra_fast` | 50 ms |
 | `duration_faster` | 100 ms |
@@ -272,7 +272,7 @@ Hover and pressed colour changes use `duration_faster`. A flyout enters
 in `duration_fast` with `curve_decelerate_mid`. A pane enters in
 `duration_gentle`. All are skipped when reduced motion is on;
 `App::reduce_motion()` exists in gpui-pre (`src/app.rs:1405`) but nothing
-sets it from the system, so zcel must read the system setting itself.
+sets it from the system, so axcel must read the system setting itself.
 
 As built (F4, 2026-12-14, `workbook/motion.rs`): a menu, a dropdown
 (the filter, validation, name box and toolbar lists) and the cell menu
@@ -283,7 +283,7 @@ in and rise 20 px into place over `duration_gentle`; both follow
 so it takes a pane's. Each is gpui-pre's `with_animation` on a layer
 over the window that holds the surface, keyed by the surface, so it
 runs each time the surface appears. gpui-pre skips any such animation
-to its end when `App::reduce_motion` is set, and zcel sets it from the
+to its end when `App::reduce_motion` is set, and axcel sets it from the
 system: on Windows from "Animation effects" (Settings > Accessibility >
 Visual effects), which is `SPI_GETCLIENTAREAANIMATION`. No safe call
 reads it, but its value is bit 33 of the binary `UserPreferencesMask`
@@ -292,9 +292,9 @@ under `HKCU\Control Panel\Desktop`: the booleans of
 index `(SPI - 0x1000) / 2`. That rule was checked on this machine for
 all 43 of them from `0x1000` to `0x1054` against what
 `SystemParametersInfo` returns; the setting itself was not switched off
-to watch the bit change. zcel also takes reduced motion when bit 31
+to watch the bit change. axcel also takes reduced motion when bit 31
 (`SPI_GETUIEFFECTS`, every interface effect) is clear.
-`ZCEL_REDUCE_MOTION=1` or `0` overrides the system everywhere.
+`AXCEL_REDUCE_MOTION=1` or `0` overrides the system everywhere.
 
 What gpui-pre cannot do is left out: an element that goes is removed at
 once, so nothing leaves on `curve_accelerate_mid`; `hover()` and
@@ -340,8 +340,8 @@ Left to right:
 
 | Part | Position and size | Style |
 | --- | --- | --- |
-| App icon | 16 x 16, 16 from the left, centred vertically | zcel's own icon |
-| AutoSave label and switch | starts at 42; 107 x 29 | not built; zcel has no AutoSave switch |
+| App icon | 16 x 16, 16 from the left, centred vertically | axcel's own icon |
+| AutoSave label and switch | starts at 42; 107 x 29 | not built; axcel has no AutoSave switch |
 | Quick Access buttons (Save, Undo, Redo) | 29 x 29 each (51 x 50 d), 1 apart, 16 px glyph | subtle button: no background at rest, `bg1_hover`, `bg1_pressed`, radius 4 |
 | Undo and Redo dropdown part | 13 wide (22 d), joined to its button | chevron 8 px |
 | File name and saved state | after the Quick Access buttons, about 14 gap | `type_body`, `fg1`; "name  •  Saved to this PC" and a chevron |
@@ -350,12 +350,12 @@ Left to right:
 | Minimize, Maximize, Close | 48 x 48 each (84 x 84 d), flush right and top | glyph 10 x 10 (18 d), 1 px strokes, `fg1`. Hover: `caption_hover`; Close hover `caption_close_hover` with a white glyph |
 
 The search box sits where the centre of the space between the title and
-the right-hand controls puts it; it is not centred on the window. zcel
+the right-hand controls puts it; it is not centred on the window. axcel
 should centre it on the window when it fits and shrink it below 342
 before it would touch the title.
 
 The system's caption buttons on Windows 11 are 46 x 32 at 100%. Excel
-draws its own at 48 x 48, the full height of its title bar, and zcel
+draws its own at 48 x 48, the full height of its title bar, and axcel
 does the same (section 6).
 
 ### 3.2 Ribbon tab strip
@@ -375,7 +375,7 @@ Height 30, background `bg4`. Tabs start 4 from the left.
 | Share button (right) | 69 x 24, 8 after Comments, 12 from the right edge; background `brand_bg`, text and icon `fg_on_brand`, radius 4 |
 
 Tabs in this build: File, Home, Insert, Draw, Page Layout, Formulas,
-Data, Review, View, Automate, Help. zcel builds the eight the roadmap
+Data, Review, View, Automate, Help. axcel builds the eight the roadmap
 names.
 
 ### 3.3 Ribbon body (classic)
@@ -384,7 +384,7 @@ Height 100. The body is a card: background `bg1`, radius `radius_xlarge`
 on all four corners, `shadow4`, 8 from the left edge of the window and
 filling the strip's height (the 100 includes 2 of padding above and
 below the groups). In Excel the card ends 8 before a separate 59-wide
-Copilot card; zcel has none, so its card ends 8 from the right edge.
+Copilot card; axcel has none, so its card ends 8 from the right edge.
 
 Groups:
 
@@ -507,7 +507,7 @@ What Excel draws over the cells, measured at 175% on the white sheet
 | Validation list button | the same button, just right of the active cell's right gridline (over the outer pixel of the selection's border), its bottom 1 d above the bottom gridline |
 | Note mark | a right triangle, legs 10 d, `#FF0000`, its right angle in the cell's top-right corner inside the gridlines |
 | Threaded comment mark | `#BD67C9`: a 14 x 7 d flag in the top-right corner, with a right triangle 7 d tall under its right half. Resolved: grey (not measured) |
-| Error mark | a green `#008000` triangle, 10 d, in the top-left corner (not drawn by zcel) |
+| Error mark | a green `#008000` triangle, 10 d, in the top-left corner (not drawn by axcel) |
 | Spill border | 1 d solid, `#2D60B5` at the top to `#326AC7` at the bottom (drawn `#3067C1`), on the gridlines round the range, with a soft grey shadow outside, about `#E8E8E8` fading to white over 12 d; shown while a cell of the range is selected |
 | Edited formula's references | in turn `#326AC7`, `#C0353E`, `#8157B7`, `#007C20`, `#B03E84`, `#B64900`, `#267392`, the same in the entry's text; a 2 d border where the selection's lies, 1 d of white inside it, the range tinted with the colour at a tenth (`#EBF0F9`, `#F9EBEC`, `#F2EEF8`, `#E6F2E9`, `#F7ECF3`, `#F8EDE6`, `#E9F1F4` over white), and on each corner a 5 x 5 d square of the colour ringed by 1 d of white, centred on the border's corner |
 | Held scroll arrow | a line at once, again after 500 ms, then a line every 62 ms (timed in Excel 365) |
@@ -574,7 +574,7 @@ Menu, 225 wide (393 d) for the cell menu's content:
 | Separator | 1 thick (2 d), `stroke1`, from 34 (60 d) to the right border, with 3 d above and below |
 | Item with keyboard focus | background `bg1_hover`, ring 2 (3 d) `stroke_focus`, inset 2 from the menu's edges, radius 4 |
 | Item under the pointer | `bg1_hover` without the ring (Fluent; not captured in the menu itself) |
-| Shortcut text | Excel's cell menu shows none. Where zcel shows one, right-aligned at 11 from the edge, `type_body`, `fg3` |
+| Shortcut text | Excel's cell menu shows none. Where axcel shows one, right-aligned at 11 from the edge, `type_body`, `fg3` |
 
 Mini toolbar: 279 x 56 (489 x 98 d), background `bg1`, border 1
 `stroke1`, `radius_medium`, `shadow8`; two rows of 24-high ribbon
@@ -607,7 +607,7 @@ dark mode. What was measured:
 | List box | border 1 px `#828790`, items 14 high (25 d); selected item `#0078D4` with white text (the system accent, not Excel's green) |
 | Buttons | 78 x 25 (137 x 43 d), 10 apart, 7 from the right, 8 from the bottom; background `#FDFDFD`, border 1 px `#D0D0D0`, radius 4; the default button's border is `#0078D4` |
 
-Decision: zcel keeps this dialog's layout and sizes (522 wide, the six
+Decision: axcel keeps this dialog's layout and sizes (522 wide, the six
 tabs, 12 px text, 78 x 25 buttons at the bottom right, OK before Cancel)
 and draws it from the tokens, so that it follows the theme: background
 `bg1`, radius `radius_xlarge`, `shadow64`, a 30-high title row with the
@@ -633,7 +633,7 @@ right and were not opened. The pane's own measurements:
 | Buttons in the body | 24 high, as wide as their text plus 14 each side; background `bg1`, border 1 `stroke_control`, radius 4, `type_body`; 8 apart; first at 10 from the left |
 | Body text | `type_body`, `fg1` |
 
-zcel's right-hand panes use the same values, mirrored. Section 3.17
+axcel's right-hand panes use the same values, mirrored. Section 3.17
 has what the right-docked panes themselves measured.
 
 ### 3.15 Backstage view
@@ -682,7 +682,7 @@ path at 12 px `fg2` (its parts joined by " » "), the date at the right.
 
 New: the title, a Blank workbook tile 216 x 200, a search field for
 online templates with suggested searches, and a grid of template tiles
-216 x 200 at a 220 pitch, each with a Pin button. zcel has only the
+216 x 200 at a 220 pitch, each with a Pin button. axcel has only the
 blank workbook.
 
 Open is two columns divided by a 1 px `stroke1` line at x 480. Left, a
@@ -746,20 +746,20 @@ ring, the Black theme, and the Account and Share pages.
 As built (F2, `workbook/backstage.rs` and `backstage/`, the Print page
 in `workbook/preview.rs`): the navigation is Back, Home, New, Open, a
 separator, Info, Save, Save As, Print, Export, Close, and Options at the
-foot. Share and Account are left out, zcel having nothing true to show
-under them. The view starts under zcel's own title bar, whose search
+foot. Share and Account are left out, axcel having nothing true to show
+under them. The view starts under axcel's own title bar, whose search
 box stays. Home has the greeting, a Blank workbook tile and the recent
 list; New has the tile alone; Open has the places Recent and Browse;
 Info has the file's name and path, Protect Sheet and Protect Workbook
 with their state, and Size, Last Modified and Sheets; Save As has This
-PC and Browse, the folder, the file name, the type (the types zcel
+PC and Browse, the folder, the file name, the type (the types axcel
 writes) and Save, over a list of folders (the workbook's own, Documents,
 Desktop, and those of the recent files) in place of Excel's listing of
 the folder's files; Print has the settings column and the preview, the
 combo boxes one line high (24) where Excel's are two (48), and what
-zcel leaves to the system's print dialog (Copies, Printer, Pages,
+axcel leaves to the system's print dialog (Copies, Printer, Pages,
 Collated) shown disabled; Export has Create PDF. An item under the
-pointer is `bg1_selected`, zcel's choice where Excel's showed nothing.
+pointer is `bg1_selected`, axcel's choice where Excel's showed nothing.
 The icons are the Fluent ones the ribbon already embeds (`grid` for
 Home, `document_one_page` for New, `book_open` for Open), not Excel's
 pictures, and the back arrow is a chevron in a drawn circle.
@@ -817,7 +817,7 @@ The pages read, section by section, with the controls in order:
   Image Size and Quality; Print; Chart; Display; Display options for
   this workbook (combo of workbooks); Display options for this
   worksheet (combo of sheets); Formulas; When calculating this
-  workbook; General; Lotus compatibility. Those zcel has a setting for:
+  workbook; General; Lotus compatibility. Those axcel has a setting for:
   "After pressing Enter, move selection" with Direction (Editing
   options); "Show this number of Recent Workbooks" and "Show formula
   bar" (Display); "Show horizontal scroll bar", "Show vertical scroll
@@ -834,7 +834,7 @@ the Office theme. Dark was not measured; the tokens named give it.
 
 As built (F2, `workbook/options.rs`): the dialog is on the shared frame
 (`dialog::panel`), 826 wide, with the category list 139 wide at the left
-and the categories zcel has a setting under: General (Show the ribbon,
+and the categories axcel has a setting under: General (Show the ribbon,
 which is Ribbon Display Options' three modes, and Office Theme),
 Formulas (Workbook Calculation Automatic or Manual, Enable iterative
 calculation, Maximum Iterations, Maximum Change, and Formula language,
@@ -907,7 +907,7 @@ is `stroke1`. There is no Task Pane Options button (a pane cannot be
 moved or undocked, and its size has the edge). The edge takes the
 pointer over 5 px and, with the keyboard's ring on it, the Left and
 Right keys in steps of 16; a pane is no narrower than 200 and leaves
-the sheet 240 where the window has it (zcel's numbers; Excel's were not
+the sheet 240 where the window has it (axcel's numbers; Excel's were not
 measured). PivotTable Fields is laid out as above. Comments has New, the count and a card for each thread
 with the cell, Resolve or Reopen, Delete, the comments and a Reply box;
 the author's picture, Edit and the filter are not there. Format Chart
@@ -933,7 +933,7 @@ A collapsed group shows its plus alone. With summary lines before their
 groups the bracket runs the other way. In the dark and contrast themes,
 which were not measured, the ground is `bg1`, the marks `fg4`, the
 buttons' line `stroke_control`, their face `bg1_hover` and the signs
-`fg2`. zcel draws this in `workbook/outline_bar.rs` from the shapes
+`fg2`. axcel draws this in `workbook/outline_bar.rs` from the shapes
 `state/outline.rs` works out.
 
 ## 4. Which token each surface uses
@@ -975,7 +975,7 @@ enlarged capture either. Two things point to the static Segoe UI: the
 would widen them (its "Conditional Formatting" is 4% wider), and the
 Semibold strings match the static Semibold face.
 
-Decision: zcel's interface font on Windows is `Segoe UI`, not Segoe UI
+Decision: axcel's interface font on Windows is `Segoe UI`, not Segoe UI
 Variable as the roadmap's draft said. It matches Excel's metrics, it is
 on Windows 10 as well as 11, and it avoids depending on how GPUI's text
 system picks an optical size.
@@ -1001,7 +1001,7 @@ only Office loads. Excel does draw cells in it (the measured digits are
 13 d wide at 175%, Aptos Narrow's width). An application that asks the
 system for "Aptos Narrow" on this machine does not get it.
 
-zcel uses Aptos Narrow when the system offers it and never loads it
+axcel uses Aptos Narrow when the system offers it and never loads it
 from Office's cache or bundles it. The fallback, in order:
 
 | Order | Family | Where | Widest digit, em | At 11 pt, 96 dpi | Line, em |
@@ -1023,11 +1023,11 @@ places, so with Calibri or Carlito as the fallback, column widths and
 default row heights come out the same as Excel's: 7 px per digit, 64 px
 for the default column and 20 px for the default row at 100%. Individual
 letters differ in width, so text that just fits a column in Excel may
-be cut or may spill differently in zcel. With the last-resort fonts the
+be cut or may spill differently in axcel. With the last-resort fonts the
 digit is 8 px, a default column of 8.43 characters becomes 72 px, and
 sheets come out one eighth wider than in Excel.
 
-How zcel measures today, and what must change:
+How axcel measures today, and what must change:
 
 - `workbook.rs:1672` measures the digit width every frame as the width
   of "0" in the grid's default style, which is GPUI's default family at
@@ -1082,7 +1082,7 @@ What Excel does could not be determined: transparency effects are off on
 this machine, and with them off Windows shows no Mica in any app. Here
 Excel's chrome is the solid `bg4`.
 
-Decision: zcel's windows are `Opaque` and the chrome is the solid `bg4`
+Decision: axcel's windows are `Opaque` and the chrome is the solid `bg4`
 (`#F0F0F0` light, `#0A0A0A` dark), which is exactly what Excel shows
 when Mica is unavailable. Mica is not adopted now, because it costs
 subpixel text. If it is tried later, it is `MicaAltBackdrop` behind the
@@ -1093,7 +1093,7 @@ battery saver.
 
 ### 6.2 Drawing into the title bar on Windows
 
-zcel can draw the whole title bar. `TitlebarOptions`
+axcel can draw the whole title bar. `TitlebarOptions`
 (`platform.rs:2825`) has `appears_transparent`; set, the Windows backend
 removes the caption and keeps the resize frame
 (`gpui-pre-windows-0.3.12/src/window.rs:480-483`, `events.rs:775-796`).
@@ -1116,22 +1116,22 @@ The system menu on a right click does not come that way, which the first
 run in a window showed (2026-12-14): the default handler decides where a
 context-menu request fell from the window's own frame, not from the hit
 test, and the frame has no caption left; `Window::show_window_menu` does
-nothing on Windows. zcel therefore posts the window the message Windows
+nothing on Windows. axcel therefore posts the window the message Windows
 uses to pop the system menu up at a point (`WM_POPUPSYSTEMMENU`, 0x313,
 which is not in the headers) from a right mouse-up on the drag area
 (`workbook/system_menu.rs`, the one place in the views with a Win32
 call). Alt+Space opens the same menu with no help.
 
-So: title bar drawn by zcel, yes; snap layouts, yes by the source; the
-system's drawing of the caption buttons, no. zcel draws Minimize,
+So: title bar drawn by axcel, yes; snap layouts, yes by the source; the
+system's drawing of the caption buttons, no. axcel draws Minimize,
 Maximize or Restore, and Close at 48 x 48 with 10 px glyphs as in 3.1.
-The glyphs are zcel's own strokes, not characters of Segoe Fluent
+The glyphs are axcel's own strokes, not characters of Segoe Fluent
 Icons, so the look does not depend on a font. Interactive parts of the
 title bar (search box, Quick Access buttons) must not be inside a `Drag`
 area.
 
 There is no constant for title bar height or button size in gpui-pre;
-they are zcel's (48, and 48 x 48).
+they are axcel's (48, and 48 x 48).
 
 As built (`workbook/title_bar.rs`), and checked in a window of the debug
 build on Windows 11 by UI Automation and by window messages: the hit
@@ -1151,7 +1151,7 @@ maximizes, so a screen reader's press on Restore cannot restore (a click
 does), and the buttons must have no mouse handlers of their own, since a
 handled click is not passed on to the system.
 
-`ZCEL_SYSTEM_TITLE_BAR` in the environment gives the system's title bar
+`AXCEL_SYSTEM_TITLE_BAR` in the environment gives the system's title bar
 back on every platform, with the search box at the right end of the menu
 bar.
 
@@ -1168,7 +1168,7 @@ double-click in its title bar so that the system's setting decides, and
 `start_window_move` to drag. `Blurred` puts an `NSVisualEffectView`
 behind the content; there is no Mica.
 
-Decision: on macOS the title bar is zcel's, 48 high as on Windows, with
+Decision: on macOS the title bar is axcel's, 48 high as on Windows, with
 the traffic lights at the left (position 16, 16), the app icon omitted,
 the content starting 78 from the left, and no caption buttons at the
 right. The window is `Opaque` with `bg4`. The system menu bar stays.
@@ -1193,17 +1193,17 @@ X11: `x11/window.rs:1796-1840`), and `set_client_inset`. The example
 works on Wayland compositors with a blur protocol
 (`wayland/window.rs:2480-2517`) and is plain transparency on X11.
 
-Decision: on Linux zcel asks for `Client` decorations and draws the same
+Decision: on Linux axcel asks for `Client` decorations and draws the same
 48-high title bar, with Minimize, Maximize and Close in the order and on
 the side `button_layout()` gives, an 8 px corner radius and `shadow16`
 around the window when it is not tiled or maximized. If the compositor
-answers `Decorations::Server`, zcel keeps the system's title bar and
+answers `Decorations::Server`, axcel keeps the system's title bar and
 starts its own layout at the tab strip, with the search box moved to the
 right end of the tab strip. The window is `Opaque`.
 
 As built: written from the source and never run. Changed 2026-12-14: no
 shadow. A shadow needs the content inset from the window's edges, and
-zcel places its popups and reads the pointer in window coordinates in
+axcel places its popups and reads the pointer in window coordinates in
 many views. Strips 4 px wide just inside its edges (10 px squares at the
 corners) start the resize, unless the window is tiled, maximized or full
 screen. Changed again 2026-12-14: the corners are rounded, 8 px
@@ -1227,7 +1227,7 @@ the menu bar.
 are clipped at the window's edge. A separate popup window anchored to a
 point (`WindowKind::AnchoredPopup`) is refused on Windows
 (`gpui-pre-windows-0.3.12/src/window.rs:447`) and X11. Excel's menus are
-separate windows and may extend past the window. zcel's menus stay in
+separate windows and may extend past the window. axcel's menus stay in
 the window and flip or shift to fit, as `menu.rs` does now; this is a
 difference from Excel to record in `docs/limitations.md` when F2 lands.
 
@@ -1248,7 +1248,7 @@ neighbour by a border. The Office Theme setting is ignored. Cells with
 no fill and automatic text take the window and window text colours;
 fills and font colours the file sets are kept.
 
-zcel reads these, and maps them so:
+axcel reads these, and maps them so:
 
 | System colour | Win32 index | Replaces |
 | --- | --- | --- |
@@ -1272,7 +1272,7 @@ Whether a contrast theme is on is the `HCF_HIGHCONTRASTON` bit (1) of
 system colours, contrast or the accent (searched for `GetSysColor`,
 `SPI_GETHIGHCONTRAST`, `high contrast`, `accent` in gpui-pre, its
 Windows and its Linux crate). `unsafe` is denied in this workspace, so
-zcel cannot call `GetSysColor` directly. Decision: read the registry
+axcel cannot call `GetSysColor` directly. Decision: read the registry
 with the safe `windows-registry` crate, which is already in
 `Cargo.lock` as a dependency of gpui-pre's: the flag is bit 0 of the
 string value `Flags` under `HKCU\Control Panel\Accessibility\HighContrast`,
@@ -1288,7 +1288,7 @@ the values are Window `#FFFFFF`, WindowText `#000000`, Highlight
 `#000000`, GrayText `#6D6D6D`, Hotlight `#0066CC`.
 
 On macOS the equivalent is "Increase contrast", and on Linux the
-portal's `contrast` setting; for both, zcel keeps its light or dark
+portal's `contrast` setting; for both, axcel keeps its light or dark
 tokens and replaces `stroke1` and `stroke2` by `stroke_accessible`.
 Neither is exposed by gpui-pre today.
 
@@ -1300,7 +1300,7 @@ Built for F4 on 2026-12-14, still without turning a contrast theme on
 - `workbook/system.rs` reads `Flags` and the eight colours as above,
   through `windows-registry` 0.6 (MIT or Apache-2.0), now a direct
   dependency of the app on Windows. A colour that cannot be read drops
-  the whole set and zcel draws its light or dark theme. The reader takes
+  the whole set and axcel draws its light or dark theme. The reader takes
   its values through a trait, and the tests feed it the values Windows'
   own theme files give (below) and this machine's.
 - `Theme::contrast` in `workbook/theme.rs` maps them as the table says,
@@ -1310,10 +1310,10 @@ Built for F4 on 2026-12-14, still without turning a contrast theme on
   `caption_*`, `status_selected` and `status_hover` are treated as hover;
   `spill` is HotLight and `point` and `thread_mark` Highlight; `paper`
   stays white, since the print preview shows what prints. ButtonFace is
-  read but not used: zcel has no token for a button's face apart from
+  read but not used: axcel has no token for a button's face apart from
   `bg1`, so buttons are the window colour.
 - Hover and selection. Excel draws a hovered or selected item in
-  Highlight with HighlightText. zcel's views keep an item's text colour
+  Highlight with HighlightText. axcel's views keep an item's text colour
   when its background changes, so `bg1_hover`, `bg1_pressed`,
   `bg1_selected`, `text_selection`, `cell_text_selection` and `point_bg`
   are Highlight mixed into Window, in tenths, as far as WindowText still
@@ -1321,7 +1321,7 @@ Built for F4 on 2026-12-14, still without turning a contrast theme on
   as it is). With Night sky that is 60% of its lilac; with Desert, whose
   brown highlight takes dark text, 40%. Drawing the full Highlight needs
   each view to switch its text to HighlightText on hover and selection.
-- `Theme::resolve` decides the set: `ZCEL_APPEARANCE=contrast` draws
+- `Theme::resolve` decides the set: `AXCEL_APPEARANCE=contrast` draws
   Night sky; otherwise a contrast theme of the system wins over the
   Office Theme setting, which then waits, as Excel's does.
 - The system is asked again when a window is activated and when gpui-pre
@@ -1353,7 +1353,7 @@ not seen.
 
 ## 8. Migrating `Theme`
 
-`crates/zcel/src/workbook/theme.rs` has one struct of 26 colours and a
+`crates/axcel/src/workbook/theme.rs` has one struct of 26 colours and a
 `colors::name()` function for each. The new `Theme` holds the tokens of
 section 2.3; the type, spacing, radius, stroke, shadow and motion tokens
 are constants beside it, since they do not change with the theme. Each
@@ -1410,7 +1410,7 @@ system says about contrast (`system::look`); see 7.1.
 ### 8.1 As built
 
 The migration was made on 2026-12-14. The ramps and the tokens that do
-not change with the theme are in `crates/zcel/src/workbook/tokens.rs`,
+not change with the theme are in `crates/axcel/src/workbook/tokens.rs`,
 the colour tokens in `workbook/theme.rs`. What was decided on the way:
 
 - Colour tokens were added that section 2.3 does not list, for
@@ -1454,11 +1454,11 @@ the colour tokens in `workbook/theme.rs`. What was decided on the way:
 - The base text of the window is `type_body`; the grid sets its own
   size back for the cells, which the Grid metrics item of F3 owns.
 - Semibold is asked for as weight 600; a family without one is matched
-  to its bold by the system's font matching, not by zcel.
+  to its bold by the system's font matching, not by axcel.
 
 ### 8.2 Dark, surface by surface (F4)
 
-On 2026-12-14 the debug build was opened with `ZCEL_APPEARANCE=dark`
+On 2026-12-14 the debug build was opened with `AXCEL_APPEARANCE=dark`
 on a workbook with a table, conditional formats, a chart, a note and a
 validation list, and each surface was captured by its window handle and
 looked at: every menu of the bar and a submenu, the cell menu, the
@@ -1473,7 +1473,7 @@ part of its text selected (in the cell and in the formula bar), the
 question box, the conditional-format rules panel and the rule bar, and
 a menu item under the pointer. All read; nothing needed a token
 changed except the danger red (2.3). The same surfaces were also seen
-with `ZCEL_APPEARANCE=contrast`.
+with `AXCEL_APPEARANCE=contrast`.
 
 Found, needing a change in a view rather than a token:
 
@@ -1492,7 +1492,7 @@ Found, needing a change in a view rather than a token:
 ### 8.3 Controls, flyouts and dialogs as built (F2)
 
 The looks of 3.11 to 3.13 are in three files of
-`crates/zcel/src/workbook/`. `controls.rs` draws each control once from
+`crates/axcel/src/workbook/`. `controls.rs` draws each control once from
 tokens and knows nothing of dialogs: a caller hands it an element and the
 states it knows (focused, selected, disabled, open) and GPUI adds hover
 and pressed. `widgets.rs` makes the controls a dialog needs of them, each
@@ -1519,7 +1519,7 @@ Decisions taken while building, for whoever would take them otherwise:
 - A combo box steps through its options with the arrows while closed,
   as Excel's dialogs do, and opens with Space, Alt+Down's stand-in, or a
   click; Escape closes its list before it closes the dialog. Options
-  Excel has and zcel has not are listed disabled and stepped over.
+  Excel has and axcel has not are listed disabled and stepped over.
 - List rows are 16 high, the line of the body type, where Excel's are
   14: the text is 12 px, not 9 pt Segoe at Excel's 14.
 - Format Cells opens with the focus on its tab strip, as Excel's does,
@@ -1579,13 +1579,13 @@ Only 175% was measured. What follows is derived and marked so.
 - Type is set in points, so it scales exactly: 9 pt is 12 px at 100%,
   18 d at 150%, 21 d at 175%, 24 d at 200%.
 - Icons are 16 and 32 logical pixels; Excel has separate artwork for
-  100%, 125%, 150% and 200%. zcel's SVG icons scale.
+  100%, 125%, 150% and 200%. axcel's SVG icons scale.
 - The default column is not a fixed logical width, because the digit
   width is rounded in device pixels before it is multiplied: 64 d at
   100%; by the rule in 3.7, 80 d at 125% (digit 9, padding 6), 96 d at
   150% (digit 11, padding 7), 120 d at 175% (measured), 136 d at 200%
   (digit 15, padding 10). In logical pixels that is 64, 64, 64, 68.6
-  and 68. zcel works in logical pixels and should keep 64 at every
+  and 68. axcel works in logical pixels and should keep 64 at every
   scale; at 175% and 200% its columns are then 6% narrower on screen
   than Excel's. Record that in `docs/limitations.md` when F3 lands.
 - The default row was 34 d at 175% (19.4 px); 20 d at 100% is derived.
@@ -1601,7 +1601,7 @@ Each is made here and can be reversed by whoever disagrees.
    green `#217346` stays outside it (2.2).
 4. Windows are opaque; Mica is not adopted, because it costs subpixel
    text (6.1).
-5. zcel draws its own caption buttons at 48 x 48 and gets snap layouts
+5. axcel draws its own caption buttons at 48 x 48 and gets snap layouts
    through the hit test (6.2).
 6. Linux uses client-side decorations, falling back to the system's
    title bar (6.4).
@@ -1615,7 +1615,7 @@ Each is made here and can be reversed by whoever disagrees.
 11. Menus stay inside the window (6.5).
 12. The default column is 64 logical pixels at every scale (9).
 13. The grid's arithmetic is Excel's at 100% (measured through COM on a
-    175% screen and reduced; `crates/zcel/src/state/metrics.rs` holds
+    175% screen and reduced; `crates/axcel/src/state/metrics.rs` holds
     the rules and the tables): a row of a font is
     `max(em, ascent) + descent + 1` pixels, with the em, the Windows
     ascent and the descent each rounded to whole pixels; a column of
@@ -1656,7 +1656,7 @@ Each is made here and can be reversed by whoever disagrees.
     F4.
 22. Reduced motion on Windows is read from `UserPreferencesMask` in the
     registry, because `SystemParametersInfo` needs `unsafe` (2.7). A
-    contrast theme turned on while zcel runs is noticed when the window
+    contrast theme turned on while axcel runs is noticed when the window
     is activated, for want of a safe registry watch (7.1). F4.
 23. The title bar's search box finds commands only: the actions of the
     menus by name, with the menu each is in beside it (3.1). It does not
@@ -1665,17 +1665,17 @@ Each is made here and can be reversed by whoever disagrees.
     saved file ("Saved to my Mac" on macOS), "Edited" for unsaved
     changes and "Saving…" during a save, and nothing for a new book.
     Excel says nothing about unsaved changes there without AutoSave;
-    "Edited" is what zcel's window title has always said.
+    "Edited" is what axcel's window title has always said.
 25. F6 goes grid, status bar, title bar, menu bar (the ribbon's place)
     and round, Shift+F6 back. The order is Office's as recalled, not
     checked against Excel on this machine. Inside the title bar and the
     status bar the keyboard's focus stays on the window and the control
     with the ring claims it for a screen reader, as the menu bar does.
 26. Normal is the status bar's current view; Page Layout and Page Break
-    Preview are drawn disabled, because zcel has neither view (its Page
+    Preview are drawn disabled, because axcel has neither view (its Page
     Breaks command draws the breaks in the normal view).
 27. The zoom slider has 100% at its middle tick, as Excel's has: the
-    left half runs evenly from 25% (zcel's least; Excel's is 10%) to
+    left half runs evenly from 25% (axcel's least; Excel's is 10%) to
     100%, the right half from 100% to 400%.
 28. The formula bar's chevron (Ctrl+Shift+U)
     keeps the bar three lines tall; the bar still grows with an entry
@@ -1693,10 +1693,10 @@ Each is made here and can be reversed by whoever disagrees.
     `cell_text`; a threaded comment's card is the window's (`bg1`,
     `fg1`), light or dark with the theme, as Excel's card is. F3.
 32. The row Excel gives the smallest Calibri sizes (7, 10 and 11 pixels
-    to the em) is a pixel off the rule of `state/metrics.rs`; zcel keeps
+    to the em) is a pixel off the rule of `state/metrics.rs`; axcel keeps
     the rule there rather than a table of exceptions (8 points at 96
     dpi is 15 pixels, Excel's 14). F3.
-33. The backstage view covers the window from under zcel's title bar
+33. The backstage view covers the window from under axcel's title bar
     down, and the title bar keeps its search box and buttons; Excel
     empties its title bar of all but the caption buttons. The search
     box lists the view's pages and commands, so it stays. F2.
@@ -1705,10 +1705,10 @@ Each is made here and can be reversed by whoever disagrees.
     command. Excel shows a page as the ring arrives on its item; here
     the ring can pass Save and Close without running them. Tab goes on
     into the page. F2.
-35. Save in the backstage writes a workbook that has a file zcel can
+35. Save in the backstage writes a workbook that has a file axcel can
     write and otherwise shows Save As, as Excel's does. Save As offers
     the macro-enabled type only for a workbook that came from one
-    (zcel keeps macros and makes none), tab-delimited text as `.tsv`,
+    (axcel keeps macros and makes none), tab-delimited text as `.tsv`,
     and PDF, which goes through the export. F2.
 36. The Print page replaces the print preview view: Ctrl+P and every
     "Print Preview" open the backstage on Print. Margins and scaling
@@ -1716,9 +1716,9 @@ Each is made here and can be reversed by whoever disagrees.
     Sheet, Fit All Columns, Fit All Rows) and anything else reads
     Custom and opens Page Setup. F2.
 37. AutoRecover became a setting (`autorecover`, `autorecover-minutes`
-    in `settings.txt`), with zcel's every minute as the default rather
+    in `settings.txt`), with axcel's every minute as the default rather
     than Excel's 10, so that nobody's recovery copies get rarer by an
-    update. `ZCEL_AUTOSAVE_SECS` still overrides it. F2.
+    update. `AXCEL_AUTOSAVE_SECS` still overrides it. F2.
 38. A task pane is not modal. PivotTable Fields was at first (its
     choices applied by OK, the grid waiting); since 2026-12-14 it is
     Excel's live pane, an ordinary one to `keyboard.rs`. It comes and
@@ -1776,7 +1776,7 @@ Each is made here and can be reversed by whoever disagrees.
   derived from font metrics.
 - Colorful and Dark Gray themes; any contrast theme; Mica. The
   contrast set of F4 (7.1) was seen only through
-  `ZCEL_APPEARANCE=contrast`, never with Windows' own contrast theme on,
+  `AXCEL_APPEARANCE=contrast`, never with Windows' own contrast theme on,
   and Windows' Animation effects were never switched off to see the bit
   of `UserPreferencesMask` change (2.7).
 - Hover on ribbon tabs, sheet tabs and headers showed no change in the

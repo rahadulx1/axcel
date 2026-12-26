@@ -1,4 +1,4 @@
-# Opens a copy of data-table-src.xlsx that zcel saved and checks that its
+# Opens a copy of data-table-src.xlsx that axcel saved and checks that its
 # three data tables are still data tables to Excel: each result shows a
 # TABLE formula, and a new value beside a table recalculates its results.
 # Exits 1 otherwise.

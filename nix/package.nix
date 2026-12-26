@@ -1,6 +1,6 @@
-# A Nix package for zcel: `nix-build` at the repository root builds it
+# A Nix package for axcel: `nix-build` at the repository root builds it
 # (through default.nix), or `pkgs.callPackage ./nix/package.nix { }` from an
-# overlay or a NixOS configuration. Installs bin/zcel, the desktop entry, the
+# overlay or a NixOS configuration. Installs bin/axcel, the desktop entry, the
 # icons and the AppStream metadata. shell.nix is the development shell.
 {
   lib,
@@ -20,7 +20,7 @@ let
   cargoToml = lib.importTOML ../Cargo.toml;
 in
 rustPlatform.buildRustPackage {
-  pname = "zcel";
+  pname = "axcel";
   inherit (cargoToml.workspace.package) version;
 
   src = lib.fileset.toSource {
@@ -35,7 +35,7 @@ rustPlatform.buildRustPackage {
   };
 
   cargoLock.lockFile = ../Cargo.lock;
-  cargoBuildFlags = [ "-p" "zcel" ];
+  cargoBuildFlags = [ "-p" "axcel" ];
 
   nativeBuildInputs = [
     pkg-config
@@ -58,7 +58,7 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     sh tools/bundle/linux_share.sh $out
     # gpui loads these at run time rather than linking them.
-    wrapProgram $out/bin/zcel \
+    wrapProgram $out/bin/axcel \
       --prefix LD_LIBRARY_PATH : ${
         lib.makeLibraryPath [
           libxkbcommon
@@ -70,13 +70,13 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Fast, native spreadsheet editor";
-    homepage = "https://zcel.org/";
-    changelog = "https://github.com/RAGTUX-COM/ZCEL/blob/main/CHANGELOG.md";
+    homepage = "https://github.com/rahadulx1/axcel";
+    changelog = "https://github.com/rahadulx1/axcel/blob/main/CHANGELOG.md";
     license = with lib.licenses; [
       mit
       asl20
     ];
-    mainProgram = "zcel";
+    mainProgram = "axcel";
     platforms = lib.platforms.linux;
   };
 }

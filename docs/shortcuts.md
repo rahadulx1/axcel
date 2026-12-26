@@ -1,8 +1,8 @@
 # Keyboard shortcuts
 
-<!-- Generated from the key bindings by crates/zcel/src/workbook/shortcut_docs.rs; run `just docs` to update. -->
+<!-- Generated from the key bindings by crates/axcel/src/workbook/shortcut_docs.rs; run `just docs` to update. -->
 
-These are zcel's shortcuts on Windows and Linux; macOS differences are listed [at the end](#on-macos). Commands without a shortcut are in the menus. Where a command has several shortcuts, any of them works.
+These are axcel's shortcuts on Windows and Linux; macOS differences are listed [at the end](#on-macos). Commands without a shortcut are in the menus. Where a command has several shortcuts, any of them works.
 
 ## Moving, selecting and editing
 
@@ -71,11 +71,11 @@ These are zcel's shortcuts on Windows and Linux; macOS differences are listed [a
 | Focus name box | <kbd>Alt</kbd>+<kbd>F3</kbd> |
 | Focus ribbon | <kbd>F10</kbd>, <kbd>Alt</kbd> |
 
-## zcel
+## axcel
 
 | Command | Shortcut |
 | --- | --- |
-| Quit zcel | <kbd>Ctrl</kbd>+<kbd>Q</kbd> |
+| Quit axcel | <kbd>Ctrl</kbd>+<kbd>Q</kbd> |
 
 ## File
 

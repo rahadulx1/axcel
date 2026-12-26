@@ -1,7 +1,7 @@
 # Has Excel for Windows run Goal Seek (Range.GoalSeek) over the cases
 # below and writes what it answered to
-# crates/zcel_core/tests/excel-oracle/goal-seek.txt, which the test
-# `goal_seek_matches_excel` (crates/zcel_core/tests/excel_calc.rs) replays.
+# crates/axcel_core/tests/excel-oracle/goal-seek.txt, which the test
+# `goal_seek_matches_excel` (crates/axcel_core/tests/excel_calc.rs) replays.
 #
 #     pwsh tools/oracle/windows/make-goal-seek.ps1
 #
@@ -19,7 +19,7 @@
 # step of a search that never ends (below 100 the option changes nothing:
 # Excel allows itself 100 evaluations at least).
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_core\tests\excel-oracle\goal-seek.txt"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_core\tests\excel-oracle\goal-seek.txt"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

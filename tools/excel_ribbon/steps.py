@@ -1,7 +1,7 @@
 """Reduces the sweeps of rows.ps1 to the two generated Rust files of the
 ribbon's fold engine.
 
-    python steps.py <folder of rows.ps1 output> <crates/zcel/src/ribbon>
+    python steps.py <folder of rows.ps1 output> <crates/axcel/src/ribbon>
 
 writes `steps.rs` (the order Excel folds each tab's groups in) and
 `fold/measured.rs` (each group's width in each of its templates and the
@@ -104,7 +104,7 @@ def main(folder, out):
     with open(os.path.join(out, "steps.rs"), "w", newline="\n") as f:
         f.write("//! The order Excel folds each tab's groups in, as measured: one `Step`\n")
         f.write("//! for each window width at which something changed, widest first. Groups\n")
-        f.write("//! zcel leaves out are named too; a step has nothing to act on there.\n")
+        f.write("//! axcel leaves out are named too; a step has nothing to act on there.\n")
         f.write(head)
         f.write("use super::model::{FOLDED, Step};\n")
         for tab, _groups, steps in tabs:

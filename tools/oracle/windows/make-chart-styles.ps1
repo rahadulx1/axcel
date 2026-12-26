@@ -1,16 +1,16 @@
-# Has Excel for Windows make the chart styles zcel's Edit Chart offers,
+# Has Excel for Windows make the chart styles axcel's Edit Chart offers,
 # picked from Excel's own Chart Styles gallery (Chart Design tab, driven
 # through UI Automation, so Excel is shown while it runs):
 #
 #   pwsh tools/oracle/windows/make-chart-styles.ps1 [-Images dir]
 #
-# chart-styles.xlsx (in crates/zcel_io/src/package/chart_parts, which
-# zcel builds in and its tests read) has a sheet for each kind zcel makes
+# chart-styles.xlsx (in crates/axcel_io/src/package/chart_parts, which
+# axcel builds in and its tests read) has a sheet for each kind axcel makes
 # (Column, Bar, Line, Pie, Area, Scatter): the same data and, for each
 # style of the kind's gallery, a chart of the kind made by AddChart2 and
 # given that style from the gallery, named for the style's place in the
 # gallery and its number (Chart.ChartStyle), "Column 4 (205)". Every
-# chart is in the Office 2013 - 2022 theme a new zcel book has. What it
+# chart is in the Office 2013 - 2022 theme a new axcel book has. What it
 # prints is each gallery's styles by number.
 #
 # chart-styles-gallery-src.xlsx and chart-styles-gallery.xlsx (in
@@ -22,8 +22,8 @@
 # With -Images each chart is exported as a PNG there (Chart.Export).
 # Scrub with scrub.py before committing. PowerShell 7 and a desktop Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\src\package\chart_parts",
-    [string] $Fixtures = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle",
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\src\package\chart_parts",
+    [string] $Fixtures = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle",
     [string] $Images,
     [string] $Theme = "$env:ProgramFiles\Microsoft Office\root\Document Themes 16\Office 2013 - 2022 Theme.thmx"
 )

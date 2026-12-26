@@ -1,5 +1,5 @@
-"""zcel's answer for each control of Excel's ribbon: the action it runs (or
-None where zcel has none, or OUT where the command is out of scope), notes,
+"""axcel's answer for each control of Excel's ribbon: the action it runs (or
+None where axcel has none, or OUT where the command is out of scope), notes,
 and the Fluent icon base name ("" for none suitable; see NOICON)."""
 
 OUT = "out"
@@ -146,7 +146,7 @@ M = {
     "Formulas|Formula Auditing|Error Checking...": (None, "", "compose: math_formula + warning"),
     "Formulas|Formula Auditing|Evaluate Formula": (None, "", "compose: math_formula + search"),
     "Formulas|Formula Auditing|Watch Window": (None, "", "compose: window + eye"),
-    "Formulas|Calculation|Calculation Options": ("menu: Automatic, Automatic Except for Data Tables, Manual missing as items; Calculation Options (`calc::CalculationOptions`) opens zcel's dialog", "calculator", ""),
+    "Formulas|Calculation|Calculation Options": ("menu: Automatic, Automatic Except for Data Tables, Manual missing as items; Calculation Options (`calc::CalculationOptions`) opens axcel's dialog", "calculator", ""),
     "Formulas|Calculation|Calculate Now": ("`calc::CalculateNow`", "calculator_arrow_clockwise", ""),
     "Formulas|Calculation|Calculate Sheet": ("`calc::CalculateSheet`", "", "compose: calculator + document"),
     # ----------------------------------------------------------------- Data

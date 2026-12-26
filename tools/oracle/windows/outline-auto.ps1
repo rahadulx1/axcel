@@ -1,8 +1,8 @@
 # Has Excel for Windows run Auto Outline (Range.AutoOutline) over a set of
 # small sheets and prints what it grouped, as the text fixture
-# crates/zcel_core/tests/fixtures/outline-auto.txt:
+# crates/axcel_core/tests/fixtures/outline-auto.txt:
 #
-#   pwsh tools/oracle/windows/outline-auto.ps1 > crates/zcel_core/tests/fixtures/outline-auto.txt
+#   pwsh tools/oracle/windows/outline-auto.ps1 > crates/axcel_core/tests/fixtures/outline-auto.txt
 #
 # Each case is
 #   case <name>

@@ -1,5 +1,5 @@
 # Has Excel for Windows make the conditional formatting fixtures in
-# crates/zcel_io/tests/fixtures/excel-oracle (or $Out), each rule set
+# crates/axcel_io/tests/fixtures/excel-oracle (or $Out), each rule set
 # through the object model as Excel's Edit Formatting Rule dialog sets it:
 #
 #   pwsh tools/oracle/windows/make-cond-formats.ps1 [-Out dir] [-Images dir]
@@ -16,7 +16,7 @@
 #   draws each bar and axis.
 # No person or path is stamped in these files, so they need no scrubbing.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle",
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle",
     [string] $Images
 )
 $Out = [IO.Path]::GetFullPath($Out)

@@ -1,5 +1,5 @@
 # Has Excel for Windows make default-font-{arial,aptos,meiryo}.xlsx in
-# crates/zcel_io/tests/fixtures/excel-oracle (or $Out): one book per
+# crates/axcel_io/tests/fixtures/excel-oracle (or $Out): one book per
 # default font (the Normal style's), Arial 10, Aptos Narrow 11 and Meiryo
 # 11, each with, on its one sheet:
 #   A1  text in the default font
@@ -12,7 +12,7 @@
 # Scrub them with scrub.py before committing. PowerShell 7 and a desktop
 # Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

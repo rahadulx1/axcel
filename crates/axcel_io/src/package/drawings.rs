@@ -1,0 +1,1493 @@
+//! Drawings in the package: reading each sheet's drawing part into the
+//! book, and writing back what changed. An anchor the book did not touch
+//! stays byte for byte as the file had it; one that moved has its corners
+//! rewritten in place; a deleted one is left out, a chart taking its part
+//! with it; a new picture gets an anchor, an image part and a relationship
+//! of its own. A sheet without a drawing part is given one when it gains
+//! its first picture.
+
+use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
+use std::sync::Arc;
+
+use zip::ZipArchive;
+
+use axcel_core::chart::Chart;
+use axcel_core::{Anchor, Book, Drawing, DrawingKind, Follows, LoadedDrawing, Marker, Picture};
+
+use super::chart_parts::styles::{self, STYLE_REL, STYLE_TYPE};
+use super::{
+    CONTENT_TYPES, Child, Doc, Rels, THEME, Tag, Types, WORKBOOK, WORKBOOK_RELS, WORKSHEET_ORDER,
+    Zip, bytes_of, children, escape, fresh_part, local, malformed, rels_part, required, resolve,
+    rewrite_zip, sheet_entries, split_element, text, zip_error,
+};
+use crate::Error;
+use crate::archive::Archive;
+
+const DRAWING_REL: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
+const IMAGE_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const CHART_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart";
+const DRAWING_TYPE: &str = "application/vnd.openxmlformats-officedocument.drawing+xml";
+const CHART_TYPE: &str = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+/// A chart's colours part (`cs:colorStyle`): its Change Colors palette.
+const COLORS_REL: &str = "http://schemas.microsoft.com/office/2011/relationships/chartColorStyle";
+const COLORS_TYPE: &str = "application/vnd.ms-office.chartcolorstyle+xml";
+const XDR_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+const A_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+/// The drawings of every worksheet in the package that has any, by sheet
+/// name, in the order of the sheet's drawing part. `None` if the package
+/// cannot be read.
+pub(crate) fn read(archive: &Archive) -> Option<HashMap<String, Vec<LoadedDrawing>>> {
+    let workbook = Doc::parse(&archive.read_entry(WORKBOOK)?)?;
+    let rels = Rels::parse(&archive.read_entry(WORKBOOK_RELS)?)?;
+    let accents = crate::styles::theme_accents(archive.read_entry(THEME).as_deref());
+    // An image used twice is held once.
+    let mut images: HashMap<String, Option<Arc<Picture>>> = HashMap::new();
+    let mut out = HashMap::new();
+    for sheet in sheet_entries(&workbook, &rels) {
+        let Some(part) = archive
+            .read_entry(&rels_part(&sheet.part))
+            .and_then(|x| Rels::parse(&x))
+            .and_then(|r| r.all().into_iter().find(|r| r.kind.ends_with("/drawing")))
+            .map(|r| r.part(dir_of(&sheet.part)))
+        else {
+            continue;
+        };
+        let Some(doc) = archive.read_entry(&part).and_then(|x| Doc::parse(&x)) else {
+            continue;
+        };
+        let part_rels = archive
+            .read_entry(&rels_part(&part))
+            .and_then(|x| Rels::parse(&x));
+        let mut image = |rid: &str| -> Option<Arc<Picture>> {
+            let rel = part_rels.as_ref()?.by_id(rid)?;
+            if rel.external {
+                return None;
+            }
+            let name = rel.part(dir_of(&part));
+            images
+                .entry(name.clone())
+                .or_insert_with(|| {
+                    let bytes = archive.stream(&name, |r| {
+                        let mut bytes = Vec::new();
+                        r.read_to_end(&mut bytes).ok().map(|_| bytes)
+                    })??;
+                    Picture::from_bytes(bytes, name.rsplit('.').next()).map(Arc::new)
+                })
+                .clone()
+        };
+        let mut chart = |rid: &str| -> Option<Arc<Chart>> {
+            let rel = part_rels.as_ref()?.by_id(rid)?;
+            if rel.external || !rel.kind.ends_with("/chart") {
+                return None;
+            }
+            let name = rel.part(dir_of(&part));
+            let xml = archive.read_entry(&name)?;
+            let mut chart = crate::charts::read(&xml, accents)?;
+            // Its palette is in the colours part beside it.
+            if let Some(palette) = archive
+                .read_entry(&rels_part(&name))
+                .and_then(|x| Rels::parse(&x))
+                .and_then(|rels| {
+                    let rel = rels
+                        .all()
+                        .into_iter()
+                        .find(|r| !r.external && r.kind == COLORS_REL)?;
+                    archive.read_entry(&rel.part(dir_of(&name)))
+                })
+                .and_then(|x| axcel_core::chart::palette::read_colors_part(&x))
+            {
+                chart.palette = palette;
+            }
+            // And its style in the style part.
+            chart.style = archive
+                .read_entry(&rels_part(&name))
+                .and_then(|x| Rels::parse(&x))
+                .and_then(|rels| {
+                    let rel = rels
+                        .all()
+                        .into_iter()
+                        .find(|r| !r.external && r.kind == STYLE_REL)?;
+                    archive.read_entry(&rel.part(dir_of(&name)))
+                })
+                .and_then(|x| styles::style_id(&x));
+            Some(Arc::new(chart))
+        };
+        let drawings: Vec<LoadedDrawing> = doc
+            .children
+            .iter()
+            .map(|child| {
+                let (name, description, anchor, kind) = read_anchor(child, &mut image, &mut chart);
+                LoadedDrawing {
+                    name,
+                    description,
+                    anchor,
+                    kind,
+                    xml: Arc::from(child.xml.as_str()),
+                }
+            })
+            .collect();
+        if !drawings.is_empty() {
+            out.insert(sheet.name, drawings);
+        }
+    }
+    Some(out)
+}
+
+/// The directory a part is in.
+fn dir_of(part: &str) -> &str {
+    part.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// One top-level element of a drawing part. Whatever it is counts as a
+/// drawing, so that positions in the part and in the book agree.
+fn read_anchor(
+    child: &Child,
+    image: &mut dyn FnMut(&str) -> Option<Arc<Picture>>,
+    chart: &mut dyn FnMut(&str) -> Option<Arc<Chart>>,
+) -> (String, Option<String>, Anchor, DrawingKind) {
+    // Newer content comes wrapped with a fallback; its first choice has
+    // the anchor.
+    let element = if local(&child.name) == "AlternateContent" {
+        children(&child.xml)
+            .into_iter()
+            .find(|c| local(&c.name) == "Choice")
+            .and_then(|choice| children(&choice.xml).into_iter().next())
+    } else {
+        Some(child.clone())
+    };
+    let unknown = |what: &str| {
+        (
+            String::new(),
+            None,
+            Anchor::Absolute {
+                pos: (0, 0),
+                size: (0, 0),
+            },
+            DrawingKind::Other(what.into()),
+        )
+    };
+    let Some(element) = element else {
+        return unknown(local(&child.name));
+    };
+    let parts = children(&element.xml);
+    let find = |name: &str| parts.iter().find(|c| local(&c.name) == name);
+    let object = parts
+        .iter()
+        .find(|c| !matches!(local(&c.name), "from" | "to" | "ext" | "pos" | "clientData"));
+    let pair = |c: &Child, a: &str, b: &str| -> Option<(i64, i64)> {
+        let tag = Tag::parse(&c.xml)?;
+        Some((tag.get(a)?.parse().ok()?, tag.get(b)?.parse().ok()?))
+    };
+    // The size the object's own transform gives, when it gives one.
+    let own_size = object.and_then(|o| {
+        let at = o.xml.find("xfrm")?;
+        let rest = &o.xml[at..];
+        let ext = rest.find(":ext ").or_else(|| rest.find("<ext "))?;
+        let end = rest[ext..].find('>')?;
+        let tag = Tag::parse(&format!("<e {}", rest[ext..][..=end].split_once(' ')?.1))?;
+        let size: (i64, i64) = (tag.get("cx")?.parse().ok()?, tag.get("cy")?.parse().ok()?);
+        (size.0 > 0 && size.1 > 0).then_some(size)
+    });
+    let anchor = match local(&element.name) {
+        "twoCellAnchor" => find("from").zip(find("to")).map(|(from, to)| {
+            let follows = match Tag::parse(&element.xml)
+                .and_then(|t| t.get("editAs"))
+                .as_deref()
+            {
+                Some("oneCell") => Follows::Move,
+                Some("absolute") => Follows::Stay,
+                _ => Follows::MoveAndSize,
+            };
+            Anchor::TwoCell {
+                from: marker(from),
+                to: marker(to),
+                follows,
+                size: own_size,
+            }
+        }),
+        "oneCellAnchor" => find("from").zip(find("ext")).and_then(|(from, ext)| {
+            Some(Anchor::OneCell {
+                from: marker(from),
+                size: pair(ext, "cx", "cy")?,
+            })
+        }),
+        "absoluteAnchor" => find("pos").zip(find("ext")).and_then(|(pos, ext)| {
+            Some(Anchor::Absolute {
+                pos: pair(pos, "x", "y")?,
+                size: pair(ext, "cx", "cy")?,
+            })
+        }),
+        _ => None,
+    };
+    let (Some(anchor), Some(object)) = (anchor, object) else {
+        return unknown(local(&element.name));
+    };
+    // The object's name and alternative text are on its `cNvPr`.
+    let props = object.xml.find("cNvPr ").and_then(|at| {
+        let end = object.xml[at..].find('>')?;
+        Tag::parse(&format!("<{}", &object.xml[at..][..=end]))
+    });
+    let name = props
+        .as_ref()
+        .and_then(|t| t.get("name"))
+        .unwrap_or_default();
+    let description = props
+        .as_ref()
+        .and_then(|t| t.get("descr"))
+        .filter(|d| !d.is_empty());
+    let kind = match local(&object.name) {
+        "pic" => embedded(&object.xml)
+            .and_then(|rid| image(&rid))
+            .map_or_else(|| DrawingKind::Other("pic".into()), DrawingKind::Picture),
+        "graphicFrame" => relationship_ids(&object.xml)
+            .first()
+            .and_then(|rid| chart(rid))
+            .map_or_else(
+                || DrawingKind::Other("graphicFrame".into()),
+                DrawingKind::Chart,
+            ),
+        other => DrawingKind::Other(other.into()),
+    };
+    (name, description, anchor, kind)
+}
+
+/// The relationship id of the image a picture element embeds.
+fn embedded(pic: &str) -> Option<String> {
+    let at = pic.find("blip ")?;
+    let end = pic[at..].find('>')?;
+    let tag = Tag::parse(&format!("<{}", &pic[at..][..=end]))?;
+    tag.attrs
+        .iter()
+        .find(|(k, _)| k == "r:embed" || k.ends_with(":embed"))
+        .map(|(_, v)| v.clone())
+}
+
+fn marker(element: &Child) -> Marker {
+    let mut m = Marker::default();
+    for c in children(&element.xml) {
+        let value: i64 = split_element(&c.xml)
+            .and_then(|(_, inner)| inner.trim().parse().ok())
+            .unwrap_or(0);
+        match local(&c.name) {
+            "col" => m.col = value.max(0) as u32,
+            "colOff" => m.col_off = value,
+            "row" => m.row = value.max(0) as u32,
+            "rowOff" => m.row_off = value,
+            _ => {}
+        }
+    }
+    m
+}
+
+// ---- Writing -----------------------------------------------------------
+
+/// `package` with each sheet's drawings as the book has them. `original`
+/// is the file the book was loaded from, when the package was built on
+/// it, so that what the elements the book read refer to is in it;
+/// without it only pictures and charts, which the book holds whole, can
+/// be written. A copy of a sheet gets a drawing part of its own, with
+/// copies of the charts (and of what they refer to) of the part the
+/// original's drawings were read from.
+pub(crate) fn apply(
+    package: Vec<u8>,
+    book: &Book,
+    original: Option<&[u8]>,
+) -> Result<Vec<u8>, Error> {
+    let merged = original.is_some();
+    let sheets = book.sheet_ids();
+    // A book with no drawings written from scratch has none to place.
+    if !merged && sheets.iter().all(|&s| book.drawings(s).next().is_none()) {
+        return Ok(package);
+    }
+    let mut zip = ZipArchive::new(Cursor::new(&package[..])).map_err(zip_error)?;
+    let workbook = Doc::parse(&required(&mut zip, WORKBOOK)?).ok_or_else(|| malformed(WORKBOOK))?;
+    let rels =
+        Rels::parse(&required(&mut zip, WORKBOOK_RELS)?).ok_or_else(|| malformed(WORKBOOK_RELS))?;
+    let mut types = Types::parse(&required(&mut zip, CONTENT_TYPES)?)
+        .ok_or_else(|| malformed(CONTENT_TYPES))?;
+    let mut taken: HashSet<String> = (0..zip.len())
+        .filter_map(|i| Some(zip.by_index(i).ok()?.name().ok()?.into_owned()))
+        .collect();
+    let mut replaced: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut added: Vec<(String, Vec<u8>)> = Vec::new();
+    // Chart parts no anchor uses any more, with what only they refer to.
+    let mut removed: HashSet<String> = HashSet::new();
+    // Image parts written in this save, by the picture they hold.
+    let mut media: Vec<(Arc<Picture>, String)> = Vec::new();
+    // The original file, for the drawing parts copies of its sheets take
+    // their drawings from.
+    let mut copied_from = match original {
+        Some(bytes) if sheets.iter().any(|&s| is_copy(book, s)) => Some(Sources::open(bytes)?),
+        _ => None,
+    };
+
+    for (entry, &sheet) in sheet_entries(&workbook, &rels).iter().zip(&sheets) {
+        if !entry.kind.ends_with("/worksheet") {
+            continue;
+        }
+        let sheet_rels_name = rels_part(&entry.part);
+        let sheet_rels_xml = text(&mut zip, &sheet_rels_name);
+        let mut sheet_rels = match &sheet_rels_xml {
+            Some(xml) => Rels::parse(xml).ok_or_else(|| malformed(&sheet_rels_name))?,
+            None => Rels::empty(),
+        };
+        let existing = sheet_rels
+            .all()
+            .into_iter()
+            .find(|r| r.kind.ends_with("/drawing"))
+            .map(|r| r.part(dir_of(&entry.part)));
+        let original = match &existing {
+            Some(part) => {
+                Some(Doc::parse(&required(&mut zip, part)?).ok_or_else(|| malformed(part))?)
+            }
+            None => None,
+        };
+        // A copy's drawings were read from the part of the sheet it was
+        // copied from, which its elements' relationships are in.
+        let copy_of = match (&existing, &mut copied_from) {
+            (None, Some(sources)) if is_copy(book, sheet) => book
+                .drawings_file_sheet(sheet)
+                .and_then(|id| sources.drawing_part(id)),
+            _ => None,
+        };
+        let copies = |drawing: &Drawing| {
+            copy_of.as_ref().is_some_and(|from| {
+                drawing.source.as_ref().is_some_and(|(xml, _)| {
+                    relationship_ids(xml)
+                        .iter()
+                        .all(|id| from.rels.by_id(id).is_some())
+                })
+            })
+        };
+        if original.is_none() && !book.drawings(sheet).any(|d| is_whole(d) || copies(d)) {
+            continue;
+        }
+        let part = existing.clone().unwrap_or_else(|| {
+            (1..)
+                .map(|n| format!("xl/drawings/drawing{n}.xml"))
+                .find(|name| !taken.contains(name))
+                .expect("some number is free")
+        });
+        let part_rels_name = rels_part(&part);
+        // Before anything a copy brings along is named.
+        taken.insert(part.clone());
+        taken.insert(part_rels_name.clone());
+        let part_rels_xml = text(&mut zip, &part_rels_name);
+        let mut part_rels = match &part_rels_xml {
+            Some(xml) => Rels::parse(xml).ok_or_else(|| malformed(&part_rels_name))?,
+            None => Rels::empty(),
+        };
+        // New objects are numbered after the ones kept.
+        let mut next_shape_id = book
+            .drawings(sheet)
+            .filter_map(|d| d.source.as_ref())
+            .flat_map(|(xml, _)| shape_ids(xml))
+            .max()
+            .unwrap_or(1)
+            + 1;
+
+        // A chart whose ranges moved has them written into its part,
+        // whether or not the chart itself moved.
+        if merged && original.is_some() {
+            for drawing in book.drawings(sheet) {
+                let (DrawingKind::Chart(chart), Some((xml, _))) = (&drawing.kind, &drawing.source)
+                else {
+                    continue;
+                };
+                let Some(chart_part) = relationship_ids(xml)
+                    .first()
+                    .and_then(|rid| part_rels.by_id(rid))
+                    .filter(|rel| !rel.external && rel.kind.ends_with("/chart"))
+                    .map(|rel| rel.part(dir_of(&part)))
+                else {
+                    continue;
+                };
+                let palette = file_palette(&mut zip, &chart_part);
+                let style = file_style(&mut zip, &chart_part);
+                if let Some(new) = text(&mut zip, &chart_part).and_then(|xml| {
+                    super::chart_parts::patched(&xml, chart, book, sheet, palette, style)
+                }) {
+                    replaced.insert(chart_part.clone(), new.into_bytes());
+                }
+                let mut out = Out {
+                    replaced: &mut replaced,
+                    added: &mut added,
+                    taken: &mut taken,
+                    types: &mut types,
+                };
+                write_styles(&mut zip, &chart_part, chart, &mut out);
+            }
+        }
+        // A copy takes what its elements refer to along under the same
+        // relationship ids: images shared, charts and the rest copied,
+        // each chart's ranges as the copy has them.
+        if let (Some(from), Some(sources)) = (&copy_of, &mut copied_from) {
+            let mut copied: HashMap<String, String> = HashMap::new();
+            for drawing in book.drawings(sheet).filter(|d| copies(d)) {
+                let Some((xml, _)) = &drawing.source else {
+                    continue;
+                };
+                for rid in relationship_ids(xml) {
+                    let Some(rel) = from.rels.by_id(&rid) else {
+                        continue;
+                    };
+                    if part_rels.by_id(&rid).is_some() {
+                        continue;
+                    }
+                    if rel.external {
+                        part_rels.add_external(&rid, &rel.kind, &rel.target);
+                        continue;
+                    }
+                    let target = rel.part(dir_of(&from.part));
+                    let name = sources.copy_part(
+                        &target,
+                        &mut copied,
+                        &mut taken,
+                        &mut types,
+                        &mut added,
+                    )?;
+                    if let DrawingKind::Chart(chart) = &drawing.kind
+                        && rel.kind.ends_with("/chart")
+                        && let Some((_, bytes)) = added.iter_mut().find(|(n, _)| *n == name)
+                        && let Some(new) = super::chart_parts::patched(
+                            &String::from_utf8_lossy(bytes),
+                            chart,
+                            book,
+                            sheet,
+                            chart.palette,
+                            chart.style,
+                        )
+                    {
+                        *bytes = new.into_bytes();
+                    }
+                    part_rels.add(&rid, &rel.kind, &relative(dir_of(&part), &name));
+                }
+            }
+        }
+        // An element the book read can go back if the part still has
+        // every relationship it names.
+        let bound: HashSet<String> = part_rels.all().into_iter().map(|r| r.id).collect();
+        let keeps = |drawing: &Drawing| {
+            drawing.source.as_ref().is_some_and(|(xml, _)| {
+                merged
+                    && (original.is_some() || copies(drawing))
+                    && relationship_ids(xml).iter().all(|id| bound.contains(id))
+            })
+        };
+        // Chart parts the kept elements use, which a new chart cannot.
+        let mut claimed: HashSet<String> = book
+            .drawings(sheet)
+            .filter(|d| keeps(d))
+            .filter_map(|d| d.source.as_ref())
+            .flat_map(|(xml, _)| relationship_ids(xml))
+            .collect();
+        let mut anchors: Vec<Child> = Vec::new();
+        for drawing in book.drawings(sheet) {
+            if let Some((xml, was)) = &drawing.source
+                && keeps(drawing)
+            {
+                anchors.push(Child {
+                    name: Tag::parse(xml).map(|t| t.name).unwrap_or_default(),
+                    xml: if *was == drawing.anchor {
+                        xml.to_string()
+                    } else {
+                        moved(xml, &drawing.anchor)
+                    },
+                });
+                continue;
+            }
+            if let DrawingKind::Chart(chart) = &drawing.kind {
+                let Some(xml) = super::chart_parts::part(chart, book, sheet) else {
+                    continue;
+                };
+                // An earlier save of this very chart may have left its part,
+                // the data in its caches perhaps since changed.
+                let held = part_rels.all().into_iter().find(|r| {
+                    r.kind == CHART_REL
+                        && !r.external
+                        && !claimed.contains(&r.id)
+                        && text(&mut zip, &r.part(dir_of(&part)))
+                            .is_some_and(|x| without_caches(&x) == without_caches(&xml))
+                });
+                let rid = match held {
+                    Some(rel) => {
+                        let name = rel.part(dir_of(&part));
+                        if text(&mut zip, &name).as_deref() != Some(xml.as_str()) {
+                            replaced.insert(name.clone(), xml.into_bytes());
+                        }
+                        let mut out = Out {
+                            replaced: &mut replaced,
+                            added: &mut added,
+                            taken: &mut taken,
+                            types: &mut types,
+                        };
+                        write_styles(&mut zip, &name, chart, &mut out);
+                        rel.id
+                    }
+                    None => {
+                        let name = (1..)
+                            .map(|n| format!("xl/charts/chart{n}.xml"))
+                            .find(|name| !taken.contains(name))
+                            .expect("some number is free");
+                        taken.insert(name.clone());
+                        types.add_override(&name, CHART_TYPE);
+                        let target =
+                            format!("../charts/{}", name.rsplit('/').next().unwrap_or(&name));
+                        added.push((name.clone(), xml.into_bytes()));
+                        let mut out = Out {
+                            replaced: &mut replaced,
+                            added: &mut added,
+                            taken: &mut taken,
+                            types: &mut types,
+                        };
+                        write_styles(&mut zip, &name, chart, &mut out);
+                        let rid = part_rels.fresh_id();
+                        part_rels.add(&rid, CHART_REL, &target);
+                        rid
+                    }
+                };
+                claimed.insert(rid.clone());
+                anchors.push(Child {
+                    name: "xdr:twoCellAnchor".to_owned(),
+                    xml: frame_xml(drawing, &rid, next_shape_id),
+                });
+                next_shape_id += 1;
+                continue;
+            }
+            let DrawingKind::Picture(picture) = &drawing.kind else {
+                continue;
+            };
+            // The image may be in the package already: written by this
+            // save, or by an earlier one for this very picture.
+            let held = part_rels.all().into_iter().find(|r| {
+                r.kind == IMAGE_REL
+                    && !r.external
+                    && bytes_of(&mut zip, &r.part(dir_of(&part)))
+                        .is_ok_and(|bytes| bytes[..] == picture.bytes[..])
+            });
+            let rid = if let Some(rel) = held {
+                rel.id
+            } else {
+                let name = match media.iter().find(|(p, _)| p == picture) {
+                    Some((_, name)) => name.clone(),
+                    None => {
+                        let extension = picture.format.extension();
+                        // A number no image has, whatever its extension.
+                        let name = (1..)
+                            .find(|n| {
+                                let stem = format!("xl/media/image{n}.");
+                                !taken.iter().any(|t| t.starts_with(&stem))
+                            })
+                            .map(|n| format!("xl/media/image{n}.{extension}"))
+                            .expect("some number is free");
+                        taken.insert(name.clone());
+                        if types.type_of(&name).is_none() {
+                            types.add_default(extension, picture.format.mime());
+                        }
+                        added.push((name.clone(), picture.bytes.to_vec()));
+                        media.push((picture.clone(), name.clone()));
+                        name
+                    }
+                };
+                let target = format!("../media/{}", name.rsplit('/').next().unwrap_or(&name));
+                match part_rels
+                    .all()
+                    .into_iter()
+                    .find(|r| r.kind == IMAGE_REL && r.target == target)
+                {
+                    Some(rel) => rel.id,
+                    None => {
+                        let rid = part_rels.fresh_id();
+                        part_rels.add(&rid, IMAGE_REL, &target);
+                        rid
+                    }
+                }
+            };
+            anchors.push(Child {
+                name: "xdr:twoCellAnchor".to_owned(),
+                xml: picture_xml(drawing, &rid, next_shape_id),
+            });
+            next_shape_id += 1;
+        }
+
+        let doc = match original.or_else(|| copy_of.as_ref().map(|from| from.doc.clone())) {
+            Some(mut doc) if copy_of.is_some() => {
+                doc.children = anchors;
+                doc
+            }
+            Some(mut doc) => {
+                // Nothing moved, came or went: the part stays as it is.
+                if doc.children.len() == anchors.len()
+                    && doc
+                        .children
+                        .iter()
+                        .zip(&anchors)
+                        .all(|(a, b)| a.xml == b.xml)
+                {
+                    continue;
+                }
+                doc.children = anchors;
+                doc
+            }
+            None => Doc {
+                prolog: "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                    .to_owned(),
+                root: Tag {
+                    name: "xdr:wsDr".to_owned(),
+                    attrs: vec![
+                        ("xmlns:xdr".to_owned(), XDR_NS.to_owned()),
+                        ("xmlns:a".to_owned(), A_NS.to_owned()),
+                    ],
+                },
+                children: anchors,
+            },
+        };
+        // A chart part no anchor names goes: the part an earlier save wrote
+        // for a new chart since changed (written afresh above), or the part
+        // of a chart deleted from the sheet.
+        let used: HashSet<String> = doc
+            .children
+            .iter()
+            .flat_map(|c| relationship_ids(&c.xml))
+            .collect();
+        let unused = |r: &super::Rel| r.kind == CHART_REL && !r.external && !used.contains(&r.id);
+        for rel in part_rels.all().into_iter().filter(|r| unused(r)) {
+            removed.insert(rel.part(dir_of(&part)));
+        }
+        part_rels.remove(unused);
+        put(
+            &mut replaced,
+            &mut added,
+            &part,
+            doc.to_xml(),
+            existing.is_some(),
+        );
+        let rels_xml = part_rels.to_xml();
+        if part_rels_xml.is_some() || !part_rels.all().is_empty() {
+            put(
+                &mut replaced,
+                &mut added,
+                &part_rels_name,
+                rels_xml,
+                part_rels_xml.is_some(),
+            );
+        }
+        if existing.is_none() {
+            // Bind the new part in: a relationship, a content type and the
+            // sheet's `<drawing>` element in its place.
+            types.add_override(&part, DRAWING_TYPE);
+            let rid = sheet_rels.fresh_id();
+            sheet_rels.add(
+                &rid,
+                DRAWING_REL,
+                &format!("../drawings/{}", part.rsplit('/').next().unwrap_or(&part)),
+            );
+            put(
+                &mut replaced,
+                &mut added,
+                &sheet_rels_name,
+                sheet_rels.to_xml(),
+                sheet_rels_xml.is_some(),
+            );
+            let sheet_xml = required(&mut zip, &entry.part)?;
+            let mut sheet_doc = Doc::parse(&sheet_xml).ok_or_else(|| malformed(&entry.part))?;
+            let order = |name: &str| WORKSHEET_ORDER.iter().position(|n| *n == local(name));
+            let place = order("drawing");
+            let at = sheet_doc
+                .children
+                .iter()
+                .position(|c| order(&c.name) > place)
+                .unwrap_or(sheet_doc.children.len());
+            let prefix = sheet_doc
+                .root
+                .attrs
+                .iter()
+                .find(|(k, v)| k.starts_with("xmlns:") && v == R_NS)
+                .map(|(k, _)| k["xmlns:".len()..].to_owned());
+            let xml = match prefix {
+                Some(prefix) => format!(r#"<drawing {prefix}:id="{rid}"/>"#),
+                None => format!(r#"<drawing xmlns:r="{R_NS}" r:id="{rid}"/>"#),
+            };
+            sheet_doc.children.insert(
+                at,
+                Child {
+                    name: "drawing".to_owned(),
+                    xml,
+                },
+            );
+            replaced.insert(entry.part.clone(), sheet_doc.to_xml().into_bytes());
+        }
+    }
+    if replaced.is_empty() && added.is_empty() {
+        return Ok(package);
+    }
+    let removed = with_dependents(&mut zip, removed, &taken, &replaced);
+    for name in &removed {
+        types.remove_part(name);
+        replaced.remove(name);
+    }
+    replaced.insert(CONTENT_TYPES.to_owned(), types.to_xml().into_bytes());
+    rewrite_zip(&mut zip, replaced, &removed, added)
+}
+
+/// `parts` with their relationships parts and the parts those name (a
+/// chart's style and colours, its shapes, its embedded workbook), followed
+/// as far as they go, short of any part some other relationship in the
+/// package still names. `replaced` holds relationships parts as this save
+/// rewrites them.
+fn with_dependents(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    parts: HashSet<String>,
+    names: &HashSet<String>,
+    replaced: &HashMap<String, Vec<u8>>,
+) -> HashSet<String> {
+    // What a relationships part names, read as this save leaves it.
+    let mut targets = |rels: &str| -> Vec<String> {
+        let xml = match replaced.get(rels) {
+            Some(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+            None => text(zip, rels),
+        };
+        let base = rels
+            .strip_suffix(".rels")
+            .and_then(|r| r.rsplit_once("/_rels/"))
+            .map(|(dir, _)| dir.to_owned())
+            .unwrap_or_default();
+        xml.as_deref()
+            .and_then(Rels::parse)
+            .map(|r| {
+                r.all()
+                    .into_iter()
+                    .filter(|rel| !rel.external)
+                    .map(|rel| rel.part(&base))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut gone = HashSet::new();
+    let mut queue: Vec<String> = parts.into_iter().collect();
+    while let Some(part) = queue.pop() {
+        if !gone.insert(part.clone()) {
+            continue;
+        }
+        let rels = rels_part(&part);
+        if names.contains(&rels) {
+            gone.insert(rels.clone());
+            queue.extend(targets(&rels));
+        }
+    }
+    // Keep whatever a relationship outside the removed parts still names.
+    let all_rels: Vec<String> = names
+        .iter()
+        .filter(|n| n.ends_with(".rels") && !gone.contains(*n))
+        .cloned()
+        .collect();
+    let still: HashSet<String> = all_rels.iter().flat_map(|r| targets(r)).collect();
+    gone.retain(|p| !still.contains(p));
+    // A kept part keeps its relationships.
+    let kept_rels: Vec<String> = gone
+        .iter()
+        .filter(|p| {
+            p.strip_suffix(".rels")
+                .and_then(|r| r.rsplit_once("/_rels/"))
+                .is_some_and(|(dir, name)| !gone.contains(&format!("{dir}/{name}")))
+        })
+        .cloned()
+        .collect();
+    for rels in kept_rels {
+        gone.remove(&rels);
+    }
+    gone
+}
+
+/// Whether a sheet is a copy whose drawings were read from another
+/// sheet's drawing part in the file.
+fn is_copy(book: &Book, sheet: axcel_core::SheetId) -> bool {
+    book.file_sheet_id(sheet).is_none() && book.drawings_file_sheet(sheet).is_some()
+}
+
+/// The file a book was loaded from, read for the drawing parts its sheets
+/// had, which copies of those sheets take their drawings from.
+struct Sources<'a> {
+    zip: Zip<'a>,
+    types: Types,
+    /// Each worksheet's part, by `sheetId`.
+    sheets: HashMap<u32, String>,
+}
+
+/// A sheet's drawing part in the file, with its relationships.
+struct DrawingPart {
+    part: String,
+    doc: Doc,
+    rels: Rels,
+}
+
+impl<'a> Sources<'a> {
+    fn open(bytes: &'a [u8]) -> Result<Self, Error> {
+        let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(zip_error)?;
+        let workbook =
+            Doc::parse(&required(&mut zip, WORKBOOK)?).ok_or_else(|| malformed(WORKBOOK))?;
+        let rels = Rels::parse(&required(&mut zip, WORKBOOK_RELS)?)
+            .ok_or_else(|| malformed(WORKBOOK_RELS))?;
+        let types = Types::parse(&required(&mut zip, CONTENT_TYPES)?)
+            .ok_or_else(|| malformed(CONTENT_TYPES))?;
+        let sheets = sheet_entries(&workbook, &rels)
+            .into_iter()
+            .filter(|s| s.kind.ends_with("/worksheet"))
+            .map(|s| (s.sheet_id, s.part))
+            .collect();
+        Ok(Self { zip, types, sheets })
+    }
+
+    /// The drawing part of the sheet the file gave `sheet_id`, if it has
+    /// one that can be read.
+    fn drawing_part(&mut self, sheet_id: u32) -> Option<DrawingPart> {
+        let sheet = self.sheets.get(&sheet_id)?;
+        let part = Rels::parse(&text(&mut self.zip, &rels_part(sheet))?)?
+            .all()
+            .into_iter()
+            .find(|r| r.kind.ends_with("/drawing") && !r.external)?
+            .part(dir_of(sheet));
+        let doc = Doc::parse(&text(&mut self.zip, &part)?)?;
+        let rels = match text(&mut self.zip, &rels_part(&part)) {
+            Some(xml) => Rels::parse(&xml)?,
+            None => Rels::empty(),
+        };
+        Some(DrawingPart { part, doc, rels })
+    }
+
+    /// Copies `part` of the file into the package under a name not
+    /// `taken`, with what it refers to in turn, and returns the copy's
+    /// name. An image is not copied: the copy shows the one there is, as
+    /// Excel's copies do. `copied` holds what this copy has copied
+    /// already, by the original's name.
+    fn copy_part(
+        &mut self,
+        part: &str,
+        copied: &mut HashMap<String, String>,
+        taken: &mut HashSet<String>,
+        types: &mut Types,
+        added: &mut Vec<(String, Vec<u8>)>,
+    ) -> Result<String, Error> {
+        if part.starts_with("xl/media/") {
+            return Ok(part.to_owned());
+        }
+        if let Some(name) = copied.get(part) {
+            return Ok(name.clone());
+        }
+        let name = fresh_part(part, taken);
+        taken.insert(name.clone());
+        copied.insert(part.to_owned(), name.clone());
+        let bytes = bytes_of(&mut self.zip, part)?;
+        match self.types.override_of(part) {
+            Some(content_type) => types.add_override(&name, &content_type),
+            None => {
+                if let Some(extension) = name.rsplit('.').next()
+                    && types.type_of(&name).is_none()
+                    && let Some(content_type) = self.types.type_of(part)
+                {
+                    types.add_default(extension, &content_type);
+                }
+            }
+        }
+        let rels_name = rels_part(part);
+        if let Some(xml) = text(&mut self.zip, &rels_name) {
+            let mut rels = Rels::parse(&xml).ok_or_else(|| malformed(&rels_name))?;
+            for child in &mut rels.doc.children {
+                let Some((mut tag, inner)) = split_element(&child.xml) else {
+                    continue;
+                };
+                if tag.get("TargetMode").as_deref() == Some("External") {
+                    continue;
+                }
+                let Some(target) = tag.get("Target") else {
+                    continue;
+                };
+                let to = resolve(dir_of(part), &target);
+                let new = self.copy_part(&to, copied, taken, types, added)?;
+                if new != to {
+                    tag.set("Target", escape(&relative(dir_of(&name), &new)));
+                    child.xml = tag.to_xml(inner);
+                }
+            }
+            taken.insert(rels_part(&name));
+            added.push((rels_part(&name), rels.to_xml().into_bytes()));
+        }
+        added.push((name.clone(), bytes));
+        Ok(name)
+    }
+}
+
+/// The target a relationship from a part in `dir` gives `part`.
+fn relative(dir: &str, part: &str) -> String {
+    let from: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    let to: Vec<&str> = part.split('/').filter(|s| !s.is_empty()).collect();
+    let common = from
+        .iter()
+        .zip(&to)
+        .take_while(|(a, b)| a == b)
+        .count()
+        .min(to.len().saturating_sub(1));
+    let mut out: Vec<&str> = vec![".."; from.len() - common];
+    out.extend(&to[common..]);
+    out.join("/")
+}
+
+/// A chart part with the values it caches beside each formula left out.
+fn without_caches(xml: &str) -> String {
+    let mut out = xml.to_owned();
+    for name in ["c:strCache", "c:numCache"] {
+        let (open, close) = (format!("<{name}>"), format!("</{name}>"));
+        while let Some(start) = out.find(&open) {
+            let Some(end) = out[start..].find(&close).map(|e| start + e + close.len()) else {
+                break;
+            };
+            out.replace_range(start..end, "");
+        }
+    }
+    out
+}
+
+/// Whether the book holds all of a drawing, so that it can be written
+/// without the file it came from: a picture or a chart.
+fn is_whole(drawing: &Drawing) -> bool {
+    matches!(
+        drawing.kind,
+        DrawingKind::Picture(_) | DrawingKind::Chart(_)
+    )
+}
+
+/// Files `xml` as the new content of `name`: replacing the entry the
+/// package has, or as a new one.
+/// Where a save puts the parts it changes and adds.
+struct Out<'a> {
+    replaced: &'a mut HashMap<String, Vec<u8>>,
+    added: &'a mut Vec<(String, Vec<u8>)>,
+    taken: &'a mut HashSet<String>,
+    types: &'a mut Types,
+}
+
+/// The palette the colours part beside chart part `chart_part` names,
+/// or the default when it has none.
+fn file_palette(zip: &mut Zip<'_>, chart_part: &str) -> u32 {
+    use axcel_core::chart::palette as p;
+    text(zip, &rels_part(chart_part))
+        .as_deref()
+        .and_then(Rels::parse)
+        .and_then(|rels| {
+            let rel = rels
+                .all()
+                .into_iter()
+                .find(|r| !r.external && r.kind == COLORS_REL)?;
+            text(zip, &rel.part(dir_of(chart_part)))
+        })
+        .and_then(|x| p::read_colors_part(&x))
+        .unwrap_or(p::DEFAULT_PALETTE)
+}
+
+/// The style the style part beside chart part `chart_part` names.
+fn file_style(zip: &mut Zip<'_>, chart_part: &str) -> Option<u32> {
+    let rels = Rels::parse(&text(zip, &rels_part(chart_part))?)?;
+    let rel = rels
+        .all()
+        .into_iter()
+        .find(|r| !r.external && r.kind == STYLE_REL)?;
+    styles::style_id(&text(zip, &rel.part(dir_of(chart_part)))?)
+}
+
+/// Gives the chart part `chart_part` the colours part of `chart`'s
+/// palette and, when axcel wrote it in a style, the style part, as Excel
+/// writes them beside every chart.
+fn write_styles(zip: &mut Zip<'_>, chart_part: &str, chart: &Chart, out: &mut Out<'_>) {
+    let style = chart
+        .style
+        .filter(|id| styles::has_style(chart, *id))
+        .and_then(|id| Some((id, styles::style_part(id)?)));
+    write_palette(zip, chart_part, chart.palette, style.is_some(), out);
+    let Some((id, part)) = style else {
+        return;
+    };
+    let rels_name = rels_part(chart_part);
+    let rels_xml = out
+        .replaced
+        .get(&rels_name)
+        .or_else(|| {
+            out.added
+                .iter()
+                .find(|(n, _)| *n == rels_name)
+                .map(|(_, b)| b)
+        })
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .or_else(|| text(zip, &rels_name));
+    let mut rels = rels_xml
+        .as_deref()
+        .and_then(Rels::parse)
+        .unwrap_or_else(Rels::empty);
+    if let Some(rel) = rels
+        .all()
+        .into_iter()
+        .find(|r| !r.external && r.kind == STYLE_REL)
+    {
+        let name = rel.part(dir_of(chart_part));
+        if text(zip, &name).as_deref().and_then(styles::style_id) != Some(id) {
+            out.replaced.insert(name, part.as_bytes().to_vec());
+        }
+        return;
+    }
+    let name = (1..)
+        .map(|n| format!("xl/charts/style{n}.xml"))
+        .find(|name| !out.taken.contains(name))
+        .expect("some number is free");
+    out.taken.insert(name.clone());
+    out.types.add_override(&name, STYLE_TYPE);
+    let rid = rels.fresh_id();
+    rels.add(&rid, STYLE_REL, name.rsplit('/').next().unwrap_or(&name));
+    out.added.push((name, part.as_bytes().to_vec()));
+    let xml = rels.to_xml();
+    match out.added.iter_mut().find(|(n, _)| *n == rels_name) {
+        Some((_, bytes)) => *bytes = xml.into_bytes(),
+        None => put(out.replaced, out.added, &rels_name, xml, rels_xml.is_some()),
+    }
+}
+
+/// Gives the chart part `chart_part` the colours part of `palette`, as
+/// Excel's Change Colors writes it: the one it has rewritten when it
+/// names another palette, or a new one beside it when it has none and the
+/// palette is not the default (a chart without one takes that) or the
+/// chart has a style part (`always`), which Excel writes it beside.
+fn write_palette(
+    zip: &mut Zip<'_>,
+    chart_part: &str,
+    palette: u32,
+    always: bool,
+    out: &mut Out<'_>,
+) {
+    use axcel_core::chart::palette as p;
+    let rels_name = rels_part(chart_part);
+    let rels_xml = out
+        .replaced
+        .get(&rels_name)
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .or_else(|| text(zip, &rels_name));
+    let mut rels = rels_xml
+        .as_deref()
+        .and_then(Rels::parse)
+        .unwrap_or_else(Rels::empty);
+    let colors = rels
+        .all()
+        .into_iter()
+        .find(|r| !r.external && r.kind == COLORS_REL);
+    if let Some(rel) = colors {
+        let name = rel.part(dir_of(chart_part));
+        let had = text(zip, &name).and_then(|x| p::read_colors_part(&x));
+        if had.unwrap_or(p::DEFAULT_PALETTE) != palette {
+            out.replaced
+                .insert(name, p::colors_part(palette).into_bytes());
+        }
+        return;
+    }
+    if palette == p::DEFAULT_PALETTE && !always {
+        return;
+    }
+    let name = (1..)
+        .map(|n| format!("xl/charts/colors{n}.xml"))
+        .find(|name| !out.taken.contains(name))
+        .expect("some number is free");
+    out.taken.insert(name.clone());
+    out.types.add_override(&name, COLORS_TYPE);
+    let rid = rels.fresh_id();
+    rels.add(&rid, COLORS_REL, name.rsplit('/').next().unwrap_or(&name));
+    out.added.push((name, p::colors_part(palette).into_bytes()));
+    put(
+        out.replaced,
+        out.added,
+        &rels_name,
+        rels.to_xml(),
+        rels_xml.is_some(),
+    );
+}
+
+fn put(
+    replaced: &mut HashMap<String, Vec<u8>>,
+    added: &mut Vec<(String, Vec<u8>)>,
+    name: &str,
+    xml: String,
+    exists: bool,
+) {
+    if exists {
+        replaced.insert(name.to_owned(), xml.into_bytes());
+    } else {
+        added.push((name.to_owned(), xml.into_bytes()));
+    }
+}
+
+/// The relationship ids an element names (`r:embed`, `r:id`, `r:link`...).
+fn relationship_ids(xml: &str) -> Vec<String> {
+    xml.match_indices("=\"")
+        .filter_map(|(at, _)| {
+            let key = xml[..at].rsplit([' ', '<']).next()?;
+            if !key.starts_with("r:") {
+                return None;
+            }
+            let value = &xml[at + 2..];
+            Some(value[..value.find('"')?].to_owned())
+        })
+        .collect()
+}
+
+/// The ids the non-visual properties in `xml` give their objects.
+fn shape_ids(xml: &str) -> Vec<u32> {
+    xml.match_indices("cNvPr ")
+        .filter_map(|(at, _)| {
+            let end = xml[at..].find('>')?;
+            Tag::parse(&format!("<{}", &xml[at..][..=end]))?
+                .get("id")?
+                .parse()
+                .ok()
+        })
+        .collect()
+}
+
+fn marker_xml(prefix: &str, m: Marker) -> String {
+    format!(
+        "<{prefix}col>{}</{prefix}col><{prefix}colOff>{}</{prefix}colOff>\
+         <{prefix}row>{}</{prefix}row><{prefix}rowOff>{}</{prefix}rowOff>",
+        m.col, m.col_off, m.row, m.row_off
+    )
+}
+
+/// An anchor element as written, moved to `anchor`: every `from` and `to`
+/// in it (a wrapped anchor has them in its choice and in its fallback),
+/// and the extent or position an anchor without corners has.
+fn moved(xml: &str, anchor: &Anchor) -> String {
+    let mut out = xml.to_owned();
+    // The prefix the element's names carry, e.g. `xdr:`.
+    let prefixes: Vec<String> = {
+        let mut found = Vec::new();
+        for (at, _) in xml.match_indices("from>") {
+            let start = xml[..at].rfind('<').map_or(at, |s| s + 1);
+            let prefix = xml[start..at].trim_start_matches('/').to_owned();
+            if !found.contains(&prefix) && (prefix.is_empty() || prefix.ends_with(':')) {
+                found.push(prefix);
+            }
+        }
+        if found.is_empty() {
+            found.push(
+                Tag::parse(xml)
+                    .and_then(|t| t.name.rsplit_once(':').map(|(p, _)| format!("{p}:")))
+                    .unwrap_or_default(),
+            );
+        }
+        found
+    };
+    let set_inner = |out: &mut String, name: &str, inner: &dyn Fn(&str) -> String| {
+        for prefix in &prefixes {
+            let (open, close) = (format!("<{prefix}{name}>"), format!("</{prefix}{name}>"));
+            let mut from = 0;
+            while let Some(start) = out[from..].find(&open).map(|s| from + s + open.len()) {
+                let Some(end) = out[start..].find(&close).map(|e| start + e) else {
+                    break;
+                };
+                let new = inner(prefix);
+                out.replace_range(start..end, &new);
+                from = start + new.len() + close.len();
+            }
+        }
+    };
+    // Sets two attributes on each empty `name` element directly inside
+    // the anchor (not the `a:ext` deeper in the object).
+    let set_pair = |out: &mut String, name: &str, keys: (&str, &str), values: (i64, i64)| {
+        for prefix in &prefixes {
+            let open = format!("<{prefix}{name} ");
+            let mut from = 0;
+            while let Some(start) = out[from..].find(&open).map(|s| from + s) {
+                let Some(end) = out[start..].find('>').map(|e| start + e + 1) else {
+                    break;
+                };
+                let new = match Tag::parse(&out[start..end]) {
+                    Some(mut tag) => {
+                        tag.set(keys.0, values.0.to_string());
+                        tag.set(keys.1, values.1.to_string());
+                        tag.to_xml("")
+                    }
+                    None => out[start..end].to_owned(),
+                };
+                out.replace_range(start..end, &new);
+                from = start + new.len();
+            }
+        }
+    };
+    match anchor {
+        Anchor::TwoCell { from, to, size, .. } => {
+            set_inner(&mut out, "from", &|p| marker_xml(p, *from));
+            set_inner(&mut out, "to", &|p| marker_xml(p, *to));
+            if let Some(size) = size {
+                out = with_own_size(&out, *size);
+            }
+        }
+        Anchor::OneCell { from, size } => {
+            set_inner(&mut out, "from", &|p| marker_xml(p, *from));
+            set_pair(&mut out, "ext", ("cx", "cy"), *size);
+            out = with_own_size(&out, *size);
+        }
+        Anchor::Absolute { pos, size } => {
+            set_pair(&mut out, "pos", ("x", "y"), *pos);
+            set_pair(&mut out, "ext", ("cx", "cy"), *size);
+            out = with_own_size(&out, *size);
+        }
+    }
+    out
+}
+
+/// `xml` with the extent of each object transform that gives one set to
+/// `size`. A transform with no extent (a chart's frame has zeros) is left.
+fn with_own_size(xml: &str, size: (i64, i64)) -> String {
+    let mut out = xml.to_owned();
+    let mut from = 0;
+    while let Some(xfrm) = out[from..].find("xfrm").map(|s| from + s) {
+        let Some(ext) = out[xfrm..].find(":ext ").map(|s| xfrm + s) else {
+            break;
+        };
+        let (Some(start), Some(end)) = (
+            out[..ext].rfind('<'),
+            out[ext..].find('>').map(|e| ext + e + 1),
+        ) else {
+            break;
+        };
+        from = end;
+        if let Some(mut tag) = Tag::parse(&out[start..end])
+            && tag.get("cx").is_some_and(|v| v != "0")
+        {
+            tag.set("cx", size.0.to_string());
+            tag.set("cy", size.1.to_string());
+            let new = tag.to_xml("");
+            out.replace_range(start..end, &new);
+            from = start + new.len();
+        }
+    }
+    out
+}
+
+/// The start of a new anchor element, its corners or place and size,
+/// its end, and the size it gives the object.
+fn anchor_parts(drawing: &Drawing) -> (String, String, &'static str, (i64, i64)) {
+    match drawing.anchor {
+        Anchor::TwoCell {
+            from,
+            to,
+            follows,
+            size,
+        } => {
+            let edit_as = match follows {
+                Follows::MoveAndSize => "twoCell",
+                Follows::Move => "oneCell",
+                Follows::Stay => "absolute",
+            };
+            (
+                format!(
+                    r#"<xdr:twoCellAnchor xmlns:xdr="{XDR_NS}" xmlns:a="{A_NS}" editAs="{edit_as}">"#
+                ),
+                format!(
+                    "<xdr:from>{}</xdr:from><xdr:to>{}</xdr:to>",
+                    marker_xml("xdr:", from),
+                    marker_xml("xdr:", to)
+                ),
+                "</xdr:twoCellAnchor>",
+                size.unwrap_or((0, 0)),
+            )
+        }
+        Anchor::OneCell { from, size } => (
+            format!(r#"<xdr:oneCellAnchor xmlns:xdr="{XDR_NS}" xmlns:a="{A_NS}">"#),
+            format!(
+                r#"<xdr:from>{}</xdr:from><xdr:ext cx="{}" cy="{}"/>"#,
+                marker_xml("xdr:", from),
+                size.0,
+                size.1
+            ),
+            "</xdr:oneCellAnchor>",
+            size,
+        ),
+        Anchor::Absolute { pos, size } => (
+            format!(r#"<xdr:absoluteAnchor xmlns:xdr="{XDR_NS}" xmlns:a="{A_NS}">"#),
+            format!(
+                r#"<xdr:pos x="{}" y="{}"/><xdr:ext cx="{}" cy="{}"/>"#,
+                pos.0, pos.1, size.0, size.1
+            ),
+            "</xdr:absoluteAnchor>",
+            size,
+        ),
+    }
+}
+
+/// The name and alternative text attributes of a new object's `cNvPr`.
+fn names(drawing: &Drawing) -> String {
+    let description = drawing
+        .description
+        .as_deref()
+        .map(|d| format!(r#" descr="{}""#, escape(d)))
+        .unwrap_or_default();
+    format!(r#"name="{}"{description}"#, escape(&drawing.name))
+}
+
+/// The anchor element of a chart made in axcel: a frame showing the
+/// chart part that `rid` names.
+fn frame_xml(drawing: &Drawing, rid: &str, shape_id: u32) -> String {
+    let (open, corners, close, _) = anchor_parts(drawing);
+    let chart_ns = super::chart_parts::CHART_NS;
+    format!(
+        r#"{open}{corners}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{shape_id}" {names}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="{chart_ns}"><c:chart xmlns:c="{chart_ns}" xmlns:r="{R_NS}" r:id="{rid}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/>{close}"#,
+        names = names(drawing),
+    )
+}
+
+/// The anchor element of a picture made in axcel.
+fn picture_xml(drawing: &Drawing, rid: &str, shape_id: u32) -> String {
+    let (open, corners, close, size) = anchor_parts(drawing);
+    format!(
+        r#"{open}{corners}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{shape_id}" {names}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="{R_NS}" r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/>{close}"#,
+        names = names(drawing),
+        cx = size.0,
+        cy = size.1,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ANCHOR: &str = r#"<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>1</xdr:col><xdr:colOff>228600</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>38100</xdr:rowOff></xdr:to><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Picture 1" descr="a &amp; b"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId1"/></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="609600" y="381000"/><a:ext cx="228600" cy="228600"/></a:xfrm></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>"#;
+
+    fn child(xml: &str) -> Child {
+        Child {
+            name: Tag::parse(xml).unwrap().name,
+            xml: xml.to_owned(),
+        }
+    }
+
+    #[test]
+    fn an_anchor_is_read_with_its_name_text_and_size() {
+        let mut asked = Vec::new();
+        let (name, description, anchor, kind) = read_anchor(
+            &child(ANCHOR),
+            &mut |rid| {
+                asked.push(rid.to_owned());
+                None
+            },
+            &mut |_| None,
+        );
+        assert_eq!(name, "Picture 1");
+        assert_eq!(description.as_deref(), Some("a & b"));
+        assert_eq!(asked, ["rId1"]);
+        assert_eq!(kind, DrawingKind::Other("pic".into()), "no image to show");
+        assert_eq!(
+            anchor,
+            Anchor::TwoCell {
+                from: Marker::new(1, 0, 2, 0),
+                to: Marker::new(1, 228600, 3, 38100),
+                follows: Follows::Move,
+                size: Some((228600, 228600)),
+            }
+        );
+    }
+
+    #[test]
+    fn other_objects_and_wrapped_ones_are_known_by_name() {
+        let frame = r#"<xdr:twoCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>11</xdr:col><xdr:colOff>3</xdr:colOff><xdr:row>16</xdr:row><xdr:rowOff>4</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>"#;
+        let (name, _, anchor, kind) = read_anchor(&child(frame), &mut |_| None, &mut |_| None);
+        assert_eq!(name, "Chart 1");
+        assert_eq!(kind, DrawingKind::Other("graphicFrame".into()));
+        assert!(matches!(
+            anchor,
+            Anchor::TwoCell {
+                size: None,
+                follows: Follows::MoveAndSize,
+                ..
+            }
+        ));
+
+        let wrapped = format!(
+            r#"<mc:AlternateContent xmlns:mc="m"><mc:Choice Requires="a14">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+            frame.replace("graphicFrame", "sp"),
+            frame
+        );
+        let (_, _, anchor, kind) = read_anchor(&child(&wrapped), &mut |_| None, &mut |_| None);
+        assert_eq!(kind, DrawingKind::Other("sp".into()));
+        let to = Anchor::TwoCell {
+            from: Marker::new(0, 5, 0, 6),
+            to: Marker::new(2, 7, 3, 8),
+            follows: Follows::MoveAndSize,
+            size: None,
+        };
+        assert_ne!(anchor, to);
+        // Moving a wrapped anchor moves the choice and the fallback.
+        let moved_xml = moved(&wrapped, &to);
+        assert_eq!(moved_xml.matches("<xdr:col>0</xdr:col>").count(), 2);
+        assert_eq!(moved_xml.matches("<xdr:rowOff>8</xdr:rowOff>").count(), 2);
+        assert_eq!(
+            read_anchor(&child(&moved_xml), &mut |_| None, &mut |_| None).2,
+            to
+        );
+        assert!(
+            moved_xml.contains(r#"<a:ext cx="0" cy="0"/>"#),
+            "no size to set"
+        );
+    }
+
+    #[test]
+    fn a_moved_anchor_keeps_everything_but_its_corners() {
+        let to = Anchor::TwoCell {
+            from: Marker::new(3, 9525, 4, 0),
+            to: Marker::new(5, 0, 8, 19050),
+            follows: Follows::Move,
+            size: Some((457200, 914400)),
+        };
+        let xml = moved(ANCHOR, &to);
+        assert_eq!(
+            read_anchor(&child(&xml), &mut |_| None, &mut |_| None).2,
+            to
+        );
+        assert!(xml.contains(r#"descr="a &amp; b""#));
+        assert!(xml.contains(r#"<a:off x="609600" y="381000"/>"#));
+        assert!(xml.contains(r#"r:embed="rId1""#));
+    }
+
+    #[test]
+    fn one_cell_and_absolute_anchors_move_too() {
+        let one = r#"<xdr:oneCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="100" cy="200"/><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="5" name="Box"/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="1" y="2"/><a:ext cx="100" cy="200"/></a:xfrm></xdr:spPr></xdr:sp><xdr:clientData/></xdr:oneCellAnchor>"#;
+        let (name, _, anchor, _) = read_anchor(&child(one), &mut |_| None, &mut |_| None);
+        assert_eq!(name, "Box");
+        assert_eq!(
+            anchor,
+            Anchor::OneCell {
+                from: Marker::new(1, 0, 2, 0),
+                size: (100, 200)
+            }
+        );
+        let to = Anchor::OneCell {
+            from: Marker::new(7, 1, 8, 2),
+            size: (300, 400),
+        };
+        let xml = moved(one, &to);
+        assert_eq!(
+            read_anchor(&child(&xml), &mut |_| None, &mut |_| None).2,
+            to
+        );
+        assert!(xml.contains(r#"<a:ext cx="300" cy="400"/>"#));
+        assert_eq!(shape_ids(&xml), [5]);
+        assert_eq!(relationship_ids(ANCHOR), ["rId1"]);
+        assert!(relationship_ids(one).is_empty());
+
+        let absolute = r#"<xdr:absoluteAnchor><xdr:pos x="10" y="20"/><xdr:ext cx="30" cy="40"/><xdr:sp/><xdr:clientData/></xdr:absoluteAnchor>"#;
+        let to = Anchor::Absolute {
+            pos: (11, 21),
+            size: (31, 41),
+        };
+        assert_eq!(
+            read_anchor(&child(&moved(absolute, &to)), &mut |_| None, &mut |_| None).2,
+            to
+        );
+    }
+}

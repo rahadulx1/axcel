@@ -1,8 +1,8 @@
 # Has Excel for Windows step through formulas in its Evaluate Formula
 # dialog and records what the dialog showed at each step in
-# crates/zcel_core/tests/excel-oracle/evaluate.txt, which the test
+# crates/axcel_core/tests/excel-oracle/evaluate.txt, which the test
 # `evaluate_formula_steps_match_excel`
-# (crates/zcel_core/tests/excel_calc.rs) replays.
+# (crates/axcel_core/tests/excel_calc.rs) replays.
 #
 #     pwsh tools/oracle/windows/make-evaluate.ps1
 #
@@ -23,7 +23,7 @@
 # What is underlined is not readable; it is the part of the evaluation
 # that the next Evaluate changes.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_core\tests\excel-oracle\evaluate.txt"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_core\tests\excel-oracle\evaluate.txt"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

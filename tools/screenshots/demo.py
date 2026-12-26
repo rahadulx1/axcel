@@ -2,7 +2,7 @@
 
     uv run --with openpyxl tools/screenshots/demo.py demo.xlsx
 
-The numbers are made up. Open the result in zcel, size the window to 1280 by 800
+The numbers are made up. Open the result in axcel, size the window to 1280 by 800
 logical pixels and capture it; tools/screenshots/capture.ps1 does that on
 Windows.
 """
