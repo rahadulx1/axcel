@@ -280,7 +280,11 @@ impl Book {
                     queue.push_back(f);
                 }
             }
-            edges.insert(cell, deps);
+            // Most cells of a sort or a new row are constants nothing
+            // reads: they have no edges to keep.
+            if !deps.is_empty() {
+                edges.insert(cell, deps);
+            }
         }
 
         // Cells recalculated here are no longer known to be circular; the
