@@ -46,13 +46,19 @@ try {
     Step '1-opened' '' 10000
     if ($app.MainWindowHandle -eq 0) { throw 'Axcel opened no window' }
     (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
-    Step '2-filter-on' '^+l'
+    # Load, in the Text Import dialog.
+    Step '2-loaded' '{ENTER}' 4000
+    Step '3-filter-on' '^+l'
     # Along to Region, its filter's menu, a search, OK.
-    Step '3-filter-menu' '{RIGHT}%{DOWN}'
-    Step '4-filter-search' 'North'
-    Step '5-filtered' '{ENTER}'
-    Step '6-all-selected' '^a'
-    Step '7-copied' '^c'
+    Step '4-filter-menu' '{RIGHT}%{DOWN}'
+    Step '5-filter-search' 'North'
+    Step '6-filtered' '{ENTER}'
+    Step '7-all-selected' '^a'
+    # Home, Format, AutoFit Column Width.
+    Step '8-home-keys' '%h'
+    Step '9-format-menu' 'o'
+    Step '10-fitted' 'i' 3000
+    Step '11-copied' '^c'
 }
 finally {
     if (-not $app.HasExited) { $app.Kill() }
