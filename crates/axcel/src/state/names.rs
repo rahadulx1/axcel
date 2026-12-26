@@ -37,11 +37,40 @@ fn absolute(range: CellRange) -> String {
     }
 }
 
+/// The edges of a selection whose cells name those beside them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LabelEdges {
+    pub top: bool,
+    pub left: bool,
+    pub bottom: bool,
+    pub right: bool,
+}
+
+const NO_LABELS: &str = "The selection has no labels to make names from.";
+
+/// A label as a name: what a name cannot have becomes a line, and one
+/// that starts with a digit gets a line before it.
+fn name_from_label(label: &str) -> Option<String> {
+    let label = label.trim();
+    let mut name = String::new();
+    for c in label.chars() {
+        if name.is_empty() && !(c.is_alphabetic() || matches!(c, '_' | '\\')) {
+            name.push('_');
+        }
+        let fits = c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?');
+        name.push(if fits { c } else { '_' });
+    }
+    name.chars().any(char::is_alphanumeric).then_some(name)
+}
+
 impl GridState {
     /// What the name box shows: a name standing for exactly the selection,
     /// else the selection itself (`B2`, `A1:C3`, `B:D`, `2:5` or `All`).
     pub fn name_box_text(&self) -> String {
         let selection = self.selection();
+        if self.has_areas() {
+            return self.active.to_string();
+        }
         if let Some(name) = self.book.name_for_range(self.sheet, selection) {
             return name.to_owned();
         }
@@ -99,40 +128,30 @@ impl GridState {
     }
 
     /// Go To Special: selects the cells of the kind `what` among those
-    /// selected. The grid selects one rectangle, so of several areas it
-    /// takes the one with the active cell, or the first, and the answer
-    /// tells of the others.
-    pub fn select_special(
-        &mut self,
-        what: axcel_core::SpecialCells,
-    ) -> Result<Option<String>, &'static str> {
+    /// selected.
+    pub fn select_special(&mut self, what: axcel_core::SpecialCells) -> Result<(), &'static str> {
         if !self.commit() {
-            return Ok(None);
+            return Ok(());
         }
         let (sheet, active) = (self.sheet, self.active);
-        let areas = self
-            .book
-            .special_cells(sheet, self.selection(), active, what);
-        let with_active = areas.iter().find(|a| a.contains(active));
-        let Some(area) = with_active.or(areas.first()).copied() else {
-            return Err("No cells were found.");
+        let areas = if self.has_areas() {
+            // Those of the whole sheet that lie in the blocks selected.
+            let one = CellRange::single(active);
+            let found = self.book.special_cells(sheet, one, active, what);
+            let within = self.areas();
+            let within = found
+                .iter()
+                .flat_map(|f| within.iter().filter_map(|a| a.intersection(f)));
+            within.collect()
+        } else {
+            self.book
+                .special_cells(sheet, self.selection(), active, what)
         };
-        self.select_range(area);
-        if area.contains(active) {
-            self.active = active;
+        if areas.is_empty() {
+            return Err("No cells were found.");
         }
-        if areas.len() == 1 {
-            return Ok(None);
-        }
-        let cells: u64 = areas
-            .iter()
-            .map(|a| u64::from(a.rows()) * u64::from(a.cols()))
-            .sum();
-        Ok(Some(format!(
-            "{cells} cells in {} areas were found. axcel selects one area at a time: {area} is \
-             selected.",
-            areas.len()
-        )))
+        self.select_areas(areas);
+        Ok(())
     }
 
     /// The names Go To lists: those that stand for cells, by name.
@@ -274,6 +293,129 @@ impl GridState {
         Ok(())
     }
 
+    /// F3: puts a name at the caret of the entry, or starts a formula
+    /// with it.
+    pub fn paste_name(&mut self, name: &str) {
+        if self.editor.is_none() {
+            self.type_text("=");
+        }
+        self.type_text(name);
+    }
+
+    /// Paste List: every name and what it stands for, in two columns from
+    /// the active cell on, as one undoable step.
+    pub fn paste_name_list(&mut self) {
+        if !self.commit() {
+            return;
+        }
+        let at = self.active;
+        let edits = self
+            .name_list()
+            .into_iter()
+            .zip(at.row..axcel_core::MAX_ROWS)
+            .flat_map(|(info, row)| {
+                let formula = info.formula.trim_start_matches('=');
+                let to = CellRef::new(row, (at.col + 1).min(axcel_core::MAX_COLS - 1));
+                [
+                    (self.sheet, CellRef::new(row, at.col), info.name),
+                    (self.sheet, to, format!("'={formula}")),
+                ]
+            })
+            .collect();
+        self.apply(edits);
+    }
+
+    /// Which edges of the selection hold labels, as Create Names from
+    /// Selection first supposes: text there and something else beside it.
+    pub fn label_edges(&self) -> LabelEdges {
+        let r = self.selection();
+        let is_text = |row, col| {
+            matches!(
+                self.value(CellRef::new(row, col)),
+                Some(axcel_core::CellValue::Text(_))
+            )
+        };
+        let last = (r.end.row, r.end.col);
+        LabelEdges {
+            top: r.rows() > 1 && is_text(r.start.row, last.1) && !is_text(r.start.row + 1, last.1),
+            left: r.cols() > 1 && is_text(last.0, r.start.col) && !is_text(last.0, r.start.col + 1),
+            bottom: false,
+            right: false,
+        }
+    }
+
+    /// Ctrl+Shift+F3: names the cells beside each label on the chosen
+    /// edges of the selection after it, as one undoable step. How many
+    /// names were made.
+    pub fn create_names(&mut self, edges: LabelEdges) -> Result<usize, &'static str> {
+        if !self.commit() {
+            return Ok(0);
+        }
+        let r = self.selection();
+        // Only as far as there are cells: whole columns have few labels.
+        let used = self.book.used_range(self.sheet);
+        let Some(r) = used.and_then(|used| used.intersection(&r)) else {
+            return Err(NO_LABELS);
+        };
+        let first = CellRef::new(
+            r.start.row + u32::from(edges.top),
+            r.start.col + u32::from(edges.left),
+        );
+        let (Some(last_row), Some(last_col)) = (
+            r.end.row.checked_sub(u32::from(edges.bottom)),
+            r.end.col.checked_sub(u32::from(edges.right)),
+        ) else {
+            return Err(NO_LABELS);
+        };
+        if first.row > last_row || first.col > last_col {
+            return Err(NO_LABELS);
+        }
+        let mut named: Vec<(CellRef, CellRange)> = Vec::new();
+        let column =
+            |col| CellRange::new(CellRef::new(first.row, col), CellRef::new(last_row, col));
+        let row = |row| CellRange::new(CellRef::new(row, first.col), CellRef::new(row, last_col));
+        let cols = first.col..=last_col;
+        let rows = first.row..=last_row;
+        if edges.top {
+            named.extend(
+                cols.clone()
+                    .map(|c| (CellRef::new(r.start.row, c), column(c))),
+            );
+        }
+        if edges.bottom {
+            named.extend(cols.map(|c| (CellRef::new(r.end.row, c), column(c))));
+        }
+        if edges.left {
+            named.extend(rows.clone().map(|l| (CellRef::new(l, r.start.col), row(l))));
+        }
+        if edges.right {
+            named.extend(rows.map(|l| (CellRef::new(l, r.end.col), row(l))));
+        }
+        // The label where both meet names all of the cells.
+        if edges.top && edges.left {
+            let all = CellRange::new(first, CellRef::new(last_row, last_col));
+            named.push((r.start, all));
+        }
+        let sheet = formula::quote_sheet_name(self.book.sheet_name(self.sheet));
+        let undo_len = self.undo.len();
+        let mut made = 0;
+        for (label, cells) in named {
+            let Some(name) = self.display(label).and_then(|text| name_from_label(&text)) else {
+                continue;
+            };
+            let refers = format!("{sheet}!{}", absolute(cells));
+            // A name like a reference (`Q1`) has a line after it.
+            let done = self.define_name(&name, None, &refers).is_ok()
+                || self.define_name(&format!("{name}_"), None, &refers).is_ok();
+            made += usize::from(done);
+        }
+        self.merge_changes_since(undo_len);
+        if made == 0 {
+            return Err(NO_LABELS);
+        }
+        Ok(made)
+    }
+
     fn record_name(&mut self, step: NameStep) {
         self.push_change(Change {
             names: vec![step],
@@ -285,6 +427,7 @@ impl GridState {
     /// Selects `range` on the current sheet, with the active cell at its
     /// top-left, and scrolls to it.
     pub(super) fn select_range(&mut self, range: CellRange) {
+        self.drop_areas();
         self.active = self.merge_anchor(range.start);
         self.anchor = range.start;
         self.extent = range.end;
@@ -449,5 +592,55 @@ mod tests {
         assert_eq!(s.name_box_text(), "2:2");
         s.select_all();
         assert_eq!(s.name_box_text(), "All");
+    }
+
+    #[test]
+    fn labels_on_the_edges_name_the_cells_beside_them() {
+        let mut s = state();
+        for (cell, input) in [
+            ("A1", "Region"),
+            ("B1", "Unit price"),
+            ("C1", "2024"),
+            ("A2", "North"),
+            ("B2", "3"),
+            ("C2", "4"),
+            ("A3", "South"),
+            ("B3", "5"),
+            ("C3", "6"),
+        ] {
+            s.set_cell(at(cell), input).unwrap();
+        }
+        s.select(at("A1"), false);
+        s.select(at("C3"), true);
+        let edges = LabelEdges {
+            top: true,
+            left: true,
+            ..LabelEdges::default()
+        };
+        let steps = s.undo_len();
+        assert_eq!(s.create_names(edges), Ok(5));
+        let names: Vec<(String, String)> = s
+            .name_list()
+            .into_iter()
+            .map(|n| (n.name, n.formula))
+            .collect();
+        let has = |name: &str, refers: &str| {
+            names
+                .iter()
+                .any(|(n, f)| n == name && f.trim_start_matches('=') == refers)
+        };
+        assert!(has("Unit_price", "Sheet1!$B$2:$B$3"), "{names:?}");
+        assert!(has("_2024", "Sheet1!$C$2:$C$3"));
+        assert!(has("South", "Sheet1!$B$3:$C$3"));
+        assert!(has("Region", "Sheet1!$B$2:$C$3"));
+        assert_eq!(s.undo_len(), steps + 1);
+        s.select(at("E1"), false);
+        s.paste_name_list();
+        assert_eq!(s.input(at("E1")).as_deref(), Some("_2024"));
+        assert_eq!(s.display(at("F1")).as_deref(), Some("=Sheet1!$C$2:$C$3"));
+        s.select(at("E9"), false);
+        s.type_text("=SUM(");
+        s.paste_name("South");
+        assert_eq!(s.formula_text(), "=SUM(South");
     }
 }

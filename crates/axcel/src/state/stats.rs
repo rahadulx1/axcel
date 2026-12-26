@@ -25,16 +25,21 @@ pub struct SelectionStats {
     pub max: f64,
 }
 
+/// What statistics are of: the state of the document, the sheet, and the
+/// selected cells (the current block, and a count that changes with the
+/// others).
+pub type StatsKey = (u64, SheetId, CellRange, u64);
+
 /// The statistics last worked out, and what they are of.
 #[derive(Debug, Default, Clone)]
 pub struct StatsCache {
-    key: Option<(u64, SheetId, CellRange)>,
+    key: Option<StatsKey>,
     stats: Option<SelectionStats>,
 }
 
 impl SelectionStats {
     /// Those of `selection`: a pass over its cells that hold something.
-    fn of(book: &Book, sheet: SheetId, selection: CellRange) -> Self {
+    fn of(book: &Book, sheet: SheetId, areas: &[CellRange]) -> Self {
         let mut stats = Self {
             count: 0,
             numbers: 0,
@@ -45,7 +50,7 @@ impl SelectionStats {
         // Cells come row by row.
         let mut row = (u32::MAX, false);
         let cols: std::collections::HashSet<u32> = book.hidden_cols(sheet).collect();
-        for (at, value) in book.values_in(sheet, selection) {
+        for (at, value) in areas.iter().flat_map(|a| book.values_in(sheet, *a)) {
             if row.0 != at.row {
                 row = (at.row, book.is_row_hidden(sheet, at.row));
             }
@@ -68,16 +73,16 @@ impl SelectionStats {
 /// thread that draws.
 pub struct StatsWork {
     book: Book,
-    key: (u64, SheetId, CellRange),
+    key: StatsKey,
+    areas: Vec<CellRange>,
 }
 
 impl StatsWork {
     /// Works them out, for [`GridState::take_stats`].
     pub fn run(self) -> StatsCache {
-        let (_, sheet, selection) = self.key;
         StatsCache {
             key: Some(self.key),
-            stats: Some(SelectionStats::of(&self.book, sheet, selection)),
+            stats: Some(SelectionStats::of(&self.book, self.key.1, &self.areas)),
         }
     }
 }
@@ -89,6 +94,7 @@ impl GridState {
         StatsWork {
             book: self.book.clone(),
             key: self.stats_key(),
+            areas: self.areas(),
         }
     }
 
@@ -99,14 +105,18 @@ impl GridState {
         }
     }
 
-    fn stats_key(&self) -> (u64, SheetId, CellRange) {
-        (self.revision, self.sheet, self.selection())
+    pub fn stats_key(&self) -> StatsKey {
+        (
+            self.revision,
+            self.sheet,
+            self.selection(),
+            self.areas_stamp(),
+        )
     }
 
     /// Whether the selection is small enough to sum without waiting.
     pub fn stats_are_cheap(&self) -> bool {
-        let selection = self.selection();
-        u64::from(selection.rows()) * u64::from(selection.cols()) <= STATS_AT_ONCE_CELLS
+        self.cells_selected() <= STATS_AT_ONCE_CELLS
     }
 
     /// The statistics of the selection if they have been worked out for
@@ -124,7 +134,7 @@ impl GridState {
         if let Some(stats) = self.known_selection_stats() {
             return stats;
         }
-        let stats = SelectionStats::of(&self.book, self.sheet, self.selection());
+        let stats = SelectionStats::of(&self.book, self.sheet, &self.areas());
         *self.stats.borrow_mut() = StatsCache {
             key: Some(self.stats_key()),
             stats: Some(stats),

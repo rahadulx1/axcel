@@ -117,6 +117,9 @@ impl GridState {
 
     /// Whether the selection is one cell, merged or not.
     pub fn selection_is_cell(&self) -> bool {
+        if self.has_areas() {
+            return false;
+        }
         let selection = self.selection();
         selection.is_single() || self.merge_at(self.active) == Some(selection)
     }
@@ -174,6 +177,7 @@ impl GridState {
         self.anchor = selection.start;
         self.extent = selection.end;
         self.tab_origin = None;
+        self.did(super::repeat::Repeat::Merge(kind));
         Ok(discarded)
     }
 
@@ -187,6 +191,7 @@ impl GridState {
         if self.book.unmerge(self.sheet, self.selection()) > 0 {
             self.apply_with(Vec::new(), Some(previous));
         }
+        self.did(super::repeat::Repeat::Unmerge);
     }
 
     // ---- Moving ----------------------------------------------------------

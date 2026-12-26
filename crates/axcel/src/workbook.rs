@@ -1030,6 +1030,7 @@ impl Workbook {
         }
         let revision = self.state.revision();
         f(&mut self.state);
+        self.state.carry_to_group();
         self.applied(revision, cx);
     }
 
@@ -1158,12 +1159,13 @@ impl Workbook {
             return;
         }
         window.focus(&self.focus, cx);
-        // Cmd+click (Ctrl elsewhere) follows a link, as in other editors.
-        if event.modifiers.platform
-            && event.click_count == 1
-            && self.state.editor().is_none()
-            && self.follow_link(cell, cx)
-        {
+        // Ctrl+click (Cmd on macOS) follows a link, as in other editors,
+        // and selects any other cell beside what is selected.
+        if event.modifiers.secondary(cx) && self.state.editor().is_none() {
+            if event.click_count == 1 && !self.follow_link(cell, cx) {
+                self.update(cx, |s| s.add_area(cell));
+                self.drag = Drag::Cells;
+            }
             return;
         }
         let extend = event.modifiers.shift;
@@ -1178,6 +1180,7 @@ impl Workbook {
         if !was_editing
             && !extend
             && event.click_count == 1
+            && !self.state.has_areas()
             && self.on_selection_edge(event.position)
         {
             // Moving empties the cells: on a protected sheet, locked ones
@@ -1375,7 +1378,10 @@ impl Workbook {
     ) {
         window.focus(&self.focus, cx);
         let extend = event.modifiers.shift;
+        let beside = event.modifiers.secondary(cx) && self.state.editor().is_none();
         self.update(cx, |s| match line {
+            Line::Column(col) if beside => s.add_line(Axis::Cols, col),
+            Line::Row(row) if beside => s.add_line(Axis::Rows, row),
             Line::Column(col) => s.select_columns(col, extend),
             Line::Row(row) => s.select_rows(row, extend),
         });
@@ -1407,12 +1413,18 @@ impl Workbook {
             // On the edge of one of several whole columns or rows selected
             // (all of them, after Select All), every one is fitted.
             let whole = self.state.whole_lines();
-            let selection = self.state.selection();
+            let areas = self.state.areas();
+            let spanned = |axis: Axis, line: u32| {
+                areas.iter().any(|a| match axis {
+                    Axis::Rows => a.contains_row(line),
+                    Axis::Cols => a.contains_col(line),
+                })
+            };
             match line {
-                Line::Column(col) if whole.0 && selection.contains_col(col) => {
+                Line::Column(col) if whole.0 && spanned(Axis::Cols, col) => {
                     self.auto_fit_columns(window, cx);
                 }
-                Line::Row(row) if whole.1 && selection.contains_row(row) => {
+                Line::Row(row) if whole.1 && spanned(Axis::Rows, row) => {
                     self.auto_fit_rows(window, cx);
                 }
                 Line::Column(col) => {
@@ -2216,6 +2228,12 @@ impl Workbook {
         let selection = self.state.selection();
         let (header_w, header_h) = self.header_size();
         let shading = self.shading();
+        let col_selected = |col: u32| {
+            selection.contains_col(col) || shading.others.iter().any(|a| a.contains_col(col))
+        };
+        let row_selected = |row: u32| {
+            selection.contains_row(row) || shading.others.iter().any(|a| a.contains_row(row))
+        };
 
         let corner = self.corner_header().on_mouse_down(
             MouseButton::Left,
@@ -2226,7 +2244,7 @@ impl Workbook {
         );
         let column_headers: Vec<_> = cols
             .iter()
-            .map(|&col| self.line_header(Line::Column(col), selection.contains_col(col), cx))
+            .map(|&col| self.line_header(Line::Column(col), col_selected(col), cx))
             .collect();
         // The headers' text is Excel's 10 points, in the window's font.
         let header_font = px(tokens::TYPE_TAB.size * self.state.zoom());
@@ -2240,7 +2258,7 @@ impl Workbook {
         let mut painted: Vec<plain::PlainCell> = Vec::with_capacity(rows.len() * cols.len());
         for row in rows {
             let header = self
-                .line_header(Line::Row(row), selection.contains_row(row), cx)
+                .line_header(Line::Row(row), row_selected(row), cx)
                 .text_size(header_font);
             let layout: Vec<_> = col_runs
                 .iter()
@@ -2357,6 +2375,11 @@ impl Workbook {
         // it; while a cell is edited the entry's own border stands for it.
         let frame =
             (self.state.editor().is_none() || self.state.editing_away()).then_some(selection);
+        // The blocks beside the current one have a thin line round them.
+        let others = shading.others.iter().map(|area| {
+            let look = (colors::grid_selection(), panes::Outline::Spill);
+            (Some(*area), look)
+        });
         let outlines = [
             (frame, (colors::grid_selection(), panes::Outline::Frame)),
             (
@@ -2384,6 +2407,7 @@ impl Workbook {
             (fill_target, (colors::fg3(), panes::Outline::Dashed)),
         ]
         .into_iter()
+        .chain(others)
         .chain(references)
         .filter_map(|(range, look)| Some(self.outlines(range?, look, (grid_w, grid_h))))
         .flatten();
@@ -2759,6 +2783,7 @@ impl Workbook {
             || (corner.col >= frozen.cols && corner.col < origin.col);
         let (x, y) = (self.col_x(corner.col + 1), self.row_y(corner.row + 1));
         if self.state.editor().is_some()
+            || self.state.has_areas()
             || under_split
             || !(0. ..=w).contains(&x)
             || !(0. ..=h).contains(&y)
@@ -2908,7 +2933,7 @@ impl Workbook {
     ) {
         cx.stop_propagation();
         window.focus(&self.focus, cx);
-        if !self.state.selection().contains(cell) {
+        if !self.state.is_selected(cell) {
             self.update(cx, |s| s.click(cell, false));
         }
         let has_link = self.state.hyperlink_at(self.state.active()).is_some();
@@ -2994,8 +3019,16 @@ impl Workbook {
         window.focus(&self.focus, cx);
         let selection = self.state.selection();
         let (within, whole) = match line {
-            Line::Column(col) => (selection.contains_col(col), self.state.whole_lines().0),
-            Line::Row(row) => (selection.contains_row(row), self.state.whole_lines().1),
+            Line::Column(col) => (
+                selection.contains_col(col)
+                    || self.state.other_areas().iter().any(|a| a.contains_col(col)),
+                self.state.whole_lines().0,
+            ),
+            Line::Row(row) => (
+                selection.contains_row(row)
+                    || self.state.other_areas().iter().any(|a| a.contains_row(row)),
+                self.state.whole_lines().1,
+            ),
         };
         if !(within && whole) {
             self.update(cx, |s| match line {

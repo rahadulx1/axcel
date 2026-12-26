@@ -344,9 +344,12 @@ impl GridState {
     }
 
     /// Changes the selection's layers with `f`, as one undoable step.
-    fn restyle(&mut self, f: impl FnOnce(&mut Book, SheetId, CellRange)) {
-        self.restyle_if(|book, sheet, range| {
-            f(book, sheet, range);
+    fn restyle(&mut self, mut f: impl FnMut(&mut Book, SheetId, CellRange)) {
+        let areas = self.areas();
+        self.restyle_if(|book, sheet, _| {
+            for area in areas {
+                f(book, sheet, area);
+            }
             true
         });
     }
@@ -380,12 +383,14 @@ impl GridState {
         if patch.is_empty() || !self.commit() {
             return;
         }
+        self.did(super::repeat::Repeat::Style(patch));
         let parts = self.shown_parts();
         if parts.len() != 1 {
-            self.restyle(|book, sheet, _| {
+            self.restyle_if(|book, sheet, _| {
                 for part in parts {
                     book.set_style(sheet, part, patch);
                 }
+                true
             });
             return;
         }
@@ -586,6 +591,7 @@ impl GridState {
         }
         let edits = *edits;
         self.restyle(|book, sheet, r| edits.apply(book, sheet, r));
+        self.did(super::repeat::Repeat::Edges(edits));
     }
 
     /// The selection's lines, as the Border page of Format Cells shows
@@ -646,6 +652,7 @@ impl GridState {
             book.unmerge(sheet, range);
             book.clear_conditional_rules(sheet, Some(range));
         });
+        self.did(super::repeat::Repeat::ClearFormats);
     }
 }
 

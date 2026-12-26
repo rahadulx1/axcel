@@ -10,6 +10,30 @@ pub struct CellRange {
 }
 
 impl CellRange {
+    /// What of the range lies outside `hole`: at most four blocks that do
+    /// not overlap.
+    pub fn minus(&self, hole: &Self) -> Vec<Self> {
+        let Some(cut) = self.intersection(hole) else {
+            return vec![*self];
+        };
+        let block = |r0, c0, r1, c1| Self::new(CellRef::new(r0, c0), CellRef::new(r1, c1));
+        let (s, e) = (self.start, self.end);
+        let mut out = Vec::new();
+        if cut.start.row > s.row {
+            out.push(block(s.row, s.col, cut.start.row - 1, e.col));
+        }
+        if cut.start.col > s.col {
+            out.push(block(cut.start.row, s.col, cut.end.row, cut.start.col - 1));
+        }
+        if cut.end.col < e.col {
+            out.push(block(cut.start.row, cut.end.col + 1, cut.end.row, e.col));
+        }
+        if cut.end.row < e.row {
+            out.push(block(cut.end.row + 1, s.col, e.row, e.col));
+        }
+        out
+    }
+
     /// The parts of the range between the rows `gone` (in order).
     pub fn rows_but(&self, gone: &[u32]) -> Vec<Self> {
         let part = |first: u32, last: u32| {

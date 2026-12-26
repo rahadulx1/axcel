@@ -115,10 +115,11 @@ impl GridState {
         self.fill_selection(false, true);
     }
 
-    fn fill_selection(&mut self, vertical: bool, back: bool) {
+    pub(super) fn fill_selection(&mut self, vertical: bool, back: bool) {
         if !self.commit() {
             return;
         }
+        self.did(super::repeat::Repeat::Fill(vertical, back));
         let sel = self.selection();
         if back {
             return self.fill_selection_back(sel, vertical);

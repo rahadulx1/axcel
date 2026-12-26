@@ -200,6 +200,18 @@ impl Clip {
         self
     }
 
+    /// The copy without the columns `gone` (in order), as
+    /// [`Clip::without_rows`] takes out rows.
+    fn without_cols(self, gone: &[u32]) -> Self {
+        let origin = self.source.start;
+        let gone: Vec<u32> = gone.iter().map(|c| c - origin.col + origin.row).collect();
+        let turned = self.turned;
+        Self {
+            turned,
+            ..self.transposed().without_rows(&gone).transposed()
+        }
+    }
+
     /// The copy with rows and columns swapped.
     fn transposed(&self) -> Self {
         let origin = self.source.start;
@@ -461,16 +473,38 @@ impl GridState {
             }
             return Some(text);
         }
+        if self.has_areas() {
+            let aligned = self.aligned().filter(|_| !cut);
+            let Some((source, rows, cols)) = aligned else {
+                self.refuse(super::ONE_AREA);
+                return None;
+            };
+            return Some(self.copy_lines(source, &rows, &cols, false));
+        }
         Some(self.copy_range(self.selection(), cut))
     }
 
     /// Copies (or cuts) `source`, returning the clipboard text.
     fn copy_range(&mut self, source: CellRange, cut: bool) -> String {
+        self.copy_lines(source, &[], &[], cut)
+    }
+
+    /// [`GridState::copy_range`] without the rows `rows` and the columns
+    /// `cols` of `source` (in order), which lie between selected blocks.
+    fn copy_lines(&mut self, source: CellRange, rows: &[u32], cols: &[u32], cut: bool) -> String {
         let (book, sheet) = (&self.book, self.sheet);
         // A cut moves everything; a copy is of what a filter shows.
         let gone = match cut {
             true => Vec::new(),
-            false => book.filtered_rows_in(sheet, source),
+            false => {
+                let mut gone = book.filtered_rows_in(sheet, source);
+                if !rows.is_empty() {
+                    gone.extend_from_slice(rows);
+                    gone.sort_unstable();
+                    gone.dedup();
+                }
+                gone
+            }
         };
         let cells: Vec<(CellRef, String)> = book
             .inputs_in(sheet, source)
@@ -493,10 +527,12 @@ impl GridState {
             (source.start.row..=last_row)
                 .filter(|row| gone.binary_search(row).is_err())
                 .map(|row| {
-                    (source.start.col..=last_col).map(move |col| {
-                        book.display(sheet, CellRef::new(row, col))
-                            .unwrap_or_default()
-                    })
+                    (source.start.col..=last_col)
+                        .filter(|col| cols.binary_search(col).is_err())
+                        .map(move |col| {
+                            book.display(sheet, CellRef::new(row, col))
+                                .unwrap_or_default()
+                        })
                 }),
             '\t',
             "\n",
@@ -546,10 +582,15 @@ impl GridState {
             links: book.links_in(sheet, source),
         };
         // With every row hidden there is nothing else to copy.
-        self.clip = Some(if gone.is_empty() || gone.len() as u32 == source.rows() {
+        let clip = if gone.is_empty() || gone.len() as u32 == source.rows() {
             clip
         } else {
             clip.without_rows(&gone)
+        };
+        self.clip = Some(if cols.is_empty() {
+            clip
+        } else {
+            clip.without_cols(cols)
         });
         text
     }
@@ -622,6 +663,7 @@ impl GridState {
                     first.drawings = first.drawings.or(step.drawings);
                     first.size = first.size.or(step.size);
                     first.data_tables = first.data_tables.or(step.data_tables);
+                    first.also.extend(step.also);
                     first
                 }
             });
@@ -670,8 +712,16 @@ impl GridState {
         text: Option<&str>,
         special: &PasteSpecial,
     ) -> Result<(), MergeError> {
+        let own = clip.as_ref().map(|c| (c.id, c.cut));
         if let Some(dest) = self.paste_from(clip, text, special)? {
             self.after_table_paste(dest);
+        }
+        // Ctrl+V on another cell comes to the same, so only a copy made
+        // here is noted.
+        if self.editor.is_none()
+            && own.is_some_and(|own| !own.1 && self.clip.as_ref().is_some_and(|c| c.id == own.0))
+        {
+            self.did(super::repeat::Repeat::Paste(special.clone()));
         }
         Ok(())
     }

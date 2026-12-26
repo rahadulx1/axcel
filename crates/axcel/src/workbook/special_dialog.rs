@@ -87,13 +87,11 @@ impl Workbook {
         self.open_form(form, window, cx);
     }
 
-    fn select_special(&mut self, what: SpecialCells, cx: &mut Context<Self>) {
-        let mut found = Ok(None);
+    pub(super) fn select_special(&mut self, what: SpecialCells, cx: &mut Context<Self>) {
+        let mut found = Ok(());
         self.apply(cx, |s| found = s.select_special(what));
-        match found {
-            Ok(Some(more)) => self.notice = Some(Notice::info(more)),
-            Ok(None) => {}
-            Err(e) => self.notice = Some(Notice::error(e)),
+        if let Err(e) = found {
+            self.notice = Some(Notice::error(e));
         }
         cx.notify();
     }
