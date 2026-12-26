@@ -207,7 +207,7 @@ mod tests {
     use super::*;
     use crate::state::tests::state;
     use crate::state::{DEFAULT_ROW_H, MIN_COL_WIDTH, MIN_ROW_H};
-    use axcel_core::{CellRef, Direction, MAX_COLS, MAX_ROWS};
+    use axcel_core::{Book, CellRef, Direction, MAX_COLS, MAX_ROWS};
 
     fn at(s: &str) -> CellRef {
         s.parse().unwrap()
@@ -363,5 +363,133 @@ mod tests {
         assert_eq!(s.row_offset(3), 2. * DEFAULT_ROW_H);
         s.undo();
         assert!(!s.is_row_hidden(2));
+    }
+
+    /// Regions in A, prices in B and a formula in C, filtered to North:
+    /// rows 3 and 5 are hidden.
+    fn filtered() -> GridState {
+        let mut s = GridState::new(Book::new());
+        let rows = [
+            ("Region", "Price", "Double"),
+            ("North", "1", "=B2*2"),
+            ("South", "2", "=B3*2"),
+            ("North", "3", "=B4*2"),
+            ("South", "4", "=B5*2"),
+            ("North", "5", "=B6*2"),
+        ];
+        for (i, (a, b, c)) in rows.into_iter().enumerate() {
+            for (col, input) in [a, b, c].into_iter().enumerate() {
+                let to = CellRef::new(i as u32, col as u32);
+                s.set_cell(to, input).unwrap();
+            }
+        }
+        s.select(at("A1"), false);
+        s.toggle_filter().unwrap();
+        let only = axcel_core::ColumnFilter::values(vec!["North".into()], false);
+        s.set_column_filter(0, Some(only));
+        assert!(s.is_row_hidden(2) && s.is_row_hidden(4));
+        s
+    }
+
+    fn pick(s: &mut GridState, from: &str, to: &str) {
+        s.select(at(from), false);
+        s.select(at(to), true);
+    }
+
+    fn column(s: &GridState, col: &str, rows: std::ops::RangeInclusive<u32>) -> Vec<String> {
+        rows.map(|r| s.input(at(&format!("{col}{r}"))).unwrap_or_default().into())
+            .collect()
+    }
+
+    #[test]
+    fn a_copy_leaves_out_what_a_filter_hides() {
+        let mut s = filtered();
+        pick(&mut s, "A1", "C6");
+        let text = s.copy(false).unwrap();
+        assert_eq!(
+            text.trim_end(),
+            "Region\tPrice\tDouble\nNorth\t1\t2\nNorth\t3\t6\nNorth\t5\t10"
+        );
+        assert_eq!(s.clip_range().unwrap().to_string(), "A1:C6");
+        s.select(at("E10"), false);
+        s.paste(Some(&text));
+        assert_eq!(
+            column(&s, "E", 10..=14),
+            ["Region", "North", "North", "North", ""]
+        );
+        assert_eq!(column(&s, "G", 10..=14), ["Double", "2", "6", "10", ""]);
+        s.undo();
+        assert_eq!(column(&s, "E", 10..=11), ["", ""]);
+    }
+
+    #[test]
+    fn clearing_and_filling_leave_what_a_filter_hides() {
+        let mut s = filtered();
+        pick(&mut s, "B2", "B6");
+        s.delete();
+        assert_eq!(column(&s, "B", 2..=6), ["", "2", "", "4", ""]);
+        s.undo();
+        s.clear_all();
+        assert_eq!(column(&s, "B", 2..=6), ["", "2", "", "4", ""]);
+        s.undo();
+        assert_eq!(column(&s, "B", 2..=6), ["1", "2", "3", "4", "5"]);
+        s.fill_down();
+        assert_eq!(column(&s, "B", 2..=6), ["1", "2", "1", "4", "1"]);
+        s.undo();
+        pick(&mut s, "B2", "B6");
+        s.type_text("9");
+        s.confirm_all();
+        assert_eq!(column(&s, "B", 2..=6), ["9", "2", "9", "4", "9"]);
+    }
+
+    #[test]
+    fn formatting_leaves_what_a_filter_hides() {
+        let mut s = filtered();
+        pick(&mut s, "B2", "B6");
+        s.set_number_format(axcel_core::NumberFormat::new("0.00"));
+        s.set_style(axcel_core::StylePatch {
+            bold: Some(true),
+            ..Default::default()
+        });
+        let of = |s: &GridState, cell: &str| {
+            let bold = s.book.style_at(s.sheet, at(cell)).bold;
+            (bold, s.book.applied_format(s.sheet, at(cell)).is_some())
+        };
+        assert_eq!(of(&s, "B4"), (true, true));
+        assert_eq!(of(&s, "B3"), (false, false));
+        s.undo();
+        s.undo();
+        assert_eq!(of(&s, "B4"), (false, false));
+    }
+
+    #[test]
+    fn deleting_rows_leaves_what_a_filter_hides() {
+        let mut s = filtered();
+        pick(&mut s, "A2", "A6");
+        s.delete_lines(Axis::Rows).unwrap();
+        assert_eq!(column(&s, "B", 1..=4), ["Price", "2", "4", ""]);
+        assert_eq!(column(&s, "C", 2..=3), ["=B2*2", "=B3*2"]);
+        s.undo();
+        assert_eq!(column(&s, "B", 2..=6), ["1", "2", "3", "4", "5"]);
+        assert_eq!(
+            column(&s, "C", 2..=6),
+            ["=B2*2", "=B3*2", "=B4*2", "=B5*2", "=B6*2"]
+        );
+        assert!(s.is_row_hidden(2) && s.is_row_hidden(4));
+        s.redo();
+        assert_eq!(column(&s, "B", 1..=4), ["Price", "2", "4", ""]);
+        s.undo();
+        assert_eq!(column(&s, "B", 2..=6), ["1", "2", "3", "4", "5"]);
+    }
+
+    #[test]
+    fn rows_hidden_by_hand_are_copied() {
+        let mut s = GridState::new(Book::new());
+        for (cell, input) in [("A1", "1"), ("A2", "2"), ("A3", "3")] {
+            s.set_cell(at(cell), input).unwrap();
+        }
+        s.book.set_row_hidden(s.sheet, 1, true);
+        pick(&mut s, "A1", "A3");
+        assert_eq!(s.copy(false).unwrap().trim_end(), "1\n2\n3");
     }
 }

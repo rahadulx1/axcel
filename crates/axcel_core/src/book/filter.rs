@@ -574,6 +574,36 @@ impl Book {
         out
     }
 
+    /// The rows of `range` that a filter hides, in order. Rows hidden by
+    /// hand elsewhere are not among them.
+    pub fn filtered_rows_in(&self, sheet: SheetId, range: CellRange) -> Vec<u32> {
+        let mut spans: Vec<CellRange> = self
+            .filters_on(sheet)
+            .into_iter()
+            .filter(|(_, f)| !f.columns.is_empty())
+            .filter_map(|(_, f)| f.data())
+            .collect();
+        if let Some(f) = self.advanced_filter(sheet).filter(|f| f.active) {
+            spans.push(f.range);
+        }
+        spans.retain(|s| s.start.row <= range.end.row && range.start.row <= s.end.row);
+        if spans.is_empty() {
+            return Vec::new();
+        }
+        let Some(grid) = self.grid(sheet) else {
+            return Vec::new();
+        };
+        grid.hidden_rows
+            .range(range.start.row..=range.end.row)
+            .copied()
+            .filter(|row| {
+                spans
+                    .iter()
+                    .any(|s| (s.start.row..=s.end.row).contains(row))
+            })
+            .collect()
+    }
+
     /// The filter covering `at`: a table's when the cell is in a table with
     /// one, else the sheet's when its range holds the cell.
     pub fn filter_at(&self, sheet: SheetId, at: CellRef) -> Option<(FilterScope, &AutoFilter)> {

@@ -146,14 +146,17 @@ impl GridState {
     /// them.
     pub(super) fn clear_links_touching(
         &mut self,
-        range: CellRange,
+        parts: &[CellRange],
         before: LinkStep,
         undo_len: usize,
     ) {
-        if self.book.first_locked_in(self.sheet, range).is_some() {
-            return;
+        let mut removed = false;
+        for &range in parts {
+            if self.book.first_locked_in(self.sheet, range).is_none() {
+                removed |= self.book.remove_links_touching(self.sheet, range);
+            }
         }
-        if self.book.remove_links_touching(self.sheet, range) {
+        if removed {
             self.record_links(before, undo_len);
         }
     }

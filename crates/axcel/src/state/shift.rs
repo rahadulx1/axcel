@@ -41,6 +41,14 @@ impl GridState {
             };
             return result.map_err(|_| "Those rows or columns can't be changed");
         }
+        // Moving cells past rows that do not show would mix them up unseen.
+        let below = CellRange::new(
+            self.selection().start,
+            axcel_core::CellRef::new(axcel_core::MAX_ROWS - 1, self.selection().end.col),
+        );
+        if !self.book.filtered_rows_in(self.sheet, below).is_empty() {
+            return Err("Clear the filter to insert or delete cells here, or select whole rows");
+        }
         if self.book.active_protection(self.sheet).is_some() {
             return Err("Cells can't be inserted or deleted on a protected sheet");
         }

@@ -295,10 +295,12 @@ impl GridState {
                 CellRange::new(CellRef::new(s.start.row, target.end.col + 1), s.end)
             };
             let sheet = self.sheet;
+            let filtered = self.book.filtered_rows_in(sheet, cleared);
             let edits = self
                 .book
                 .inputs_in(sheet, cleared)
                 .into_iter()
+                .filter(|(at, _)| filtered.binary_search(&at.row).is_err())
                 .map(|(at, _)| (sheet, at, String::new()))
                 .collect();
             self.clip = None;
@@ -307,7 +309,7 @@ impl GridState {
             self.apply(edits);
             // Cleared as Clear Contents clears, links and all.
             if self.refusal_count() == refusals {
-                self.clear_links_touching(cleared, links, undo_len);
+                self.clear_links_touching(&cleared.rows_but(&filtered), links, undo_len);
             }
         } else {
             let dest = match (vertical, target.end == s.end) {
@@ -351,6 +353,15 @@ impl GridState {
     pub(super) fn fill_with(&mut self, fill: Fill, values: Option<&[f64]>) {
         if self.fill_meets_merges(fill.source, fill.dest) {
             return;
+        }
+        // Past rows a filter hides, cells are copied to those shown and
+        // nothing is done to the others, as in Excel.
+        if !self.book.filtered_rows_in(self.sheet, fill.dest).is_empty() {
+            let copied = Fill {
+                series: false,
+                ..fill
+            };
+            return self.fill_cells(copied, None);
         }
         let validation = self.fill_validations(fill.source, fill.dest, fill.vertical);
         let (sparklines, undo_len) = (self.book.sparkline_snapshot(), self.undo.len());
@@ -399,11 +410,14 @@ impl GridState {
         let sheet = self.sheet;
         let book = &self.book;
         let (source_start, source_len) = fill.source_span();
+        let filtered = book.filtered_rows_in(sheet, fill.dest);
+        let hidden = |row: u32| filtered.binary_search(&row).is_ok();
         let dest_len = u64::from(fill.dest_span().end() - fill.dest_span().start() + 1);
 
         // Each lane (column when filling down) is filled from its own cells.
         let lanes: Vec<(u32, Vec<CellRef>, Vec<Seed>)> = fill
             .lanes()
+            .filter(|&across| fill.vertical || !hidden(across))
             .filter_map(|across| {
                 let cells: Vec<CellRef> = (0..source_len)
                     .map(|i| fill.at(source_start + i, across))
@@ -435,6 +449,7 @@ impl GridState {
         let mut edits: Vec<(SheetId, CellRef, String)> = book
             .inputs_in(sheet, fill.dest)
             .into_iter()
+            .filter(|(at, _)| !hidden(at.row))
             .map(|(at, _)| (sheet, at, String::new()))
             .collect();
         // Copies of cells holding rich text, which keep their runs, and of
@@ -456,6 +471,15 @@ impl GridState {
             let mut run: Option<(u32, u32, Option<NumberFormat>)> = None;
             let mut style_run: Option<(u32, u32, CellStyle, bool)> = None;
             for along in fill.dest_span() {
+                if fill.vertical && hidden(along) {
+                    if let Some((first, last, Some(f))) = run.take() {
+                        runs.push((first, last, across, f));
+                    }
+                    if let Some((first, last, s, true)) = style_run.take() {
+                        style_runs.push((first, last, across, s));
+                    }
+                    continue;
+                }
                 let (i, filled) = series.at(i64::from(along) - i64::from(source_start));
                 let (from, to) = (cells[i], fill.at(along, across));
                 let mut format = book.applied_format(sheet, from).cloned();

@@ -41,7 +41,11 @@ impl GridState {
         }
         let (sheet, active) = (self.sheet, self.active);
         let mut edits = Vec::new();
+        let filtered = self.book.filtered_rows_in(sheet, selection);
         for row in selection.start.row..=selection.end.row {
+            if filtered.binary_search(&row).is_ok() {
+                continue;
+            }
             for col in selection.start.col..=selection.end.col {
                 let to = CellRef::new(row, col);
                 if self.merge_anchor(to) != to {
@@ -152,28 +156,36 @@ impl GridState {
             return;
         }
         let (sheet, range) = (self.sheet, self.selection());
+        // Only what a filter shows is cleared.
+        let filtered = self.book.filtered_rows_in(sheet, range);
+        let shown = range.rows_but(&filtered);
         let edits: Vec<(SheetId, CellRef, String)> = self
             .book
             .inputs_in(sheet, range)
             .into_iter()
+            .filter(|(at, _)| filtered.binary_search(&at.row).is_err())
             .map(|(at, _)| (sheet, at, String::new()))
             .collect();
         let undo_len = self.undo.len();
         let (links_before, notes_before) = (LinkStep::capture(self), NoteStep::capture(self));
         let layers = FormatLayers::capture(&self.book, sheet);
-        self.book.set_style(sheet, range, StylePatch::clear());
-        self.book.set_format(sheet, range, NumberFormat::general());
-        self.book.unmerge(sheet, range);
-        self.book.clear_conditional_rules(sheet, Some(range));
+        for &part in &shown {
+            self.book.set_style(sheet, part, StylePatch::clear());
+            self.book.set_format(sheet, part, NumberFormat::general());
+            self.book.unmerge(sheet, part);
+            self.book.clear_conditional_rules(sheet, Some(part));
+        }
         self.apply_with(edits, Some(layers));
-        self.book.clear_hyperlink(sheet, range);
+        for &part in &shown {
+            self.book.clear_hyperlink(sheet, part);
+        }
         let noted: Vec<CellRef> = self
             .book
             .notes(sheet)
             .map(|notes| {
                 notes
                     .keys()
-                    .filter(|at| range.contains(**at))
+                    .filter(|at| range.contains(**at) && filtered.binary_search(&at.row).is_err())
                     .copied()
                     .collect()
             })

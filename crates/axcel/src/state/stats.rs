@@ -11,7 +11,9 @@ use super::GridState;
 /// settle, since a drag changes it on every mouse move.
 pub const STATS_AT_ONCE_CELLS: u64 = 20_000;
 
-/// Counts and sums over the selected cells that hold something.
+/// Counts and sums over the selected cells that hold something and show:
+/// those in rows and columns that are hidden or filtered out do not count,
+/// as in Excel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SelectionStats {
     /// Cells holding anything.
@@ -63,7 +65,16 @@ impl GridState {
             min: f64::INFINITY,
             max: f64::NEG_INFINITY,
         };
-        for (_, value) in self.values_in(self.selection()) {
+        // Cells come row by row.
+        let mut row = (u32::MAX, false);
+        let cols: std::collections::HashSet<u32> = self.book.hidden_cols(self.sheet).collect();
+        for (at, value) in self.values_in(self.selection()) {
+            if row.0 != at.row {
+                row = (at.row, self.book.is_row_hidden(self.sheet, at.row));
+            }
+            if row.1 || cols.contains(&at.col) {
+                continue;
+            }
             stats.count += 1;
             if let CellValue::Number(n) = value {
                 stats.numbers += 1;
@@ -115,6 +126,36 @@ mod tests {
         s.select(at("A2"), true);
         assert!(s.known_selection_stats().is_none(), "the cells changed");
         assert_eq!(s.selection_stats().sum, 14.);
+    }
+
+    #[test]
+    fn what_a_filter_hides_does_not_count() {
+        let mut s = GridState::new(Book::new());
+        for (cell, input) in [
+            ("A1", "Region"),
+            ("A2", "North"),
+            ("A3", "South"),
+            ("A4", "North"),
+            ("B1", "Price"),
+            ("B2", "10"),
+            ("B3", "200"),
+            ("B4", "3"),
+        ] {
+            s.set_cell(at(cell), input).unwrap();
+        }
+        s.select(at("A1"), false);
+        s.select(at("B4"), true);
+        assert_eq!(s.selection_stats().sum, 213.);
+        s.toggle_filter().unwrap();
+        let only = axcel_core::ColumnFilter::values(vec!["North".into()], false);
+        s.set_column_filter(0, Some(only));
+        s.select(at("A1"), false);
+        s.select(at("B4"), true);
+        let stats = s.selection_stats();
+        assert_eq!((stats.count, stats.numbers, stats.sum), (6, 2, 13.));
+        s.book.set_col_hidden(s.sheet, 1, true);
+        s.revision += 1;
+        assert_eq!(s.selection_stats().count, 3);
     }
 
     #[test]
