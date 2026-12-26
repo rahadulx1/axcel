@@ -292,7 +292,8 @@ impl GridState {
                     _ => true,
                 }
         };
-        if change.lines.is_some()
+        if change.other_way
+            || change.lines.is_some()
             || change.sheet.is_some()
             || !change.also.is_empty()
             || change.batch.is_some()

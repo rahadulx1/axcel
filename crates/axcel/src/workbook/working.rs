@@ -91,8 +91,10 @@ impl Workbook {
         self.working = Some(self.begin_work(what, window, cx));
         self.hold_others(true, cx);
         let work = cx.background_executor().spawn(async move {
+            let mark = state.mark();
             let result = f(&mut state);
             state.carry_to_group();
+            state.keep_version(mark);
             (state, result)
         });
         cx.spawn_in(window, async move |this, cx| {

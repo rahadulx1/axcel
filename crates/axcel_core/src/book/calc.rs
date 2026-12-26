@@ -121,6 +121,10 @@ impl Book {
         self.calc.put_off_over = most;
     }
 
+    pub(super) fn large_calculations_put_off(&self) -> Option<usize> {
+        self.calc.put_off_over
+    }
+
     /// A copy to try values in, which follows every change at once.
     pub(super) fn scratch(&self) -> Self {
         let mut scratch = self.clone();
