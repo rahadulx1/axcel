@@ -441,6 +441,7 @@ impl GridState {
             })
             .collect();
         if lanes.len() as u64 * dest_len > MAX_TILED_EDITS {
+            self.refuse("The selection is too large to fill at once");
             return;
         }
 

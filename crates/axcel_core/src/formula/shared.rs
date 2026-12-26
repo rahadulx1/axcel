@@ -34,6 +34,9 @@ pub struct SharedTree {
     /// defined names, table references or runs of sheets, which depend
     /// on the book and not only on the formula's text.
     reads_more: bool,
+    /// Whether a copy that moves with all it reads computes what it did
+    /// (see [`Expr::is_steady`]).
+    steady: bool,
     /// Whether `reads` tells every reference in the text: none is to
     /// another book or inside an array constant.
     reads_all: bool,
@@ -270,6 +273,7 @@ impl SharedTree {
         Self {
             text: text.into(),
             template: TextTemplate::new(text),
+            steady: !reads_more && reads_all && expr.is_steady(),
             expr,
             moves,
             reads: reads.into(),
@@ -285,6 +289,12 @@ impl SharedTree {
     /// dependencies are worked out for it rather than from the tree.
     pub fn reads_more(&self) -> bool {
         self.reads_more
+    }
+
+    /// Whether a copy that moves along with all it reads computes what it
+    /// did.
+    pub(crate) fn is_steady(&self) -> bool {
+        self.steady
     }
 
     /// Whether every copy reads nothing but single cells, each copy as

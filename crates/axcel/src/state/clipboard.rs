@@ -126,6 +126,11 @@ impl Clip {
         }
     }
 
+    /// How many cells it holds something of.
+    pub fn len(&self) -> usize {
+        self.cells.len()
+    }
+
     /// The text this copy put on the system clipboard.
     pub fn text(&self) -> &str {
         &self.text

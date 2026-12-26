@@ -19,6 +19,7 @@ use super::{
     Cancel, Confirm, DeleteSheet, Drag, InsertSheet, LINE_H, RenameSheet, TabNext, TabPrev,
     Workbook, colors,
 };
+use crate::state::GridState;
 use crate::workbook::tokens::{self, TokenStyle};
 
 actions!(axcel, [DuplicateSheet, HideSheet, UnhideSheets]);
@@ -177,12 +178,8 @@ pub(super) fn color_menu() -> MenuItem {
 impl Workbook {
     /// The sheet commands beyond the Sheet menu's basics.
     pub(super) fn tab_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(|this, _: &DuplicateSheet, _, cx| {
-            let mut result = Ok(());
-            this.update(cx, |s| result = s.duplicate_sheet());
-            if let Err(e) = result {
-                this.notice = Some(Notice::error(e.to_string()));
-            }
+        root.on_action(cx.listener(|this, _: &DuplicateSheet, window, cx| {
+            this.work_refusable("Copying the sheet", window, cx, GridState::duplicate_sheet);
         }))
         .on_action(cx.listener(|this, _: &HideSheet, _, cx| {
             let mut result = Ok(());

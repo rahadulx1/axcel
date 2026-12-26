@@ -11,7 +11,7 @@ use super::dialog_field::{disabled_choice, error_line, framed, row};
 use super::forms::Form;
 use super::text_input::TextTarget;
 use super::{Cancel, Confirm, Workbook, dialog};
-use crate::state::SeriesRequest;
+use crate::state::{GridState, SeriesRequest};
 
 actions!(axcel, [FillUp, FillLeft, FillSeries]);
 
@@ -72,11 +72,11 @@ impl SeriesDialog {
 
 impl Workbook {
     pub(super) fn on_series_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(|this, _: &FillUp, _, cx| {
-            this.refusable(cx, |s| s.try_fill_up());
+        root.on_action(cx.listener(|this, _: &FillUp, window, cx| {
+            this.fill(window, cx, GridState::try_fill_up);
         }))
-        .on_action(cx.listener(|this, _: &FillLeft, _, cx| {
-            this.refusable(cx, |s| s.try_fill_left());
+        .on_action(cx.listener(|this, _: &FillLeft, window, cx| {
+            this.fill(window, cx, GridState::try_fill_left);
         }))
         .on_action(cx.listener(|this, _: &FillSeries, window, cx| {
             this.open_series(window, cx);
@@ -157,7 +157,7 @@ impl Workbook {
             trend: d.trend && d.trend_allowed(),
         };
         self.close_form(window, cx);
-        self.refusable(cx, |s| s.try_fill_series(request));
+        self.fill(window, cx, move |s| s.try_fill_series(request));
     }
 
     #[track_caller]

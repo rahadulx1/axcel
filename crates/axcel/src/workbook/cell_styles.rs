@@ -293,7 +293,9 @@ impl Workbook {
         self.close_cell_styles(window, cx);
         let style = self.state.book.named_style(name.name());
         if style.is_some() || name.name() == NORMAL {
-            self.update(cx, |s| s.apply_cell_style(style.as_ref()));
+            self.work_unless_modal("Formatting", window, cx, move |s| {
+                s.apply_cell_style(style.as_ref());
+            });
         }
     }
 

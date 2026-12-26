@@ -30,7 +30,7 @@ use number::{CUSTOM, Category, MAX_DECIMALS, MAX_INDENT, NumberChoice};
 
 use super::text_input::{Surface, TextTarget};
 use super::{CONTEXT, Cancel, LINE_H, Workbook, colors, controls, dialog, primary, widgets};
-use crate::state::{Edges, MergeKind, Zone};
+use crate::state::{Edges, GridState, MergeKind, Zone};
 use crate::workbook::tokens::{self, TokenStyle};
 
 actions!(axcel, [FormatCells]);
@@ -667,8 +667,8 @@ impl Workbook {
         }
         let merge = (d.merged != d.original_merged).then_some(d.merged);
         self.close_format_cells(window, cx);
-        let mut merged = Ok(0);
-        self.update(cx, |s| {
+        let format_all = move |s: &mut GridState| {
+            let mut merged = Ok(0);
             let undo_len = s.undo_len();
             match merge {
                 // A selection that cannot be merged stays as it is.
@@ -685,12 +685,24 @@ impl Workbook {
             }
             s.delete_number_formats(&d.deleted);
             s.merge_changes_since(undo_len);
-        });
+            merged
+        };
         // What the merge discarded, or why it could not merge, is said as
         // the ribbon's Merge says it.
-        if merge == Some(true) {
-            self.notice = super::merges::merge_notice(merged);
+        if self.is_modal() {
+            return;
         }
+        self.work(
+            "Formatting",
+            window,
+            cx,
+            format_all,
+            move |this, merged, _, _| {
+                if merge == Some(true) {
+                    this.notice = super::merges::merge_notice(merged);
+                }
+            },
+        );
     }
 
     fn edit_format_cells(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut FormatDialog)) {

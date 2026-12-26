@@ -234,15 +234,15 @@ impl Workbook {
         .on_action(cx.listener(|this, _: &PivotOptions, window, cx| {
             this.open_pivot_options(window, cx);
         }))
-        .on_action(cx.listener(|this, _: &RefreshPivot, _, cx| {
-            let mut result = Ok(0);
-            this.update(cx, |s| result = s.refresh_pivot());
-            this.pivot_notice(result.map(refreshed), cx);
+        .on_action(cx.listener(|this, _: &RefreshPivot, window, cx| {
+            this.pivot_work("Refreshing", window, cx, |s| {
+                s.refresh_pivot().map(refreshed)
+            });
         }))
-        .on_action(cx.listener(|this, _: &RefreshAllPivots, _, cx| {
-            let mut result = Ok(0);
-            this.update(cx, |s| result = s.refresh_all_pivots());
-            this.pivot_notice(result.map(refreshed), cx);
+        .on_action(cx.listener(|this, _: &RefreshAllPivots, window, cx| {
+            this.pivot_work("Refreshing", window, cx, |s| {
+                s.refresh_all_pivots().map(refreshed)
+            });
         }))
         .on_action(cx.listener(|this, _: &PivotFields, window, cx| {
             this.toggle_field_list(window, cx);
@@ -250,19 +250,32 @@ impl Workbook {
         .on_action(cx.listener(|this, _: &PivotFieldSettings, window, cx| {
             this.open_field_settings(window, cx);
         }))
-        .on_action(cx.listener(|this, action: &DesignPivot, _, cx| {
-            let mut result = Ok(());
-            this.update(cx, |s| result = s.design_pivot(action.design));
-            this.pivot_notice(result.map(|()| None), cx);
+        .on_action(cx.listener(|this, action: &DesignPivot, window, cx| {
+            let design = action.design;
+            this.pivot_work("Refreshing", window, cx, move |s| {
+                s.design_pivot(design).map(|()| None)
+            });
         }))
-        .on_action(cx.listener(|this, _: &RemovePivot, _, cx| {
-            let mut result = Ok(());
-            this.update(cx, |s| result = s.remove_pivot());
-            this.pivot_notice(result.map(|()| None), cx);
+        .on_action(cx.listener(|this, _: &RemovePivot, window, cx| {
+            this.pivot_work("Removing", window, cx, |s| s.remove_pivot().map(|()| None));
         }))
     }
 
     /// Says how a pivot command went, when there is something to say.
+    fn pivot_work(
+        &mut self,
+        what: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut GridState) -> Result<Option<String>, String> + Send + 'static,
+    ) {
+        if !self.is_modal() {
+            self.work(what, window, cx, f, |this, result, _, cx| {
+                this.pivot_notice(result, cx);
+            });
+        }
+    }
+
     fn pivot_notice(&mut self, result: Result<Option<String>, String>, cx: &mut Context<Self>) {
         match result {
             Ok(Some(text)) => self.notice = Some(Notice::info(text)),

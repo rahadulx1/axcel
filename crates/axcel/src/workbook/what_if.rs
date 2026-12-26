@@ -10,7 +10,7 @@ use super::dialog_field::{error_line, labelled, row};
 use super::forms::Form;
 use super::text_input::TextTarget;
 use super::{Cancel, Confirm, Workbook, dialog};
-use crate::state::GoalSeekRefusal;
+use crate::state::{GoalSeekRefusal, GridState};
 
 actions!(axcel, [GoalSeek, DataTable]);
 
@@ -182,8 +182,26 @@ impl Workbook {
             }
         };
         let (set, by) = (d.set.text().to_owned(), d.by.text().to_owned());
-        let mut ended = Ok(None);
-        self.apply(cx, |s| ended = s.goal_seek(&set, target, &by));
+        let seek = move |s: &mut GridState| s.goal_seek(&set, target, &by);
+        self.work(
+            "Seeking",
+            window,
+            cx,
+            seek,
+            move |this, ended, window, cx| {
+                this.show_goal(target, ended, window, cx);
+            },
+        );
+    }
+
+    /// How a goal seek for `target` ended.
+    fn show_goal(
+        &mut self,
+        target: f64,
+        ended: Result<Option<(CellRef, axcel_core::GoalSought)>, GoalSeekRefusal>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match ended {
             Err(refusal) => {
                 if let Some(Form::GoalSeek(d)) = &mut self.forms.dialog {
@@ -217,7 +235,7 @@ impl Workbook {
     fn end_goal_status(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_form(window, cx);
         if !keep {
-            self.apply(cx, |s| s.undo());
+            self.work("Undoing", window, cx, GridState::undo, |_, (), _, _| {});
         }
     }
 
@@ -226,18 +244,23 @@ impl Workbook {
             return;
         };
         let (row, col) = (d.row.text().to_owned(), d.col.text().to_owned());
-        let mut made = Ok(());
-        self.apply(cx, |s| made = s.make_data_table(&row, &col));
-        match made {
-            Ok(()) => self.close_form(window, cx),
-            Err(e) => {
-                if let Some(Form::DataTable(d)) = &mut self.forms.dialog {
-                    d.error = Some(e);
-                    d.buffer().select_all();
+        let make = move |s: &mut GridState| s.make_data_table(&row, &col);
+        self.work(
+            "Calculating",
+            window,
+            cx,
+            make,
+            |this, made, window, cx| match made {
+                Ok(()) => this.close_form(window, cx),
+                Err(e) => {
+                    if let Some(Form::DataTable(d)) = &mut this.forms.dialog {
+                        d.error = Some(e);
+                        d.buffer().select_all();
+                    }
+                    cx.notify();
                 }
-                cx.notify();
-            }
-        }
+            },
+        );
     }
 
     #[track_caller]

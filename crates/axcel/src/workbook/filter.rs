@@ -25,7 +25,7 @@ use super::{
     Cancel, Confirm, MoveDown, MoveLeft, MoveRight, MoveUp, TabNext, TabPrev, Workbook, colors,
     controls, dialog, flyout, sheet_look, widgets,
 };
-use crate::state::FilterKind;
+use crate::state::{FilterKind, GridState};
 use crate::workbook::tokens::{self, TokenStyle};
 use gpui::Role;
 use gpui::accesskit::HasPopup;
@@ -968,17 +968,9 @@ impl Workbook {
     }
 
     /// Data > Filter: turns the AutoFilter on or off.
-    pub(super) fn toggle_filter(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter_menu = None;
-        let mut result = Ok(());
-        self.update(cx, |s| result = s.toggle_filter());
-        self.report(result);
-    }
-
-    fn report(&mut self, result: Result<(), &'static str>) {
-        if let Err(e) = result {
-            self.notice = Some(Notice::error(e));
-        }
+        self.work_refusable("Filtering", window, cx, GridState::toggle_filter);
     }
 
     /// Dropdown buttons over the headings of the filters (the sheet's
@@ -1161,7 +1153,9 @@ impl Workbook {
             return;
         };
         self.close_filter_menu(window, cx);
-        self.update(cx, |s| s.set_column_filter_in(&scope, col, filter));
+        self.work_unless_modal("Filtering", window, cx, move |s| {
+            s.set_column_filter_in(&scope, col, filter);
+        });
     }
 
     /// OK, or Enter: applies whatever the open pane describes.

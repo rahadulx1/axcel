@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use super::copies::FormulaOf;
 use super::deps::{FastMap, FastSet, Readers};
 use super::spill::{Spills, intersection};
 use super::{Addr, Book, Cell, Content, cells_of};
@@ -205,6 +206,23 @@ impl Book {
             return Vec::new();
         }
         self.calc.circular.iter().map(|a| (a.sheet, a.at)).collect()
+    }
+
+    /// Whether formulas that move along with all they read may keep the
+    /// values they have (see [`Book::keeps_value`]): not while a
+    /// calculation waits to be asked for, nor beside arrays that spill or
+    /// data tables, which cells moving about get in the way of.
+    pub(super) fn may_keep_values(&self) -> bool {
+        self.settings.automatic
+            && self.calc.spills.anchor_count() == 0
+            && self.sheets.iter().all(|s| s.grid.data_tables.is_empty())
+    }
+
+    /// Whether the formula in `addr` keeps its value when it moves with
+    /// all it reads: it looks at nothing but values, and the last time it
+    /// ran nothing was noted that it would have to find out again.
+    pub(super) fn keeps_value(&self, addr: Addr, formula: FormulaOf<'_>) -> bool {
+        formula.is_steady() && self.calc.is_plain(addr)
     }
 
     fn recalculate_now(&mut self, changed: &[Addr]) {
@@ -770,6 +788,17 @@ impl Calc {
     /// Formulas that read `cell` through a resolved reference.
     pub fn readers_of(&self, cell: Addr, out: &mut Vec<Addr>) {
         self.readers.readers_of(cell, out);
+    }
+
+    /// Whether nothing is noted of `formula`: it is not volatile, waits for
+    /// nothing, is on no cycle, resolved no reference as it ran and made no
+    /// array.
+    fn is_plain(&self, formula: Addr) -> bool {
+        !self.volatile.contains(&formula)
+            && !self.pending.contains(&formula)
+            && !self.circular.contains(&formula)
+            && !self.arrays.contains(&formula)
+            && !self.reads.contains_key(&formula)
     }
 
     /// Forgets a formula that was removed or moved.

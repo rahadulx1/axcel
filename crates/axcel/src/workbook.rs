@@ -492,7 +492,7 @@ where
         |_, _, _| {},
         move |_, (), window, _| {
             let moving = workbook.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase != gpui::DispatchPhase::Capture {
                     return;
                 }
@@ -502,18 +502,18 @@ where
                             moved(wb, event.position, cx);
                         } else {
                             // Let go outside the window.
-                            wb.end_drag((false, false), cx);
+                            wb.end_drag((false, false), window, cx);
                             cx.notify();
                         }
                     })
                     .ok();
             });
             let ending = workbook.clone();
-            window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+            window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
                 if phase == gpui::DispatchPhase::Capture && event.button == MouseButton::Left {
                     ending
                         .update(cx, |wb, cx| {
-                            wb.end_drag((false, false), cx);
+                            wb.end_drag((false, false), window, cx);
                             cx.notify();
                         })
                         .ok();
@@ -688,6 +688,10 @@ pub struct Workbook {
     /// here or in another window on the book.
     working: Option<working::Working>,
     held: bool,
+    /// The most cells the workbook had when a command was run, and how many
+    /// the next is to write if that is more (see `Workbook::work`).
+    most_held: usize,
+    expected: usize,
     /// The book is being written to its file.
     saving: bool,
     /// When the file was last written, as far as this window knows, to
@@ -863,6 +867,8 @@ impl Workbook {
             loading_ui: loading::LoadingUi::default(),
             working: None,
             held: false,
+            most_held: 0,
+            expected: 0,
             saving: false,
             file_modified: None,
             watcher: None,
@@ -1281,7 +1287,7 @@ impl Workbook {
             self.drag = Drag::None;
             if let Some(target) = self.state.fill_to_adjacent() {
                 let series = !event.modifiers.control;
-                self.refusable(cx, |s| s.try_fill_to_with(target, series));
+                self.fill_to(target, series, window, cx);
             }
             return;
         }
@@ -1323,19 +1329,27 @@ impl Workbook {
     /// Mouse release: a fill-handle drag fills, a move drag moves, a
     /// resize becomes one undo step; other drags just end. `control` and
     /// `alt` are the modifiers held at release, which decide copying.
-    fn end_drag(&mut self, (control, alt): (bool, bool), cx: &mut Context<Self>) {
+    fn end_drag(
+        &mut self,
+        (control, alt): (bool, bool),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.scroll_repeat = None;
         match std::mem::replace(&mut self.drag, Drag::None) {
             // Cells selected while the Format Painter holds formats are
             // painted.
-            Drag::Cells | Drag::Lines => self.paint_selection(cx),
+            Drag::Cells | Drag::Lines => self.paint_selection(window, cx),
             Drag::Fill { target, copy } => {
                 let series = !(copy || control);
-                self.refusable(cx, |s| s.try_fill_to_with(target, series));
+                self.fill_to(target, series, window, cx);
             }
             Drag::Move { target, copy, .. } => {
                 let copy = copy || alt;
-                self.refusable(cx, |s| s.move_selection(target.start, copy));
+                let what = if copy { "Copying" } else { "Moving" };
+                self.work_refusable(what, window, cx, move |s| {
+                    s.move_selection(target.start, copy)
+                });
             }
             Drag::TableResize { table, target } => {
                 self.table_command(cx, |s| s.drop_table_handle(table, target));
@@ -2587,8 +2601,9 @@ impl Workbook {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
-                    this.end_drag((event.modifiers.control, event.modifiers.alt), cx);
+                cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                    let keys = (event.modifiers.control, event.modifiers.alt);
+                    this.end_drag(keys, window, cx);
                 }),
             )
             .child(self.scroll_arrow(axis, false, back, at_start, cx))
@@ -3206,8 +3221,9 @@ impl Workbook {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
-                    this.end_drag((event.modifiers.control, event.modifiers.alt), cx);
+                cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                    let keys = (event.modifiers.control, event.modifiers.alt);
+                    this.end_drag(keys, window, cx);
                 }),
             )
             // The Format Painter's cursor: the system has no brush.
@@ -3232,7 +3248,7 @@ impl Workbook {
     }
 
     fn grid_handlers(root: Div, cx: &mut Context<Self>) -> Div {
-        handlers!(root, cx, {
+        let root = handlers!(root, cx, {
             MoveLeft => |s| s.arrow(Direction::Left, false),
             MoveRight => |s| s.arrow(Direction::Right, false),
             SelectUp => |s| s.arrow(Direction::Up, true),
@@ -3253,7 +3269,6 @@ impl Workbook {
             TabPrev => |s| s.tab(false),
             ToggleAbsolute => GridState::toggle_absolute,
             Backspace => GridState::backspace,
-            Delete => GridState::delete,
             PageUp => |s| s.page(false, false),
             PageDown => |s| s.page(true, false),
             SelectPageUp => |s| s.page(false, true),
@@ -3261,9 +3276,6 @@ impl Workbook {
             GoToEnd => |s| s.go_end(false),
             SelectToEnd => |s| s.go_end(true),
             SelectToStart => GridState::select_to_start,
-            FillSelection => GridState::confirm_all,
-            ClearAll => GridState::clear_all,
-            ClearContents => GridState::clear_contents,
             Home => |s| s.home(false),
             SelectHome => |s| s.home(true),
             End => |s| s.end(false),
@@ -3275,6 +3287,27 @@ impl Workbook {
             DeleteWordBack => GridState::delete_word_back,
             GoToStart => GridState::go_home,
             SelectAll => GridState::select_all,
+        })
+        .on_action(cx.listener(|this, _: &Delete, window, cx| {
+            this.work_on_cells("Deleting", window, cx, GridState::delete);
+        }))
+        .on_action(cx.listener(|this, _: &FillSelection, window, cx| {
+            this.expect_selection();
+            this.work_unless_modal("Filling", window, cx, GridState::confirm_all);
+        }))
+        .on_action(cx.listener(|this, _: &ClearAll, window, cx| {
+            this.work_unless_modal("Clearing", window, cx, GridState::clear_all);
+        }))
+        .on_action(cx.listener(|this, _: &ClearContents, window, cx| {
+            this.work_unless_modal("Clearing", window, cx, GridState::clear_contents);
+        }))
+        .on_action(cx.listener(|this, _: &Undo, window, cx| {
+            this.work_unless_modal("Undoing", window, cx, GridState::undo);
+        }))
+        .on_action(cx.listener(|this, _: &Redo, window, cx| {
+            this.work_unless_modal("Redoing", window, cx, GridState::redo);
+        }));
+        styling::formatting!(root, cx, {
             FormatGeneral => |s| s.set_number_format(NumberFormat::general()),
             FormatNumber => |s| s.set_number_format(NumberFormat::new("#,##0.00")),
             FormatCurrency => |s| s.set_number_format(NumberFormat::new("$#,##0.00")),
@@ -3285,12 +3318,6 @@ impl Workbook {
             IncreaseDecimal => |s| s.change_decimals(1),
             DecreaseDecimal => |s| s.change_decimals(-1),
         })
-        .on_action(cx.listener(|this, _: &Undo, window, cx| {
-            this.work_unless_modal("Undoing", window, cx, GridState::undo);
-        }))
-        .on_action(cx.listener(|this, _: &Redo, window, cx| {
-            this.work_unless_modal("Redoing", window, cx, GridState::redo);
-        }))
     }
 
     fn early_handlers(root: Div, cx: &mut Context<Self>) -> Div {
@@ -3358,20 +3385,24 @@ impl Workbook {
             .on_action(cx.listener(|this, _: &InsertTime, window, cx| {
                 this.grid_only(window, cx, |s| s.insert_now(true));
             }))
-            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(false, cx)))
-            .on_action(cx.listener(|this, _: &Cut, _, cx| this.copy(true, cx)))
-            .on_action(cx.listener(|this, _: &Paste, _, cx| {
-                this.paste_with(crate::state::PasteSpecial::default(), cx);
+            .on_action(cx.listener(|this, _: &Copy, window, cx| this.copy(false, window, cx)))
+            .on_action(cx.listener(|this, _: &Cut, window, cx| this.copy(true, window, cx)))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| {
+                this.paste_with(crate::state::PasteSpecial::default(), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &clipboard::PasteValues, _, cx| {
-                this.paste_with(crate::state::PasteSpecial::values(), cx);
+            .on_action(cx.listener(|this, _: &clipboard::PasteValues, window, cx| {
+                this.paste_with(crate::state::PasteSpecial::values(), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &clipboard::PasteFormats, _, cx| {
-                this.paste_with(crate::state::PasteSpecial::formats(), cx);
-            }))
-            .on_action(cx.listener(|this, _: &clipboard::PasteTranspose, _, cx| {
-                this.paste_with(crate::state::PasteSpecial::transposed(), cx);
-            }))
+            .on_action(
+                cx.listener(|this, _: &clipboard::PasteFormats, window, cx| {
+                    this.paste_with(crate::state::PasteSpecial::formats(), window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &clipboard::PasteTranspose, window, cx| {
+                    this.paste_with(crate::state::PasteSpecial::transposed(), window, cx);
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &clipboard::PasteSpecialDialog, window, cx| {
                     this.open_paste_special(window, cx);
@@ -3395,14 +3426,14 @@ impl Workbook {
                     this.open_calc_dialog(window, cx);
                 }),
             )
-            .on_action(cx.listener(|this, _: &calc::CalculateNow, _, cx| {
-                this.update(cx, GridState::calculate_now);
+            .on_action(cx.listener(|this, _: &calc::CalculateNow, window, cx| {
+                this.work_unless_modal("Calculating", window, cx, GridState::calculate_now);
             }))
-            .on_action(cx.listener(|this, _: &calc::CalculateSheet, _, cx| {
-                this.update(cx, GridState::calculate_sheet);
+            .on_action(cx.listener(|this, _: &calc::CalculateSheet, window, cx| {
+                this.work_unless_modal("Calculating", window, cx, GridState::calculate_sheet);
             }))
-            .on_action(cx.listener(|this, _: &calc::CalculateAll, _, cx| {
-                this.update(cx, GridState::calculate_all);
+            .on_action(cx.listener(|this, _: &calc::CalculateAll, window, cx| {
+                this.work_unless_modal("Calculating", window, cx, GridState::calculate_all);
             }))
             .on_action(cx.listener(|this, _: &sort::SortDialog, window, cx| {
                 this.open_sort_dialog(window, cx);
@@ -3499,7 +3530,9 @@ impl Workbook {
             .on_action(
                 cx.listener(|this, _: &SortDescending, window, cx| this.sort(true, window, cx)),
             )
-            .on_action(cx.listener(|this, _: &ToggleFilter, _, cx| this.toggle_filter(cx)))
+            .on_action(
+                cx.listener(|this, _: &ToggleFilter, window, cx| this.toggle_filter(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
                 this.close_window(window, cx);
             }))
@@ -4401,7 +4434,9 @@ mod scroll_repeat_tests {
         wait(vcx, 62 * 4);
         assert_eq!(top(&wb, vcx), 6, "then a line every 62 ms");
         // Let go, it stops.
-        wb.update(vcx, |wb, cx| wb.end_drag((false, false), cx));
+        wb.update_in(vcx, |wb, window, cx| {
+            wb.end_drag((false, false), window, cx)
+        });
         wait(vcx, 1000);
         assert_eq!(top(&wb, vcx), 6);
         // Up at the top, it has nowhere to go and stops by itself.

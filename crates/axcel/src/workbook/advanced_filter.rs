@@ -12,7 +12,7 @@ use super::document::Notice;
 use super::forms::Form;
 use super::text_input::TextTarget;
 use super::{Cancel, Confirm, Workbook, dialog};
-use crate::state::{AdvancedBox, AdvancedRun};
+use crate::state::{AdvancedBox, AdvancedRun, GridState};
 
 actions!(
     axcel,
@@ -72,19 +72,32 @@ fn absolute(range: CellRange) -> String {
 
 impl Workbook {
     pub(super) fn on_filter_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(|this, _: &ClearFilter, _, cx| {
-            this.apply(cx, |s| s.clear_filter());
+        root.on_action(cx.listener(|this, _: &ClearFilter, window, cx| {
+            this.work(
+                "Filtering",
+                window,
+                cx,
+                GridState::clear_filter,
+                |_, _, _, _| {},
+            );
         }))
-        .on_action(cx.listener(|this, _: &ReapplyFilter, _, cx| {
-            this.apply(cx, |s| s.reapply_filter());
+        .on_action(cx.listener(|this, _: &ReapplyFilter, window, cx| {
+            this.work(
+                "Filtering",
+                window,
+                cx,
+                GridState::reapply_filter,
+                |_, _, _, _| {},
+            );
         }))
-        .on_action(cx.listener(|this, _: &FlashFill, _, cx| {
-            let mut filled = Ok(());
-            this.apply(cx, |s| filled = s.flash_fill());
-            if let Err(e) = filled {
-                this.notice = Some(Notice::error(e));
-                cx.notify();
-            }
+        .on_action(cx.listener(|this, _: &FlashFill, window, cx| {
+            let fill = GridState::flash_fill;
+            this.work("Filling", window, cx, fill, |this, filled, _, cx| {
+                if let Err(e) = filled {
+                    this.notice = Some(Notice::error(e));
+                    cx.notify();
+                }
+            });
         }))
         .on_action(cx.listener(|this, _: &AdvancedFilter, window, cx| {
             let list = this.state.advanced_filter_list();
@@ -132,25 +145,30 @@ impl Workbook {
         let [list, criteria, copy_to] =
             [&d.list, &d.criteria, &d.copy_to].map(|b| b.text().to_owned());
         let (copy, unique) = (d.copy, d.unique);
-        let mut ran = Ok(());
-        self.apply(cx, |s| {
-            ran = s.advanced_filter(AdvancedRun {
+        let filter = move |s: &mut GridState| {
+            s.advanced_filter(AdvancedRun {
                 list: &list,
                 criteria: &criteria,
                 copy_to: copy.then_some(&copy_to),
                 unique,
-            });
-        });
-        match ran {
-            Ok(()) => self.close_form(window, cx),
-            Err((field, error)) => {
-                self.edit_advanced(cx, |d| {
-                    d.enter(field);
-                    d.error = Some(error);
-                });
-                self.dialog_keys.enter_field();
-            }
-        }
+            })
+        };
+        self.work(
+            "Filtering",
+            window,
+            cx,
+            filter,
+            |this, ran, window, cx| match ran {
+                Ok(()) => this.close_form(window, cx),
+                Err((field, error)) => {
+                    this.edit_advanced(cx, |d| {
+                        d.enter(field);
+                        d.error = Some(error);
+                    });
+                    this.dialog_keys.enter_field();
+                }
+            },
+        );
     }
 
     fn advanced_row(

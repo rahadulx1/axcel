@@ -1,5 +1,6 @@
-//! Commands that go over a whole sheet (sorting, inserting and deleting
-//! rows, columns and cells, and undoing any step) worked out away from the
+//! Commands that can go over a whole sheet (sorting, inserting and
+//! deleting, copying, pasting, filling, clearing, formatting, calculating,
+//! and undoing any step) worked out away from the
 //! thread that draws. In a workbook of millions of cells they take seconds,
 //! and the window would not answer meanwhile.
 //!
@@ -74,7 +75,10 @@ impl Workbook {
             return;
         }
         let revision = self.state.revision();
-        if self.state.cells_held() <= AT_ONCE {
+        // A command that empties a sheet, or the undoing of one, has as much
+        // to do as when it was full.
+        self.most_held = self.most_held.max(self.state.cells_held());
+        if self.most_held.max(std::mem::take(&mut self.expected)) <= AT_ONCE {
             let result = f(&mut self.state);
             self.applied(revision, cx);
             then(self, result, window, cx);
@@ -133,6 +137,28 @@ impl Workbook {
     ) {
         if !self.is_modal() {
             self.work(what, window, cx, f, |_, (), _, _| {});
+        }
+    }
+
+    /// Has the next [`Workbook::work`] count on `cells` cells to be written,
+    /// however few the workbook has now.
+    pub(super) fn expect_cells(&mut self, cells: u64) {
+        self.expected = usize::try_from(cells).unwrap_or(usize::MAX);
+    }
+
+    /// [`Workbook::work_unless_modal`], but at once while a cell is being
+    /// edited: the command is then for the entry's text.
+    pub(super) fn work_on_cells(
+        &mut self,
+        what: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut GridState) + Send + 'static,
+    ) {
+        if self.state.editor().is_some() {
+            self.update(cx, f);
+        } else {
+            self.work_unless_modal(what, window, cx, f);
         }
     }
 

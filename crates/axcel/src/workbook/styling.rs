@@ -291,15 +291,19 @@ const FILL_BLUE: Color = Color::rgb(0xDDEBF7);
 const FILL_ORANGE: Color = Color::rgb(0xFCE4D6);
 const FILL_GRAY: Color = Color::rgb(0xD9D9D9);
 
-macro_rules! on {
+/// Handles commands that format the selected cells.
+macro_rules! formatting {
     ($el:expr, $cx:expr, { $($action:ty => $body:expr),* $(,)? }) => {
-        $el$(.on_action($cx.listener(|this, _: &$action, _, cx| this.update(cx, $body))))*
+        $el$(.on_action($cx.listener(|this, _: &$action, window, cx| {
+            this.work_on_cells("Formatting", window, cx, $body);
+        })))*
     };
 }
+pub(super) use formatting;
 
 /// Handles the styling commands on the workbook's root element.
 pub(super) fn on_actions(root: Div, cx: &mut Context<Workbook>) -> Div {
-    on!(root, cx, {
+    formatting!(root, cx, {
         ToggleBold => |s| s.toggle_font(FontToggle::Bold),
         ToggleItalic => |s| s.toggle_font(FontToggle::Italic),
         ToggleUnderline => |s| s.toggle_font(FontToggle::Underline),

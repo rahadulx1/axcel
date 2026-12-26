@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use super::deps::FastMap;
+use super::deps::{FastMap, FastSet};
 use super::{Addr, Book, Cell, Grid, Note};
 use crate::formula;
 use crate::{
@@ -108,6 +108,9 @@ pub struct SortUndo {
     /// The sheet's groups and hidden rows, as they were, when the sort
     /// moved grouped rows.
     lines: Option<Box<super::outline::SortedLines>>,
+    /// The formulas that moved along with all they read, by where they
+    /// were, in order: their values went with them.
+    kept: Vec<CellRef>,
 }
 
 impl SortUndo {
@@ -345,6 +348,7 @@ impl Book {
 
         // Copies leave their runs together and join new ones together;
         // one by one, each would link its run again.
+        let kept = self.keeping_values(sheet, range, &cells, dest);
         self.leave_runs_where(sheet, |at| {
             range.contains_col(at.col) && dest.contains_key(&at.row)
         });
@@ -438,7 +442,8 @@ impl Book {
         }
         touched.sort_unstable();
         touched.dedup();
-        self.recalculate(&touched);
+        let landed = kept.iter().map(|at| CellRef::new(dest[&at.row], at.col));
+        self.recalculate_moved(touched, sheet, landed);
         SortUndo {
             sheet,
             range,
@@ -453,7 +458,80 @@ impl Book {
             notes,
             links,
             lines,
+            kept,
         }
+    }
+
+    /// The formulas among `cells`, all in the rows of `dest` and the
+    /// columns of `range`, that keep their values as the rows trade places:
+    /// copies that read only cells of their own row that move with them,
+    /// and cells no row takes along.
+    fn keeping_values(
+        &self,
+        sheet: SheetId,
+        range: CellRange,
+        cells: &[CellRef],
+        dest: &FastMap<u32, u32>,
+    ) -> Vec<CellRef> {
+        if !self.may_keep_values() {
+            return Vec::new();
+        }
+        let keeps = |at: CellRef| {
+            let addr = Addr { sheet, at };
+            let cell = self.cell(addr)?;
+            let (tree, offset) = cell.run_of_copy()?;
+            if !self.keeps_value(addr, cell.formula()?) {
+                return None;
+            }
+            let to = dest.get(&at.row)?;
+            let rows = i64::from(*to) - i64::from(at.row);
+            let (dr, dc) = (i64::from(offset.0), i64::from(offset.1));
+            tree.reads()
+                .iter()
+                .all(|read| {
+                    let (Some(now), Some(then)) = (read.at(dr, dc), read.at(dr + rows, dc)) else {
+                        return false;
+                    };
+                    let here = read.sheet.is_none_or(|s| s == sheet);
+                    let along = here
+                        && (now.start.row, now.end.row) == (at.row, at.row)
+                        && (then.start.row, then.end.row) == (*to, *to)
+                        && range.contains_col(now.start.col)
+                        && range.contains_col(now.end.col);
+                    let elsewhere =
+                        now == then && (!here || super::spill::intersection(now, range).is_none());
+                    along || elsewhere
+                })
+                .then_some(at)
+        };
+        cells.iter().filter_map(|at| keeps(*at)).collect()
+    }
+
+    /// Recalculates after the cells in `moved` traded places. Those in
+    /// `kept`, by where they are now, have their values; what else reads a
+    /// cell that moved does not.
+    fn recalculate_moved(
+        &mut self,
+        moved: Vec<Addr>,
+        sheet: SheetId,
+        kept: impl Iterator<Item = CellRef>,
+    ) {
+        let kept: FastSet<CellRef> = kept.collect();
+        if kept.is_empty() {
+            self.recalculate(&moved);
+            return;
+        }
+        let stays = |a: &Addr| a.sheet == sheet && kept.contains(&a.at);
+        let mut changed: FastSet<Addr> = FastSet::default();
+        for cell in moved {
+            changed.extend(self.dependents_of(cell).into_iter().filter(|a| !stays(a)));
+            if !stays(&cell) && self.cell(cell).is_some_and(|c| c.formula().is_some()) {
+                changed.insert(cell);
+            }
+        }
+        let mut changed: Vec<Addr> = changed.into_iter().collect();
+        changed.sort_unstable();
+        self.recalculate(&changed);
     }
 
     /// Reverses a [`Book::sort`]. Returns the sheet, range and keys that
@@ -473,6 +551,7 @@ impl Book {
             notes,
             links,
             lines,
+            kept,
         } = undo;
         let in_rows =
             |at: &CellRef| range.contains_col(at.col) && rows.binary_search(&at.row).is_ok();
@@ -515,7 +594,12 @@ impl Book {
         }
         touched.sort_unstable();
         touched.dedup();
-        self.recalculate(&touched);
+        let kept = if self.may_keep_values() {
+            kept
+        } else {
+            Vec::new()
+        };
+        self.recalculate_moved(touched, sheet, kept.into_iter());
         (sheet, range, keys)
     }
 

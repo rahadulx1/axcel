@@ -35,6 +35,27 @@ pub(super) struct SharedClip(pub Clip);
 
 impl Global for SharedClip {}
 
+/// The clipboard while commands are timed: the user's own is left alone.
+struct TimingClipboard(ClipboardItem);
+
+impl Global for TimingClipboard {}
+
+fn write_clipboard(item: ClipboardItem, cx: &mut App) {
+    if super::frames::timing_commands() {
+        cx.set_global(TimingClipboard(item));
+    } else {
+        cx.write_to_clipboard(item);
+    }
+}
+
+fn read_clipboard(cx: &App) -> Option<ClipboardItem> {
+    if super::frames::timing_commands() {
+        cx.try_global::<TimingClipboard>().map(|c| c.0.clone())
+    } else {
+        cx.read_from_clipboard()
+    }
+}
+
 /// The Paste Special dialog's choices while it is open.
 pub(super) struct PasteSpecialUi {
     pub(super) dialog: Option<PasteSpecial>,
@@ -80,11 +101,11 @@ impl Workbook {
     /// Copy or Cut: the selection to the system clipboard as text, with
     /// the copy's id as metadata, and the copy itself shared with the
     /// app's other windows.
-    pub(super) fn copy(&mut self, cut: bool, cx: &mut Context<Self>) {
+    pub(super) fn copy(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
         // A selected picture is what is copied, as an image any
         // application can paste.
         if let Some(image) = self.selected_picture_image() {
-            cx.write_to_clipboard(ClipboardItem::new_image(&image));
+            write_clipboard(ClipboardItem::new_image(&image), cx);
             if cut {
                 self.update(cx, |s| {
                     s.delete_drawing();
@@ -93,19 +114,41 @@ impl Workbook {
             cx.notify();
             return;
         }
-        let Some(text) = self.state.copy(cut) else {
+        if self.is_working() {
+            return;
+        }
+        // Text of an entry is copied, and cut out, at once.
+        if self.state.editor().is_some() {
+            let text = self.state.copy(cut);
+            self.copied(text, cx);
+            return;
+        }
+        let what = if cut { "Cutting" } else { "Copying" };
+        self.work(
+            what,
+            window,
+            cx,
+            move |s| s.copy(cut),
+            |this, text, _, cx| this.copied(text, cx),
+        );
+    }
+
+    /// Puts what was copied, with its `text`, on the clipboard.
+    fn copied(&mut self, text: Option<String>, cx: &mut Context<Self>) {
+        let Some(text) = text else {
             return;
         };
         match self.state.clip().filter(|c| c.text() == text) {
             Some(clip) => {
-                cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(
-                    text,
-                    clip.id.to_string(),
-                ));
-                cx.set_global(SharedClip(clip.clone()));
+                let clip = clip.clone();
+                write_clipboard(
+                    ClipboardItem::new_string_with_metadata(text, clip.id.to_string()),
+                    cx,
+                );
+                cx.set_global(SharedClip(clip));
             }
             // Text selected in the entry: plain text.
-            None => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            None => write_clipboard(ClipboardItem::new_string(text), cx),
         }
         cx.notify();
     }
@@ -113,8 +156,13 @@ impl Workbook {
     /// Pastes the clipboard as `special` says: this window's own copy
     /// while the clipboard still holds its text, another window's copy
     /// when the text is that copy's, else the text itself.
-    pub(super) fn paste_with(&mut self, special: PasteSpecial, cx: &mut Context<Self>) {
-        let item = cx.read_from_clipboard();
+    pub(super) fn paste_with(
+        &mut self,
+        special: PasteSpecial,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let item = read_clipboard(cx);
         let text = item.as_ref().and_then(ClipboardItem::text);
         // An image on the clipboard, with no text beside it, goes on the
         // sheet as a picture at the active cell.
@@ -147,7 +195,15 @@ impl Workbook {
             return;
         }
         let clip = self.copy_on(item.as_ref(), cx);
-        self.refusable(cx, |s| s.try_paste_from(clip, text.as_deref(), &special));
+        // Text from elsewhere is counted by its length: a cell takes a few
+        // characters at least.
+        self.expect_cells(match (&clip, &text) {
+            (Some(clip), _) => clip.len() as u64,
+            (None, text) => text.as_ref().map_or(0, |t| t.len() as u64 / 4),
+        });
+        self.work_refusable("Pasting", window, cx, move |s| {
+            s.try_paste_from(clip, text.as_deref(), &special)
+        });
     }
 
     /// The copy of cells the clipboard's `item` is: this window's own, or
@@ -169,7 +225,7 @@ impl Workbook {
             cx.notify();
             return;
         }
-        let clip = self.copy_on(cx.read_from_clipboard().as_ref(), cx);
+        let clip = self.copy_on(read_clipboard(cx).as_ref(), cx);
         self.paste_special.clip = clip;
         self.paste_special.dialog = Some(PasteSpecial::default());
         window.focus(&self.paste_special.focus, cx);
@@ -188,14 +244,15 @@ impl Workbook {
             return;
         };
         self.close_paste_special(window, cx);
-        self.paste_with(special, cx);
+        self.paste_with(special, window, cx);
     }
 
     fn apply_paste_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let clip = self.paste_special.clip.take();
         self.close_paste_special(window, cx);
         if let Some(clip) = clip {
-            self.update(cx, |s| s.paste_link(&clip));
+            self.expect_cells(clip.len() as u64);
+            self.work_unless_modal("Pasting", window, cx, move |s| s.paste_link(&clip));
         }
     }
 
@@ -435,7 +492,7 @@ mod tests {
         wb.update_in(vcx, |wb, window, cx| {
             let a1 = "A1".parse().unwrap();
             wb.state.set_cell(a1, "5").unwrap();
-            wb.copy(false, cx);
+            wb.copy(false, window, cx);
             wb.state.select("C3".parse().unwrap(), false);
             wb.open_paste_special(window, cx);
         });

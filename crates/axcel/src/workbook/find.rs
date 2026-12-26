@@ -15,7 +15,7 @@ use super::{
     Cancel, Confirm, ConfirmUp, Find, FindNext, FindPrevious, Replace, Workbook, colors, controls,
     dialog, widgets,
 };
-use crate::state::Replaced;
+use crate::state::{GridState, Replaced};
 use crate::workbook::tokens::TokenStyle;
 
 /// Height of a row of a bar under the formula bar (the note bar's).
@@ -216,20 +216,31 @@ impl Workbook {
         cx.notify();
     }
 
-    fn replace(&mut self, all: bool, cx: &mut Context<Self>) {
+    fn replace(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(search) = self.find.search(self.state.formula_locale()) else {
             return;
         };
         let within = self.state.search_scope(self.find.all_sheets);
         let with = self.find.replacement.text().to_owned();
-        let mut done = Replaced::default();
-        self.update(cx, |s| {
-            done = if all {
+        if self.is_modal() {
+            return;
+        }
+        let looked_for = search.clone();
+        let run = move |s: &mut GridState| {
+            if all {
                 s.replace_all(&search, within, &with)
             } else {
                 s.replace_current(&search, within, &with)
-            };
+            }
+        };
+        self.work("Replacing", window, cx, run, move |this, done, _, cx| {
+            this.replaced(all, &looked_for, done, cx);
         });
+    }
+
+    /// Says what a replacement did.
+    fn replaced(&mut self, all: bool, search: &Search, done: Replaced, cx: &mut Context<Self>) {
+        let within = self.state.search_scope(self.find.all_sheets);
         self.find.results = None;
         let Replaced { cells, invalid } = done;
         let plural = |n: usize| if n == 1 { "" } else { "s" };
@@ -410,8 +421,12 @@ impl Workbook {
         };
         let replace_buttons = replacing.then(|| {
             dialog::buttons([
-                button("Replace &All", cx, |this, _, cx| this.replace(true, cx)),
-                button("&Replace", cx, |this, _, cx| this.replace(false, cx)),
+                button("Replace &All", cx, |this, window, cx| {
+                    this.replace(true, window, cx)
+                }),
+                button("&Replace", cx, |this, window, cx| {
+                    this.replace(false, window, cx)
+                }),
             ])
         });
         let find_all = button("F&ind All", cx, |this, _, cx| this.find_all(cx));
@@ -467,7 +482,7 @@ impl Workbook {
         .on_action(cx.listener(|this, _: &Confirm, window, cx| {
             // Enter in Replace with replaces, as it did in the bar.
             if this.find.replacing && this.find.field == Field::Replacement {
-                this.replace(false, cx);
+                this.replace(false, window, cx);
             } else {
                 this.find_step(true, window, cx);
             }

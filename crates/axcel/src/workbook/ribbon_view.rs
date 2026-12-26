@@ -981,12 +981,16 @@ impl Workbook {
         match id {
             FONT_BOX => {
                 let name = typing::font_named(typed, &self.ribbon.fonts).to_owned();
-                self.update(cx, |s| s.set_font_family(Some(FontFamily::named(&name))));
+                self.work_on_cells("Formatting", window, cx, move |s| {
+                    s.set_font_family(Some(FontFamily::named(&name)));
+                });
             }
             SIZE_BOX => {
                 // A size Excel refuses changes nothing.
                 if let Some(points) = typing::font_size(typed) {
-                    self.update(cx, |s| s.set_font_size(Some(FontSize::from_points(points))));
+                    self.work_on_cells("Formatting", window, cx, move |s| {
+                        s.set_font_size(Some(FontSize::from_points(points)));
+                    });
                 }
             }
             _ => {
@@ -1005,7 +1009,9 @@ impl Workbook {
                     Some(action) => window.dispatch_action(action, cx),
                     None => {
                         let code = typed.to_owned();
-                        self.update(cx, |s| s.set_number_format(NumberFormat::new(&code)));
+                        self.work_on_cells("Formatting", window, cx, move |s| {
+                            s.set_number_format(NumberFormat::new(&code));
+                        });
                     }
                 }
             }

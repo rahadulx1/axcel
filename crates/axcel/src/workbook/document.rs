@@ -641,6 +641,8 @@ impl Workbook {
                         wb.notice = Some(open_error(&path, &e));
                     }
                 }
+                // A hidden window is not drawn, which would start it too.
+                wb.time_commands(window, cx);
                 cx.notify();
             });
         })

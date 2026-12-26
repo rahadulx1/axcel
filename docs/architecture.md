@@ -249,6 +249,17 @@ recalculated in this pass, it is deferred and re-queued behind those
 cells, at most four times per pass. Spills that grow, shrink or are
 unblocked feed another pass, up to eight rounds.
 
+### Formulas that keep their values
+
+Inserting, deleting and sorting do not seed a formula that moved along with
+all it reads: its value moved with it. `Book::keeps_value` says which may:
+those whose functions look at nothing but values (`Expr::is_steady`, a list of
+functions known to, so a new one is computed again until it is added), and
+which noted nothing the last time they ran. Each range must have moved as one
+block. None may while a book has spilled arrays or data tables, or calculates
+on request. The tests compare what is shown with computing everything anew
+(`book/copies.rs`).
+
 ### Volatile functions
 
 Volatility is a property of the last evaluation, not of the formula text:
@@ -400,8 +411,9 @@ and drawings are drawn as layers above the cells. `AXCEL_FRAME_STATS=1`
 prints frame timings (`workbook/frames.rs`), and `AXCEL_TIME_COMMANDS=1`
 how long the commands that go over a whole sheet hold the window.
 
-Those commands (sorting, inserting and deleting rows, columns and cells,
-undo and redo) run away from the thread that draws once a book has more than
-50,000 cells (`workbook/working.rs`): on a copy of the window's `GridState`,
-which takes its place when they are done. Until then the windows on the book
+Those commands (sorting, filtering, inserting and deleting, copying, pasting,
+filling, clearing, formatting, calculating, undo and redo) run away from the
+thread that draws once a book has, or is about to have, more than 50,000 cells
+(`workbook/working.rs`): on a copy of the window's `GridState`, which takes
+its place when they are done. Until then the windows on the book
 take no other command, and keys pressed are kept and typed after.

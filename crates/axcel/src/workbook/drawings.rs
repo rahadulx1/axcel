@@ -357,8 +357,9 @@ impl Workbook {
                 .on_mouse_move(cx.listener(Self::on_mouse_move))
                 .on_mouse_up(
                     MouseButton::Left,
-                    cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
-                        this.end_drag((event.modifiers.control, event.modifiers.alt), cx);
+                    cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                        let keys = (event.modifiers.control, event.modifiers.alt);
+                        this.end_drag(keys, window, cx);
                     }),
                 )
                 .on_mouse_down(
@@ -428,9 +429,9 @@ impl Workbook {
                             .on_mouse_move(cx.listener(Self::on_mouse_move))
                             .on_mouse_up(
                                 MouseButton::Left,
-                                cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
+                                cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
                                     let keys = (event.modifiers.control, event.modifiers.alt);
-                                    this.end_drag(keys, cx);
+                                    this.end_drag(keys, window, cx);
                                 }),
                             )
                     }));

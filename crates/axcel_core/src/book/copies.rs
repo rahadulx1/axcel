@@ -171,6 +171,15 @@ impl<'a> FormulaOf<'a> {
         }
     }
 
+    /// Whether the formula computes what it did after moving along with all
+    /// it reads (see [`Expr::is_steady`]).
+    pub(super) fn is_steady(self) -> bool {
+        match self {
+            Self::Own(f) => f.fixed.is_none() && f.expr.is_steady(),
+            Self::Copy(c) => c.tree.is_steady(),
+        }
+    }
+
     /// Everything the formula reads (see [`Formula::deps`]), for a formula
     /// in a cell on `sheet`.
     pub(super) fn deps(self, sheet: SheetId) -> Cow<'a, [(SheetId, CellRange)]> {
@@ -456,6 +465,10 @@ pub(super) mod tests {
         /// is exactly what parsing its text gives.
         fn check(&self, context: &str) {
             assert_eq!(dump(&self.shared), dump(&self.plain), "{context}");
+            // Whatever a command left alone is what computing it all gives.
+            let mut anew = self.shared.clone();
+            anew.calculate_all();
+            assert_eq!(dump(&self.shared), dump(&anew), "{context}: computed anew");
             for sheet in self.shared.sheet_ids() {
                 assert_eq!(
                     self.shared.formulas_reading(sheet),
@@ -912,6 +925,124 @@ pub(super) mod tests {
                 .count()
         });
         assert!(reading_more > 0);
+    }
+
+    /// Sorting and moving lines leave alone the formulas that move with
+    /// all they read: what they show is still what computing them gives,
+    /// whatever else reads or is read by them, and undoing it too.
+    #[test]
+    fn formulas_that_keep_their_values_have_the_right_ones() {
+        moved_values(0x5851_f42d_4c95_7f2d, 150);
+    }
+
+    #[test]
+    #[ignore = "slow: more seeds of the random moves"]
+    fn formulas_that_keep_their_values_have_the_right_ones_for_many_seeds() {
+        for seed in 1..=60u64 {
+            moved_values(seed.wrapping_mul(0x2545_f491_4f6c_dd1d), 300);
+        }
+    }
+
+    fn moved_values(seed: u64, steps: u32) {
+        let mut state = seed;
+        let mut next = move |below: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % u64::from(below)) as u32
+        };
+        // Columns A to C hold numbers, some missing, and each of the rest
+        // one formula filled down, reading columns to its left.
+        const SHAPES: [&str; 16] = [
+            "A1*2+B1",
+            "D1&\"-\"&LEN(D1)",
+            "SUM($A1:C1)",
+            "A1*$P$1",
+            "$P$2+B1",
+            "IF(COUNT(A1:C1)=3,VLOOKUP(A1,$A$1:$C$30,2,FALSE),-1)",
+            "SUM(A$1:A1)",
+            "A2-A1",
+            "ROW()*A1",
+            "ROW(A1)+B1",
+            "SUM(A:A)+A1",
+            "MATCH(A1,A:A,0)",
+            "COUNTIF($A$1:$A$30,A1)",
+            "Other!A1+A1",
+            "Other!$A$3*B1",
+            "OFFSET(A1,0,1)+C1",
+        ];
+        let mut twins = Twins::new();
+        let (other, _) = twins.run(|book| book.add_sheet(Some("Other"), None).unwrap());
+        let rows = 30u32;
+        for round in 0..steps / 25 {
+            let mut cells: Vec<(CellRef, String)> = Vec::new();
+            for row in 0..rows {
+                for col in 0..3 {
+                    let input = match next(8) {
+                        0 => String::new(),
+                        _ => next(12).to_string(),
+                    };
+                    cells.push((CellRef::new(row, col), input));
+                }
+                let read = format!("={}*3+Sheet1!D{}", row + 1, 1 + next(rows));
+                twins.fill(other, &[(CellRef::new(row, 0), read)]);
+            }
+            for col in 3..12 {
+                // Those reading other rows or sheets close no cycle.
+                let shape = match SHAPES[next(16) as usize] {
+                    s if col == 3 && (s.contains('D') || s.contains("Other")) => "A1+B1",
+                    s => s,
+                };
+                for row in 0..rows {
+                    let copy = formula::shift_references(shape, row.into(), 0);
+                    cells.push((CellRef::new(row, col), format!("={copy}")));
+                }
+            }
+            // Read by the formulas, and one of them reading what moves.
+            cells.push((at("P1"), "3".to_owned()));
+            cells.push((at("P2"), "=A5+1".to_owned()));
+            cells.push((at("P3"), "=SUM(E1:E30)".to_owned()));
+            twins.fill(S, &cells);
+            twins.check(&format!("filled {round}"));
+            for step in 0..25 {
+                let context = format!("round {round}, step {step}");
+                if next(2) == 0 {
+                    let (first, last) = (next(rows / 2), rows / 2 + next(rows / 2));
+                    let last_col = if next(3) == 0 { 2 + next(8) } else { 11 };
+                    let range =
+                        CellRange::new(CellRef::new(first, 0), CellRef::new(last, last_col));
+                    let mut key = SortKey::ascending(next(3));
+                    key.descending = next(2) == 0;
+                    let (a, b) = twins.run(|book| book.sort(S, range, &[key]).ok());
+                    twins.check(&format!("{context}: sorted"));
+                    if let Some(undo) = a.zip(b).filter(|_| next(2) == 0) {
+                        twins.undo(undo, |book, undo| {
+                            book.undo_sort(undo);
+                        });
+                        twins.check(&format!("{context}: sort undone"));
+                    }
+                } else {
+                    let axis = if next(4) == 0 { Axis::Cols } else { Axis::Rows };
+                    let start = next(if axis == Axis::Rows { rows } else { 12 });
+                    let edit = match next(2) {
+                        0 => LineEdit::insert(axis, start, 1 + next(2)),
+                        _ => LineEdit::delete(axis, start, 1 + next(2)),
+                    };
+                    let undo = twins.run(|book| book.edit_lines(S, edit).unwrap());
+                    twins.check(&format!("{context}: {edit:?}"));
+                    if next(4) > 0 {
+                        twins.undo(undo, |book, undo| {
+                            book.undo_lines(undo);
+                        });
+                        twins.check(&format!("{context}: {edit:?} undone"));
+                    }
+                }
+                // A change after it reaches what it should.
+                let changed = CellRef::new(next(rows), next(3));
+                twins.fill(S, &[(changed, next(20).to_string())]);
+                twins.check(&format!("{context}: then {changed} typed"));
+            }
+        }
     }
 
     /// Copies that move along with what they read keep their tree, and
