@@ -1,0 +1,35 @@
+[package]
+name = "zcel_io"
+description = "File formats for zcel: CSV and xlsx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+calamine = "0.39.0"
+flate2 = "1.1.11"
+fontdb = "0.23.0"
+image = { version = "0.25.10", default-features = false, features = ["gif", "bmp", "tiff", "webp"] }
+quick-xml = "0.42.0"
+rust_xlsxwriter = "0.102.0"
+tempfile = "3.27.0"
+ttf-parser = "0.25.1"
+zcel_core.workspace = true
+zip = { version = "9.4.1", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+divan = "0.1.21"
+
+[[bench]]
+name = "engine"
+harness = false
+
+[[bench]]
+name = "grid"
+harness = false
+
+[lints]
+workspace = true

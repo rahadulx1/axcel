@@ -1,0 +1,1483 @@
+# Changelog
+
+All notable changes to zcel are recorded in this file. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html) as described in the
+"Versioning" section below.
+
+## Versioning
+
+zcel is an application, not a library, so its version describes what users
+and their files can rely on.
+
+- **Before 1.0**, a minor release (0.x to 0.x+1) may change or remove
+  behaviour, and says so under `### Changed` or `### Removed`. A patch
+  release (0.x.y to 0.x.y+1) holds fixes only.
+- **The public interface** is:
+  - the file formats zcel reads and writes, and how faithfully it keeps
+    them. A release must never newly corrupt or drop data that an earlier
+    release preserved on save; such a regression is treated as breaking
+    and blocks the release until it is fixed;
+  - the command-line arguments (the files to open);
+  - keyboard shortcuts and menu commands;
+  - settings and environment overrides: the settings kept in
+    `settings.txt` in the configuration directory, `formula-language`
+    (a language tag or `auto`) and `office-theme` (`system`, `light` or
+    `dark`: File > Office Theme's Use system setting, White and Black),
+    `custom-lists` (the lists of the Custom Lists dialog) and
+    `recent-functions` (Recently Used's functions) among them;
+    `ZCEL_APPEARANCE` (`system`, `light`, `dark`, or `contrast` for
+    Windows' Night sky contrast palette), `ZCEL_REDUCE_MOTION` (`1` or
+    `0`), `ZCEL_AUTOSAVE_SECS`, `ZCEL_CALC_THREADS`, `ZCEL_CONFIG_DIR`,
+    `ZCEL_MENU_BAR` and `ZCEL_SINGLE_INSTANCE` in the app, `ZCEL_CODESIGN` and
+    `ZCEL_CODESIGN_IDENTITY` for the macOS bundle script, `ZCEL_ISCC`
+    for the Windows installer script, and `ZCEL_APPIMAGETOOL` for the
+    Linux AppImage script. Variables meant for
+    debugging and tests (`ZCEL_FRAME_STATS`, `ZCEL_PRINT_PREVIEW`,
+    `ZCEL_EXPORT_PDF`, `ZCEL_PRINT_WHAT`, `ZCEL_PAGE_BREAKS`,
+    `ZCEL_PAGE_SETUP`, `ZCEL_NEW_WINDOW`, `ZCEL_PERF_SLACK`, `ZCEL_RIBBON_TAB`,
+    `ZCEL_RIBBON_KEYTIPS`, `ZCEL_RIBBON_CONTEXTS`,
+    `ZCEL_PIVOT_FILE`) may change at any time.
+- **Not covered:** the Rust crates (`zcel`, `zcel_core`, `zcel_io`) are
+  `publish = false`, so their APIs are internal and change freely.
+- **The minimum supported Rust version** (`rust-version` in `Cargo.toml`,
+  currently 1.89) may rise in a minor release, and the changelog notes it
+  when it does.
+- **1.0** comes when the milestones in [ROADMAP.md](ROADMAP.md) are done.
+- **Tags** are `vX.Y.Z` and match `[workspace.package] version` in
+  `Cargo.toml`; pre-releases are tagged `vX.Y.Z-rc.N`.
+
+## Releasing
+
+1. Move the entries under `## [Unreleased]` to a new
+   `## [X.Y.Z] - YYYY-MM-DD` heading below it, leave an empty
+   `## [Unreleased]` above, and update the link references at the end.
+2. Bump `version` under `[workspace.package]` in `Cargo.toml`, then run
+   `cargo update -w` so `Cargo.lock` follows.
+3. Commit, tag the commit `vX.Y.Z` and push the tag.
+4. The `Release` workflow (`.forgejo/workflows/release.yml` on Forgejo,
+   the primary repository) builds the macOS, Linux and Windows artefacts
+   and publishes a Forgejo release whose notes are that version's section
+   of this file.
+
+The same workflow runs on pull requests as a dry run when they touch the
+build configuration or the packaging; add the `release-build` label to a
+pull request to build its artefacts regardless. It also runs every night
+on `main` as a dry run when `main` has changed in the last day, so
+ordinary code changes meet the optimised build before a tag.
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-15
+
+### Added
+
+- Evaluate Formula's steps (engine): a formula worked out one part at
+  a time in Excel's order, with the part underlined next, Step In to a
+  referenced cell or a name, Step Out and Restart.
+- Formulas > Evaluate Formula: the dialog that shows those steps.
+- Error checking rules (engine): the ten rules of Excel's Options >
+  Formulas (formulas resulting in an error, numbers stored as text,
+  2-digit years, inconsistent formulas, omitted cells and the rest),
+  each switchable, with the cells a sheet says to ignore.
+- Error checking: a green corner on the cells the rules mark, Formulas >
+  Error Checking to go through them (Convert to Number, Copy Formula from
+  Above, Lock Cell, Ignore Error and others), and the rules under
+  Options > Formulas. Ignored errors are read from and written to xlsx
+  files.
+- A number or date typed into a column too narrow for it widens the
+  column, as in Excel, unless its width was set by hand. Files keep
+  which widths were fitted (`bestFit`).
+- A PivotTable's columns are fitted to it each time it is worked out,
+  as in Excel, unless Autofit column widths on update is off in its
+  options. The option is read from and written to xlsx files.
+- The button beside a marked cell (Alt+Shift+F10), whose menu puts
+  right or ignores every selected cell with the same error at once.
+- Precision as displayed (engine): with the setting on, numbers are
+  stored as their cells' number formats show them, on entry and on
+  calculation, to the same value Excel stores. The option is not
+  offered yet.
+- R1C1 reference style (engine): formulas written and read as
+  `R[-1]C`, `R2C3` and `C[1]`, as Excel's `FormulaR1C1` has them. The
+  option that shows them is not offered yet.
+- Precedents and dependents (engine): the cells a formula reads and
+  the formulas that read a cell, directly or level by level, across
+  sheets, names, tables and spilled arrays, as Excel's Trace
+  Precedents and Trace Dependents find them.
+- Formulas > Trace Precedents, Trace Dependents and Remove Arrows: blue
+  arrows over the cells, a level more at each press, with a box round
+  several cells read together and a small sheet for another sheet's.
+- Goal Seek's search (engine): the value of one cell for which a
+  formula reaches a target, found as Excel finds it, with the
+  workbook's maximum iterations and maximum change. Checked against
+  1,200 searches by Excel.
+- Data > What-If Analysis: Goal Seek, with its status to keep the value
+  found or put the old one back, and Data Table, which fills the
+  selection from a row or a column input cell. Press a cell on the sheet
+  to put it in the current box. Each is one undo step.
+- Data tables are computed (engine): a `TABLE(row_input, column_input)`
+  block of one or two variables is filled by trying each value in the
+  input cells without changing the sheet, recalculates when its
+  values, its formulas or anything they read change, can wait for a
+  request ("Automatic except for data tables"), and refuses what Excel
+  refuses: changing part of it, an input cell inside it, lines
+  inserted through it. Checked against sixteen workbooks built by
+  Excel.
+- Insert Function (Shift+F3, the formula bar's fx, or Formulas > Insert
+  Function): find a function by category or by words, then fill in its
+  arguments in Function Arguments, which shows each argument's value and
+  the result as you type. Press or drag over cells to put them in the
+  current box. Formulas has the Function Library, with a menu for each
+  category, Recently Used and AutoSum. The functions used last are kept
+  in zcel's settings (`recent-functions`).
+- Go To Special (Go To > Special, or Home > Find & Select): notes,
+  constants and formulas by kind of value, blanks, the current region or
+  array, row and column differences, the last cell, visible cells,
+  conditional formats and data validation. Where the cells are several
+  areas, one is selected and the status bar says how many there are.
+- Paste Special: Comments and Notes, All using Source theme, All except
+  borders, All merging conditional formats and Paste Link, which writes
+  formulas reading the copied cells.
+- Custom lists: Options > Advanced > Edit Custom Lists has Excel's dialog,
+  with the built-in days and months, your own lists typed a line to an
+  entry, and Import from cells. Fills step through them; they are kept in
+  zcel's settings (`custom-lists`).
+- Fill Up, Fill Left and Fill > Series. The Series dialog is Excel's:
+  series in rows or columns; linear, growth, date (by day, weekday,
+  month or year) or AutoFill; a step and a stop value; Trend, which
+  fits a line or a growth curve to the numbers there. Each row or
+  column is filled from its first cell with the numbers Excel writes.
+- Format Painter. Home > Format Painter (and the mini toolbar's) picks
+  up the selection's formats and paints them on the cells selected
+  next with the mouse; a double-click keeps painting until Escape.
+  Styles, number formats, merged cells and conditional formats are
+  painted as Excel paints them, with column widths from whole columns
+  and row heights from whole rows, as one undo step.
+- AutoSum. Alt+= (Cmd+Shift+T on macOS) or Home > AutoSum proposes a
+  sum of the numbers above the cell, or else to its left, with the
+  range selected so that the arrows, the mouse or typing change it and
+  Enter takes it; the button's list has Average, Count Numbers, Max and
+  Min. With several cells selected the totals are written at once: in
+  the selection's empty last row or column, or under it. Sum adds up
+  the subtotals of a column when the nearest number is one, writes
+  SUBTOTAL in a filtered list, and under a table turns on the table's
+  totals row. The ranges are the ones Excel chooses.
+- Format Cells has the controls it showed disabled: Fill and Center
+  Across Selection, the text direction, the accounting underlines,
+  Superscript and Subscript for a whole cell, the orientation dial,
+  boxes to type a font and a size in, the Inside preset and inner
+  borders of a selection of several cells (a line its cells do not agree
+  on is shown grey and left alone), diagonal borders, gradients under
+  Fill Effects, Excel's Colors dialog under More Colors, and Delete for
+  a custom number format, which the Custom list now shows after Excel's
+  own.
+- Cell Styles on the Home tab: Excel's 47 built-in styles and the
+  workbook's own, each drawn in its look. A style can be applied, made
+  from the active cell, modified, duplicated and deleted, and the styles
+  of another open workbook merged in; changing a style changes the cells
+  in it. A styled cell keeps its style when it is pasted into another
+  workbook or saved into a new file, where it was written as Normal.
+- Dashed, dotted and double borders are drawn as such in the grid, a
+  plain double underline as two lines, and justified and distributed
+  text spread to both edges of its cell.
+- Printing does what the grid does: text centred across a selection,
+  Fill alignment, accounting underlines, superscript and subscript
+  cells, gradient fills and justified text. Printed borders are as thick
+  as Excel's.
+- Data tables are kept. A What-If data table used to come back from a
+  save as plain numbers; it is now read and written back, with its
+  input cells following inserted and moved cells, and Excel
+  recalculates it as before. As Excel does, zcel refuses changes to part of a table ("Can't change part of
+  a data table."). The "automatic except for data tables" calculation
+  mode is kept too.
+- An advanced filter is kept. A list filtered in place by Excel's
+  Advanced Filter came back with its rows hidden and no way to clear the
+  filter in Excel; the filtered list and the sheet's filter mode are now
+  written back.
+- Row and column groups are kept. A workbook's groups (Data > Group in
+  Excel) used to lose their levels and collapsed marks on a save; they
+  are now read, moved with inserted, deleted and sorted rows and
+  columns as Excel moves them, and written back, with summary rows
+  above or below.
+- Data > Text to Columns: Excel's three-step wizard, which splits a
+  column by delimiters or at fixed widths, with each new column read as
+  General, as text or as a date in a chosen order, or skipped. It asks
+  before writing over cells, and is one step to undo.
+- Remove Duplicates, on the Data and Table Design tabs: the rows that
+  repeat an earlier one in the columns chosen go, with Excel's
+  comparison, and a message says how many went and how many remain. A
+  table or a filtered list ends sooner, and nothing else moves.
+- Data > Subtotal. At each change in a column it totals the columns
+  chosen, with Excel's eleven functions, a grand total, the outline
+  beside it, page breaks between the groups and the totals below or
+  above their rows; Remove All takes them out again. Each is one step to
+  undo.
+- The outline bar, and the Data tab's Outline group. A sheet with
+  grouped rows or columns has Excel's bar beside its headers: numbered
+  buttons that show the sheet down to a level, a bracket along each
+  group, and a plus or minus that shows or hides it, through frozen
+  panes, splits and zoom. Group and Ungroup (Alt+Shift+Right and Left;
+  for a range of cells Excel's question, rows or columns), Auto Outline,
+  Clear Outline, Show Detail, Hide Detail and the Settings dialog are
+  each one undo step, and Ctrl+8 hides and shows the bar. Hiding or
+  showing rows by hand keeps the groups' marks right.
+- The grid draws five cell formats it showed plain: Center Across
+  Selection (text centred over the cell and the empty cells after it
+  that have the alignment), Fill alignment (the text repeated across
+  the cell), single and double accounting underlines (lower than a
+  plain underline, and across the whole cell under text), cells in
+  superscript or subscript, and gradient fills, linear at any angle or
+  from a rectangle. A right-to-left or left-to-right reading order is
+  kept in the file, not drawn.
+- The backstage view. File covers the window below the title bar with
+  Excel's navigation at the left and a page beside it: Home (a blank
+  workbook and the recent files), New, Open (the recent files, and
+  Browse for the system's dialog), Info (whether the sheet and the
+  workbook are protected, with the commands, and the file's size and
+  date), Save, Save As (a name, a type and a folder of this PC, or
+  Browse), Print, Export (PDF), Close and Options. Escape or the back
+  arrow returns to the workbook. The arrows move over the navigation,
+  Enter shows a page, and Tab goes into it.
+- The Print page: Excel's settings in a column (what prints,
+  orientation, paper, margins and scaling by name, Page Setup) beside
+  the pages as they will print, with the page buttons under them.
+  Ctrl+P opens it. It replaces the separate print preview.
+- File > Options, a dialog with a list of categories holding every
+  setting: how the ribbon is shown and the Office Theme (General),
+  calculation and the formula language (Formulas), AutoRecover (Save)
+  and the sheet's formulas, page breaks and gridlines (Advanced).
+- AutoRecover can be turned off and its interval set, in minutes, in
+  Options > Save (`autorecover` and `autorecover-minutes` in
+  `settings.txt`). It stays every minute until changed.
+- Task panes docked at the right of the grid, which narrows for them.
+  A pane has a title row with Close and is resized by its edge, with
+  the pointer or the arrow keys; several open panes share the dock
+  behind a rail of tabs; F6 reaches the pane and Escape returns to the
+  grid.
+- PivotTable Fields is a pane beside the grid, as in Excel: tick a field
+  to add it, or drag it to Filters, Columns, Rows or Values, between
+  them, into another order or off the pane. A search box finds fields,
+  each field in an area has a menu, and Defer Layout Update keeps
+  changes until Update. Each change is made at once and is one step to
+  undo. The pane shows while the selection is in a PivotTable.
+- Insert > PivotTable asks for the table or range and where the
+  PivotTable goes, and makes an empty one to fill from the pane. It
+  opens wherever the selection is.
+- A PivotTable's report filter has a button beside it that lists its
+  items, with a search box and Select Multiple Items (Alt+Down).
+- PivotTable Options (PivotTable Analyze > Options): the table's name
+  and its grand totals.
+- A PivotTable's fields and value fields can be renamed (Custom Name),
+  and a value field given a number format, in their settings.
+- Review > Show Comments: a pane listing the sheet's comment threads,
+  each with its cell, its comments, a box to reply in, Resolve or
+  Reopen and Delete.
+- The ribbon. Under the title bar the window has Excel's tabs (File,
+  Home, Insert, Page Layout, Formulas, Data, Review and View, and the
+  tabs of a table, PivotTable, chart, picture or sparkline while one is
+  selected) and under them the selected tab's groups: large and small
+  buttons, split buttons, dropdowns, check boxes, the Font, Font Size
+  and Number Format boxes and the dialog launchers, with Fluent icons,
+  each running the command the menus ran and showing the selection's
+  state (Bold on, the cell's font and number format, Gridlines ticked).
+  Commands Excel has and zcel has not are there, disabled, and say so.
+  A tooltip names the command, its shortcut and what it does.
+- The ribbon's groups fold as the window narrows, in the order and at
+  the widths measured from Excel: large buttons become small ones,
+  labels go, and at last a group is one button that opens its controls
+  in a popup.
+- Ribbon Display Options (the arrow at the ribbon's right end), as in
+  Excel for Windows: Always show Ribbon, Show tabs only and Full-screen
+  mode. Ctrl+F1 or a double-click on a tab switches between the whole
+  ribbon and its tabs; with only the tabs, a tab shows its commands
+  over the grid until one is run. The choice is kept in the settings
+  (`ribbon = always`, `tabs-only` or `full-screen`).
+- The ribbon from the keyboard: F10 or Alt puts the keyboard on the
+  selected tab, and F6 reaches it after the status bar and the title
+  bar; Left and Right change tabs, Down goes into the
+  commands, Tab, Shift+Tab and the arrows move along them, Home and End
+  go to the ends, Enter or Space presses, Down opens a menu and Escape
+  goes back to the grid. Alt with a tab's letter (Alt+H, Alt+N, Alt+P,
+  Alt+M, Alt+A, Alt+R, Alt+W) goes to that tab and Alt+F opens File.
+- KeyTips, as in Excel for Windows. Alt or F10 shows a badge on File,
+  on each tab and on Save, Undo and Redo in the title bar (1, 2, 3); a
+  tab's letter shows the badges of its commands, so Alt, H, 1 is Bold
+  and Alt, H, F, S goes to the Font Size box. Escape steps back, an
+  arrow key leaves the badges for the keyboard's own moves, a folded
+  group's keys open it, and a menu opened this way takes its
+  underlined letters. Alt, F opens the File view with a letter on
+  each of its items (Alt, F, A is Save As). It works while a cell is
+  being edited. Alt+E,
+  Alt+D, Alt+I, Alt+O and Alt+T still begin the key sequences of
+  Excel 2003's menus (Alt+E, S is Paste Special). Not on macOS.
+- Contextual tabs follow Excel's rules: a table, chart, PivotTable,
+  picture or sparkline just made, or a chart or picture
+  double-clicked, selects its tab; selecting one only offers the tab;
+  and when the selected contextual tab goes, Home is selected.
+- The ribbon's Font, Font Size and Number Format boxes can be typed
+  in; the Font box completes a font's name as it is typed.
+- Font Color, Fill Color and Borders apply what was last chosen from
+  their menus.
+- Table Design and Sparkline show a row of styles in the ribbon; a
+  press applies one.
+- When the window is too narrow for the ribbon's folded groups, they
+  scroll under an arrow at each end.
+- Icons for 25 ribbon commands that showed two letters.
+  Screen readers get every tab, group and control with its role, name,
+  state, shortcut and access keys.
+- Clear Validation is in Data > Data Validation's menu, Open Link and
+  Remove Link in Insert > Link's, the four Insert Cells and Delete Cells
+  shifts in Home > Insert's and Delete's, Duplicate Sheet in Home >
+  Format's, and a PivotTable's cell menu has Convert to Values.
+
+- zcel draws its own title bar, as Excel does: its icon, Save, Undo and
+  Redo, the file name with whether it is saved, a search box, and the
+  Minimize, Maximize and Close buttons. On Windows the window still
+  drags by the bar, maximizes on a double click, shows the system menu
+  on a right click and offers the snap layouts over Maximize. On macOS
+  the traffic lights and the menu bar stay the system's; on Linux zcel
+  draws the buttons where the desktop puts them, or keeps the system's
+  title bar where the compositor insists on it. `ZCEL_SYSTEM_TITLE_BAR`
+  in the environment gives the system's title bar back, with the search
+  box at the right end of the ribbon's tabs.
+- On Linux, where zcel draws the window's frame, the window has rounded
+  corners (8 px) while it is not tiled, maximized or full screen.
+- Search (Alt+Q, on macOS Cmd+Ctrl+U) finds a command by its name:
+  type a few letters in the title bar's box, choose among the matches
+  with the arrow keys, and Enter runs it. Each match shows the ribbon
+  tab and group it is in.
+- F6 and Shift+F6 move the keyboard between the grid, the status bar,
+  the title bar and the ribbon. Tab and the arrow keys move among a
+  bar's controls, Enter or Space presses one, Up and Down move the zoom
+  slider, Escape returns to the grid.
+- The status bar has Excel's three view buttons (Normal is the view
+  zcel has; Page Layout and Page Break Preview are shown disabled), and
+  the formula bar has an Insert Function button, which starts a formula,
+  and a chevron (Ctrl+Shift+U) that keeps it three lines tall. The name
+  box is dragged wider by the grip beside it.
+- Dialogs have a frame: a title row with the dialog's name and a close
+  button, by which the dialog is dragged about inside the window, and a
+  row of evenly sized buttons with the default button, the one Enter
+  presses, first and in green. OK now comes before Cancel, as in Excel.
+- Alt with the underlined letter of a label goes to its control in a
+  dialog, and presses it when it is a button or a box.
+- Format Cells is laid out as Excel's: a tab strip over Number,
+  Alignment, Font, Border, Fill and Protection, each page with Excel's
+  controls in Excel's order. Number has the category list with each
+  category's own boxes (decimal places, the 1000 separator, the currency
+  symbol, negative numbers, the date, time, fraction and special types,
+  and Custom with Excel's list of codes); Alignment has combo boxes, the
+  indent and degrees as spin boxes, Merge cells and Vertical Text; Font
+  lists the system's fonts, the styles and the sizes, with a preview and
+  Normal font; Border has the line styles drawn, the presets, a button
+  for each side and both diagonals; Fill has the palette, the pattern's
+  colour and style, and a sample. What zcel does not have yet is shown
+  disabled.
+- Format Cells writes Excel's own codes: the Symbol box lists Excel's
+  common currencies with their languages ($ English (United States),
+  the pound, the Chinese and Japanese yen, the two Euro forms, the euro
+  of France and Germany) and writes them as Excel does (`[$€-407]`),
+  with each one's negative numbers and accounting format; the Date and
+  Time lists are Excel's 18 and 9 types. A cell whose format came from
+  a file opens on the category, symbol and type Excel shows. The indent
+  goes up to 250, as in Excel.
+- Alt+Down and F4 open a dialog's combo box, as in Windows.
+- Menus are drawn as Fluent flyouts: each command with its icon, its
+  shortcut at the right, a check mark when ticked, and a focus ring on
+  the item the keyboard is on. A submenu opens at the edge of its menu
+  however wide that is.
+- A right-click on a cell shows the mini toolbar over the menu: font,
+  size, grow and shrink, percent, bold, italic, center, fill and font
+  colour, borders, decimals, and merge and center.
+
+- File > Office Theme chooses the colours of the window as Excel's
+  Office Theme does: Use system setting (the default, light or dark as
+  the system is), White or Black. The choice applies at once to every
+  open window and is kept in `settings.txt` as `office-theme`;
+  `ZCEL_APPEARANCE` still overrides it at startup.
+- zcel follows Windows' contrast themes: when one is on, every surface
+  is drawn in the system's colours (window, text, highlight, link and
+  disabled colours), without shadows, and the choice of Office Theme
+  waits until the contrast theme is turned off, as in Excel. A change
+  made while zcel runs shows when its window is next activated.
+  `ZCEL_APPEARANCE=contrast` shows Windows' Night sky palette without
+  turning a contrast theme on.
+- Menus, dropdowns, dialogs, panes and the question box come in with
+  Fluent's motion: a short fade and slide, decelerating. Nothing moves
+  when Windows' Animation effects are off, or with
+  `ZCEL_REDUCE_MOTION=1`.
+- Pivot table items are grouped by hand from the labels selected, as
+  Excel's Group Selection groups them: Group in the PivotTable menu and
+  the cell menu, or Alt+Shift+Right, puts the items selected into
+  "Group1" in a new field above theirs ("City2"), more groups into the
+  same field ("Group2"), and groups into a field above that ("City3");
+  three fields deep, the group goes where Excel puts it. On one label of
+  a field of dates or numbers, or of one grouping them ("Jan"), it opens
+  the Grouping dialog (starting at, ending at, by) showing how they are
+  grouped. Ungroup, or Alt+Shift+Left, takes
+  the groups selected apart, and the field goes with its last group. A
+  name typed over an item's label is what the table shows for it from
+  then on (a group "Group1" as "Coast"). Each is one undo step, and all
+  of it is saved as Excel saves it; Excel opens the files without repair
+  and shows the same tables.
+- A screen reader can read the grid: the cells on screen are exposed as
+  a grid of cells, each giving its address, what it shows, its formula
+  and whether it is selected, and the focus follows the active cell.
+  The cells are grouped in rows with their row and column headers, a
+  merged cell is one cell spanning its rows and columns, the formula
+  reads in the formula language as the formula bar shows it, and a
+  screen reader can move the active cell by focusing or selecting a
+  cell. Checked through UI Automation on Windows.
+- A screen reader can read the rest of the window: the name box and
+  formula bar are text fields whose values follow the selection and the
+  entry; the in-window menu bar, its menus and context menus give their
+  items with their shortcuts and whether they are disabled or checked,
+  and the focus follows the highlighted title or item; a dialog has the
+  focus as it opens, named by its title, with its fields, buttons, radio
+  buttons, checkboxes and lists labelled; the toolbar's buttons are named
+  and say whether bold, italic and the like are on; the sheet tabs are a
+  tab list with the current sheet selected. Buttons, menu items and tabs
+  can be pressed by the reader. Checked through UI Automation on
+  Windows.
+- The keyboard reaches every control of a dialog. Tab and Shift+Tab go
+  through its fields, radio buttons, checkboxes, lists and buttons in
+  the order they are drawn, a set of radio buttons or a list counting
+  once; the arrow keys move the choice within a set and the selection
+  in a list; Space presses the focused button, ticks a checkbox or
+  chooses a radio button; Enter presses a focused button and otherwise
+  the dialog's default; Escape cancels. Tab into a text field selects
+  its text, as in Excel, so typing replaces it, and a control Tab
+  reaches in a body that scrolls (Edit Chart's) is scrolled into view.
+  The focused control shows a ring, and a screen reader is told it has
+  the focus. Before, Tab moved only between text fields.
+- Pivot tables: a filter can let several items through (Select multiple
+  items in the PivotTable Fields dialog), shown as "(Multiple Items)".
+  Value Field Settings shows a value field as any of Excel's fifteen "Show
+  Values As" calculations (% of the grand, column, row or parent total,
+  % of an item, difference and % difference from an item or the previous
+  or next one, running totals, ranks and the index), worked out on
+  refresh. Grouping puts dates into years, quarters, months, days (or
+  runs of days), hours, minutes or seconds, numbers into ranges and
+  items into groups of their own; Ungroup takes it away. Insert
+  Calculated Field adds a field worked out from the sums of others (other
+  calculated fields among them), as Excel works it. Insert Calculated
+  Item adds an item worked out from a field's other items
+  (`=Apples+Pears`), cell by cell as Excel works it, the subtotals and
+  grand totals taking it in. Both dialogs change and delete the ones
+  there are. Tables with any of these from Excel refresh too, and all of
+  them are saved as Excel saves them.
+
+- The in-window menu bar (Windows and Linux) works from the keyboard as
+  Windows menus do: Alt or F10 focuses it, Alt and an underlined letter
+  opens a menu (File F, Edit E, View V, Format O, Data D, Window W), the
+  arrows move along the bar and through menus and submenus, Enter or an
+  item's letter runs it and Escape closes a level at a time. Context
+  menus and the toolbar's dropdowns take Up, Down, Enter and Escape.
+  Items whose command is not available are greyed.
+- Opening a CSV, TSV or text file asks how to read it, as Excel's Text
+  Import Wizard does: the encoding and delimiter (detected), the decimal
+  and thousands separators and the order of typed dates (MDY, DMY or
+  YMD), with a preview of the first lines. Saving as CSV asks whether to
+  write a UTF-8 byte order mark, as Excel's CSV UTF-8 type does, and a
+  file opened with one keeps it.
+- Colour scales, data bars and icon sets can be edited from Manage
+  Rules, in the rule bar: a scale's two or three points (lowest, number,
+  percent, formula or percentile, and colour); a bar's ends (automatic,
+  lowest, highest and the rest), solid or gradient fill, border, negative
+  bar fill and border, axis position and colour, direction and bar only;
+  an icon set's style, reverse order, icons only, each threshold's `>=` or
+  `>`, kind and value, and icons picked one by one. Each is saved as Excel
+  saves it.
+- Data bars draw their axis, with bars of negative numbers growing left
+  from it, gradients, borders and right-to-left bars, on screen and in
+  print, where Excel draws them.
+- Insert > Sparklines has the rest of Excel's Sparkline tab: Group (the
+  selected sparklines join the active cell's group and take its
+  settings), Ungroup, Clear Selected Sparkline Groups, Edit Group
+  Location & Data… and Edit Single Sparkline's Data…, which refuse data
+  that does not fit as Excel does, and Style…, Excel's 36 sparkline
+  styles in the book's theme colours. The Options palette offers the
+  theme's colours and shades, kept as theme colours in the file.
+
+- XLOOKUP and XMATCH's next-smaller and next-larger matches, wildcard
+  lookups, criteria such as `">=5"`, `"<b"` and `"ap*"` in COUNTIF(S),
+  SUMIF(S), AVERAGEIF(S), MAXIFS and MINIFS, and the database functions
+  use the lookup indexes instead of reading every cell each time: a
+  column of 1,000 such formulas over 100,000 rows recalculates in 20 to
+  200 ms instead of 8 to 22 s.
+- Function names and TRUE/FALSE in the formula language for Swedish,
+  Danish, Norwegian, Finnish, Polish, Russian, Czech and Hungarian, from
+  LibreOffice's translations checked against Microsoft's function
+  reference in each language (Czech from Microsoft's alone). The Name
+  Manager, the conditional format bar and rules list, and the data
+  validation dialog now show and take formulas in the formula language
+  too, storing them in the en-US form as cells do.
+- Error values in the formula language for the same eight languages
+  (`#SAKNAS!`, `#I/T`, `#PUUTTUU!`, `#N/D!`, `#Н/Д`, …), from
+  Microsoft's ERROR.TYPE article and its articles on each error in each
+  language, `#SPILL!`, `#CALC!` and `#GETTING_DATA` among them where
+  those give them. Cells now show error values in the formula language
+  in every language that has them (`#NV` in German), as Excel does.
+- Formulas in Turkish: Formulas > Formula Language lists Turkish, and a
+  Turkish system picks it. Function names (`EĞER`, `DÜŞEYARA`,
+  `BAĞ_DEĞ_SAY`), `DOĞRU`/`YANLIŞ`, error values (`#DEĞER!`, `#YOK`,
+  `#TAŞMA!`), decimal commas, `;` between arguments, and array constants
+  with `;` between columns and `\` between rows, as Microsoft's Turkish
+  reference writes them. Names typed with either Turkish i are taken:
+  `indis` is `İNDİS`, in typing and in completion.
+- `#SPILL!` and `#GETTING_DATA` are written in German, French, Spanish,
+  Italian, Dutch and Portuguese as Microsoft's reference in each language
+  gives them (`#ÜBERLAUF!`, `#PROPAGATION!`, `#DESBORDAMIENTO!`, …), and
+  `#CALC!` in Dutch; Brazilian Portuguese has its own `#DESPEJAR!`.
+- Czech function names come from all of Microsoft's Czech function
+  reference, not only the part read before: 146 functions have a Czech
+  name instead of 115 (`ZLEVA`, `NEBO`, `SOUČIN`, …).
+- Charts draw their data labels, trendlines (with their equation and R²),
+  error bars and secondary value axes, on screen and in print, as Excel
+  places and computes them.
+- Ranges on a protected sheet that have a password of their own can be
+  unlocked: typing in one (or pasting, deleting or moving into it) asks
+  for its password, as Excel's Unlock Range does, and the password opens
+  every range of the sheet under it until the sheet is protected again.
+- Tables grow as in Excel: showing a header or totals row moves the cells
+  in its way down instead of being refused, Tab from a table's last cell
+  adds a row, a paste under or beside a table grows it, and a handle on
+  the table's corner resizes it. Formulas, names, conditional formats,
+  validation and tables below follow the moving cells, and each is one
+  undo step.
+- Edit Chart adds and removes series, picks the cells a series reads by
+  dragging over the grid (Pick), sets a series' colour and a line's width
+  and markers, and gives the axes titles, bounds, a unit, a number format
+  and gridlines. A chart from a file is patched where it has these, so
+  its other formatting stays.
+- Edit Chart changes a chart's colours as Excel's Change Colors does (the
+  four colourful palettes and the thirteen monochromatic ones, each
+  series and slice without a colour of its own taking the palette's),
+  colours a single bar, column or pie slice, edits the secondary value
+  axis' title, bounds, unit and format, and takes an axis title read
+  from a cell (`=Sheet1!$C$1`). Axis titles read from cells show the
+  cell's text, and stay references through edits and a change of kind;
+  a new series takes the chart's palette colour.
+- Edit Chart has Excel's Chart Styles gallery for the chart's kind
+  (Style 1 and on, in Excel's order: 14 for columns, 12 for bars and
+  pies, 13 for lines, 10 for areas, 11 for scatter charts). A style
+  formats the whole chart as Excel's does, written as Excel writes it:
+  fills, lines, effects, text, gridlines, data labels, the legend and
+  which axes show; as from Excel's gallery, colours set by hand go and
+  the palette stays. zcel draws what the style shows and its lines and
+  markers, not its fills and effects.
+- Pivot tables refresh with several value fields down the rows or across
+  the top, at any place among the fields there, and with any number of
+  column fields, as Excel lays them out. A filter can be set to an item in
+  the PivotTable Fields dialog, which also says where several values go,
+  and Field Settings (in the PivotTable menus) lays out one field: its
+  subtotals and where they go, its form, repeated labels, a blank line
+  after each item and items with no data.
+- Notes and threaded comments can be written over several lines: in the
+  note bar Enter breaks the line and Ctrl+Enter (Cmd+Return on a Mac)
+  saves the note or posts the comment, as in Excel. Edit Comment can
+  step to any comment of yours in a thread, not only the last. Typing `@`
+  in a comment offers the workbook's people, and the comment mentions
+  the ones picked as Excel does. A note's box stays where the file
+  placed it, at its size, when it is shown and when it is saved, and a
+  note the file shows all the time is shown so in zcel.
+- The argument hint shown while a formula is typed says what the
+  function does under its arguments, and `docs/functions.md` lists the
+  functions by Excel's categories with the same descriptions. A few
+  hints name their arguments as Excel does where they did not (COUNT,
+  COUNTA and AVERAGEA take values, ERROR.TYPE an error value).
+- On Windows, opening a file from Explorer while zcel is running opens it
+  in the running zcel, in its untouched Untitled window if it has one,
+  instead of starting another zcel. Starting zcel again with no file
+  brings that window forward or opens a new one.
+  `ZCEL_SINGLE_INSTANCE=0` starts a separate process.
+- Characters of a text cell can be formatted while it is edited, as in
+  Excel: with some selected, Bold, Italic, Underline, Strikethrough, the
+  font, size and colour (toolbar, Format menu, Ctrl+B, Ctrl+I, Ctrl+U,
+  Ctrl+5) and Format Cells (Ctrl+1, its Font tab, with Superscript and
+  Subscript) apply to them only; with none selected, to what is typed
+  next. Typing continues the run at the caret, editing a cell of rich
+  text keeps its runs around the edit, and the cell draws each run in
+  its own font while it is edited. On Enter the cell takes its first
+  character's font and keeps runs only where they differ, so runs all
+  in one font leave plain text in that font, as Excel stores it; the
+  edit is one undo step. A number keeps no runs. A formula's entry still
+  formats the whole cell.
+- AMORDEGRC and AMORLINC, the French depreciation functions, computed
+  as Excel computes them on every basis.
+- BESSELJ, BESSELY, BESSELI and BESSELK, by the approximations Excel
+  uses, so that they give Excel's digits (about eight of them are
+  right in both).
+- The double-byte text functions ASC, DBCS, PHONETIC, LENB, LEFTB,
+  RIGHTB, MIDB, REPLACEB, FINDB and SEARCHB, as Excel computes them
+  where no double-byte language is the default.
+- BAHTTEXT, which writes an amount in Thai words, and USDOLLAR. The ten
+  Thai functions (THAIDIGIT, THAIYEAR, ROUNDBAHTUP and the others) are
+  known and give `#VALUE!`, as they do in Excel 365.
+- GETPIVOTDATA, in both forms of its arguments: the value a PivotTable
+  shows for a value field and items of its fields, `#REF!` where the
+  table does not show it, following a refresh. The engine can also write
+  the formula for a value of a PivotTable, for picking one while typing.
+- FILTERXML, with all of XPath 1.0: the nodes an expression selects from
+  XML text, spilled down a column, each read as Excel reads it.
+- The functions FACTDOUBLE, MULTINOMIAL, ISO.CEILING, ECMA.CEILING and
+  ENCODEURL, each checked against Excel's results. UNICHAR gives `#N/A`
+  for the code points Unicode sets aside as noncharacters, as Excel
+  does.
+
+- Find and Replace is Excel's dialog. Ctrl+F and Ctrl+H open a dialog
+  with the Find and Replace tabs in place of the bar under the formula
+  bar, with Excel's labels and access keys, Options (Within, Search,
+  Look in, Match case, Match entire cell contents) and a new Find All,
+  which lists every match and goes to the one chosen. It stays open
+  while the sheet is worked on.
+- A Go To dialog on F5 and Ctrl+G, with the names that stand for cells
+  and a Reference box. The name box is reached with Alt+F3, as in Excel.
+- An Insert Chart dialog, Excel's All Charts page: the chart types zcel
+  draws, the subtype of each, and a preview of the chart the selection
+  would make. No ribbon control opens it yet.
+- The AutoFilter menu is Excel's flyout: the sort items, Filter by Color
+  and Text, Number or Date Filters as submenus, the search box, the
+  checked list and OK and Cancel, worked from the keyboard (Tab, the
+  arrows, Space, the access keys) and read by a screen reader. Custom
+  AutoFilter and Top 10 AutoFilter are dialogs with Excel's labels.
+- Insert Hyperlink (Ctrl+K) is a dialog with Text to display and
+  Address, and Remove Link on a cell that has a link.
+- Value Field Settings has Excel's two tabs, Summarize Values By and
+  Show Values As, with lists and a combo box in place of rows of
+  choices.
+- The questions zcel asks in its window are drawn as Excel's message
+  box on the dialogs' frame.
+- The ribbon's Recommended Charts and the Charts group's launcher open
+  the Insert Chart dialog, and Chart Design's Change Chart Type opens it
+  as Change Chart Type, changing the selected chart. Field Settings on a
+  PivotTable's value opens Value Field Settings.
+- Field Settings, Value Field Settings, Grouping, Insert Calculated Field
+  and Insert Calculated Item are laid out as Excel's, with its access
+  keys.
+- A PivotTable with no fields yet is framed and not shaded, and the
+  labels of one in compact form are set left, numbers and dates too.
+- The Home tab's menus opened by a KeyTip use Excel's letters (Alt, H,
+  E, A is Clear All).
+- During a cell entry, Clear, Find & Select, Format and Switch Windows
+  stay enabled, as in Excel, with their menus narrowed to what Excel
+  keeps (Find, Replace, Format Cells on its Font page).
+
+### Changed
+
+- The minimum supported Rust version is 1.89, up from 1.88, for
+  calamine 0.39. That release fixes crafted .xls, .xlsb and .ods files
+  that made calamine panic or allocate without bound when opened
+  (RUSTSEC-2026-0628).
+- With calamine 0.39, more formulas in .xls and .xlsb files come through
+  as formulas, such as an intersection in an .xlsb file
+  (`=SUM(A1:A2 C1:C2)`). A formula in an .xls file that calls a function
+  the format cannot name (one newer than it, such as `SEQUENCE`, or an
+  add-in's) still opens as the value the file saved for it, and the open
+  report says some formulas could not be read, where computing it would
+  show `#NAME?`.
+- File opens the backstage view where it opened a menu. Office Theme,
+  Formula Language and Page Breaks, which that menu's Options submenu
+  held, are in File > Options; the search box still lists them, and
+  Exit. On macOS the File menu ends with Options in place of Office
+  Theme.
+- Print Preview is the backstage's Print page, not a view of its own;
+  its toolbar's choices are the page's settings.
+- F6 stops at a task pane, when one is shown, between the grid and the
+  status bar.
+- The dialogs are laid out as Excel's, with its labels, its order and
+  its access keys (Alt and the underlined letter), and are worked by the
+  keyboard throughout: Sort (levels in a list, with Add, Delete and Copy
+  Level, Move Up and Down, and Sort Options), Data Validation and Page
+  Setup (tab strips; Page Setup has spin boxes, combo boxes and the
+  Header and Footer dialogs), Paste Special (Excel's choices in two
+  columns), Name Manager with New Name and Edit Name, Row Height and
+  Column Width, Calculation Options (the limits are typed), Protect
+  Sheet, Protect Structure and Windows, Allow Users to Edit Ranges,
+  Create Table and Resize Table, Text Import, the sparkline dialogs and
+  Edit Chart. What Excel offers and zcel does not is shown disabled, as
+  Excel shows what is unavailable.
+- The table styles, the sparkline styles, the chart types and the chart
+  palettes are galleries the arrow keys move in and Space chooses from.
+- The conditional formatting rules are managed in a dialog laid out as
+  Excel's Conditional Formatting Rules Manager, in place of a panel at
+  the right: a list of the rules with Edit Rule, Delete Rule, Move Up
+  and Move Down for the selected one.
+- Sorting on a cell colour is chosen in the Sort dialog (Sort On, Cell
+  Color), and a level can be copied or moved.
+- Page Setup's first page number shows Auto when none is set.
+- The ribbon replaces the toolbar on every platform and the in-window
+  menu bar on Windows and Linux; macOS keeps its menu bar. Every command
+  of the menus is on a tab, in a control's menu, in the File menu, on a
+  context menu or a shortcut. Alt with a letter no longer opens a menu
+  of the menu bar. Setting `ZCEL_MENU_BAR` still draws the menu bar,
+  with its keys, above the ribbon.
+- The formula bar, the sheet tabs and the status bar are drawn to
+  Excel's sizes: the formula bar as three rounded boxes (the name box,
+  the Cancel, Enter and Insert Function buttons, the formula), the
+  active sheet tab white over a green underline with the tab scroll
+  buttons always at the left, and the zoom slider with 100% at its
+  middle.
+- In the dark theme, red text (errors, warnings in dialogs and the
+  status bar) is a little lighter, `#DE6D77`, so that it reads at 4.5
+  to 1 on the dark surfaces.
+- The grid has Excel's sizes. A column is counted in the widest digit of
+  the workbook's default font at its own size and a row is as tall as a
+  line of that font, so a new sheet has cells of 64 by 20 pixels (they
+  were about 70 by 24), a workbook in another default font has the rows
+  and columns Excel gives it, and a width or height from a file shows
+  at the pixels Excel shows it at. Text is drawn at its size in points
+  (11 points are 14.67 pixels, not 14) two pixels from the cell's edge,
+  in the workbook's default font, or in Calibri, Carlito or an Arial
+  when that font is not installed. The column headers are a row high and
+  the row headers as wide as the row numbers on screen need. The Row
+  Height and Column Width dialogs count in the workbook's font.
+- The selection is drawn as Excel draws it: a border around the whole
+  selected range, on and just outside its gridlines, a grey fill over
+  the selected cells but the active one, and the fill handle on the
+  border's corner, easier to take hold of than it looks. The headers of
+  selected rows and columns carry the selection's green on their edge.
+  Gridlines, header lines and the line of frozen panes are one device
+  pixel on any screen, and what was copied is outlined in dashes.
+- Scroll bars are 17 pixels wide beside the cells, no longer over them,
+  with a track, a rounded thumb and an arrow button at each end that
+  scrolls one row or column, and again and again while held, as in
+  Excel; holding the track pages until the thumb reaches the pointer.
+  The horizontal bar is in the sheet-tab bar, right of the tabs, as in
+  Excel, and the cells have its room back; a grip between the tabs and
+  the bar drags to give either more room. Panes side by side each have
+  their own bar there.
+- Filter buttons and the dropdown of a validation list are drawn as
+  Excel draws them, a light square with a grey arrow (a funnel when the
+  column is filtered), in the dark theme too, and a screen reader names
+  them as buttons. A note's mark is Excel's red corner triangle and a
+  comment's its purple flag; a note stays yellow with black text in the
+  dark theme. A spilled array has Excel's thin blue border with a soft
+  shadow, and the ranges of a formula being edited take Excel's seven
+  colours, tinted, with small squares on their corners.
+- A sheet whose file sets its own default column width (Excel for Mac
+  always does, Excel for Windows once Standard Width is set) shows its
+  columns at that width, and keeps it on save.
+- The window has a new look, drawn from the Fluent design tokens of
+  `docs/design.md`. The accent is Excel's green in place of the blue:
+  the selection's border and the fill handle are `#217346`, selected
+  cells are shaded grey over their own fills instead of tinted blue, and
+  ticked boxes are green. The bars, headers and sheet-tab bar take
+  Fluent's neutral greys, the toolbar is a lighter surface above them,
+  and menus, dropdowns and dialogs have Fluent's borders, corner radii
+  and shadows. Interface text is Segoe UI at 12 px on Windows (the
+  system's interface font on macOS; Selawik, Inter, Noto Sans, Cantarell
+  or DejaVu Sans on Linux, whichever is installed first), with the
+  status bar at 11 px and sheet tabs at 14 px. In the dark appearance
+  the sheet and the active sheet tab stay white with black text, as in
+  Excel's Black theme, where the cells used to darken with the window.
+  The sizes of rows, columns, bars and cell text are as they were.
+- On Windows and Linux zcel asks its questions (save before closing,
+  reload a changed file, the alert for invalid data and the rest) in a
+  box of its own inside the window instead of the system's. A screen
+  reader finds its buttons as buttons, and it takes the keyboard as it
+  appears: Tab, Shift+Tab and the arrows move between the buttons, Space
+  and Enter press the focused one, Escape answers Cancel. macOS keeps
+  its own alert.
+- The status bar's statistics picker shows its ticks in a column of
+  their own, as checked menu items.
+- Find and Replace read and write formulas in the formula language, as
+  the formula bar shows them (`SUMME(` and `1,5` in German), and find
+  error values in what cells show in it. The items of a list typed into
+  the data validation dialog are split by the language's list separator
+  (`Ja;Nej` in Swedish), as Excel shows them there; files keep commas.
+- Dates written year first (`2024-03-15`) in a CSV file are shown as
+  `3/15/2024`, as Excel shows them, instead of as written.
+- The Data Bars menu adds Excel's bar (automatic ends, the whole width,
+  a bordered gradient, red negative bars and an axis) rather than Excel
+  2007's. Bars from Excel 2007 files are drawn without an axis, as Excel
+  draws them, and a bar's automatic ends and direction are kept through a
+  save.
+- A filled column's formulas share one parsed formula: each copy keeps
+  only its place and its result, so a formula costs about 150 bytes
+  however long it is (400 to 1,900 bytes before), and a column of them
+  is one entry in the dependency index rather than one per reference per
+  cell. Files zcel saves write such columns as shared formulas, as Excel
+  does (unless the formula names a sheet, which Excel refuses there),
+  and a file's shared formulas load as one.
+- Filled formulas that use defined names, LET, LAMBDA, table references
+  (`[@Q1]` reading each copy's own row) or runs of sheets share one
+  parsed formula too, at about 320 bytes a formula rather than 420 to
+  650, and copies are calculated from the shared formula without making
+  their own. Copies across a row and over a block are saved as shared
+  formulas, as Excel writes a range filled right and down, and so are
+  copies using defined names; those naming a sheet or a table are still
+  written out in full, as Excel 365 refuses them as shared formulas.
+- CI fails when line coverage of `zcel_core` and `zcel_io` falls below
+  93% (93.73% when the threshold was set), and the coverage job moved to
+  the Windows runner. The release workflow runs a nightly dry run on
+  `main` when it has changed in the last day; it never publishes.
+
+### Removed
+
+- The toolbar and View > Toolbar. View > Collapse the Ribbon (Ctrl+F1)
+  is in its place in the menu bar.
+
+### Fixed
+
+- Subtotal on long lists: 20,000 rows in 2,000 groups took 19 seconds
+  and now take less than a tenth of one. Undo, Replace current
+  subtotals and Remove All are faster too.
+- A menu opened by its KeyTip lit a first item that was greyed; it
+  lights the first that can run.
+- Running zcel's tests no longer fills the recent files of the person
+  running them, or reads their settings and recovery copies.
+- What you type into a cell is read as Excel reads it: fractions
+  (`3 1/2`), times such as `12 PM` and `25:00:00`, amounts in parentheses
+  (`(5)`, `($5)`), euro amounts, dates with a month's name
+  (`15-Jan-2024`, `January 15, 2024`, `Jan 2024`) or without a year
+  (`1/15`), and `2/29/1900`. Each gets the number format Excel gives it,
+  so a date typed as `2024-01-15` now shows as `1/15/2024`. Numbers out of
+  Excel's range (`1E308`, `1E-320`) stay text. VALUE, DATEVALUE,
+  TIMEVALUE, NUMBERVALUE, FILTERXML, criteria and text used in arithmetic
+  follow, each with Excel's own differences.
+- The formula bar and F2 show a constant as Excel does: `5%`,
+  `1/15/2024`, `3:00:00 PM`, and the plain number for `$5` or `007`.
+- A number joined to text or taken by a text function is written in full
+  as Excel writes it: `=1.5E-10&""` is `0.00000000015`. TEXT with
+  `"General"` shows at most eleven characters, as Excel's does. A CSV file
+  still gets all fifteen digits of a plain number, where Excel writes the
+  eleven characters.
+- TEXTSPLIT returns text, as in Excel, not numbers.
+- Paste brings the conditional formats of the copied cells and the
+  formats of blank ones, and Transpose turns each reference, rule and
+  validation as Excel does (`=B9` in B2 read the wrong cell). An operation
+  of Paste Special makes a formula where either side is one
+  (`=9+(A1*2)`), counts a blank as 0 and leaves text alone. Text pasted
+  from another application no longer clears the cells' formats.
+- Sorting cells that hold a data table's results says why it cannot.
+- A screen reader is told of one focus at a time: one part of the
+  window (the question box, a dialog, the backstage view, a menu, a
+  task pane, the search box, the Name Box, the ribbon, the title bar,
+  the formula bar or the grid) owns the keyboard in each frame, and
+  only it may claim the reader's focus. Debug builds no longer panic
+  with two claims after a title-bar button under the backstage view, a
+  click on the grid behind PivotTable Fields, a pane's ring after a
+  click on a cell or a sheet tab, a SetFocus on a pane's control while
+  the grid had the keys, a SetFocus on the window under a dialog, or a
+  menu closing over the backstage view. A press of a control behind a
+  dialog now waits, as one behind the backstage view did.
+- A crash no longer loses unsaved work: each window's changes, as last
+  drawn, are written to its recovery copy before the process ends
+  (with AutoRecover on), and the next launch opens them.
+- A file a window has open is not opened a second time through Browse,
+  the Open dialog, the command line, Explorer or a drop, however its
+  path is spelt (case, `.` and `..`, a mapped drive or its UNC path, a
+  symbolic link): the window comes forward, and asks, as Excel does,
+  before reading the file again over unsaved changes.
+- Save As names a file `foo.xlsx` for `foo.`, where it wrote
+  `foo..xlsx`, and refuses a path longer than Excel saves to (255
+  characters) rather than writing it. Ctrl+S in the backstage view
+  saves and closes the view, as Excel does.
+- zcel no longer comes close to running out of stack while drawing its
+  first frame on Windows (a debug build used 864 KB of 1 MB); the main
+  thread now has 8 MB, as on macOS and Linux.
+- The ribbon is laid out once per tab and width rather than four times a
+  frame.
+- Something pasted, or brought back by Undo or Redo, no longer selects
+  its contextual tab; Excel stays on the tab it was on.
+- The KeyTips go away when another window takes the keyboard or a dialog
+  opens over them; before, they stayed and swallowed the dialog's keys.
+  Alt in Find and Replace no longer shows them.
+- Borders' button did nothing until a border was chosen from its menu,
+  and then still nothing; it now applies the border last chosen and is
+  disabled before.
+- Calculation Options keeps Maximum Iterations and Maximum Change
+  enabled while iteration is off, as Excel does.
+- Protect Sheet's list of allowances scrolls to the checkbox the
+  keyboard reaches.
+- Edit Chart's Monochromatic palettes stand in the rows that Up and Down
+  move by.
+- Sparkline Options scrolls where the window is too short for it, so OK
+  and Cancel stay in reach.
+- `CELL("prefix")` gives `\` for Fill-aligned text only, `^` for text
+  centred across a selection too, `'` for justified and distributed
+  text, and nothing for text a formula made, as Excel does.
+- DOLLAR and FIXED write zeros past a number's fifteenth digit, as
+  Excel does, and give `#VALUE!` for a result longer than 255
+  characters. `DOLLAR(n,)` has no decimals, and a negative amount that
+  rounds to zero is still in parentheses.
+- YEARFRAC on basis 0 counts from the end of a February to a 31st as
+  Excel does (31 days from 28 February to 31 March, not 30).
+- A `settings.txt` edited by hand keeps its settings: a byte that is no
+  UTF-8 (a comment saved in the system's code page) made zcel read the
+  file as empty, and the next setting chosen wrote it again with that
+  one line; a byte order mark hid the first setting and made it twice.
+- Turning AutoRecover off writes no further recovery copy; one more was
+  written at the end of the interval already running.
+- A file of the backstage's recent list that a window has open brings
+  that window forward rather than opening a second copy of the file.
+- Save As from a macro-enabled workbook to a type without macros asks
+  before it leaves them behind, as Excel does. Save on the Save As page
+  waits while the workbook is being read or saved, and its messages are
+  read by a screen reader.
+- F12 is Save As.
+- The keyboard stays where the screen shows it: with the backstage view
+  after a button of the title bar, with PivotTable Fields after a click
+  on the grid behind it, and in a task pane a screen reader moves into.
+  Back and Escape wait while Page Setup, opened from the Print page, is
+  over the view. Debug builds stopped on some of these ("active
+  descendant claimed by multiple nodes").
+- A run of characters with an accounting underline keeps it as the
+  run's own underline: it was read as a plain single or double one with
+  the file's kind held aside, so taking the underline off, or changing
+  it, did not last through a save.
+- A named cell style with a number format of its own keeps that format
+  when the workbook is saved into its file, whichever numbers the file
+  and the save give their formats (found by the format's code where the
+  styles are carried over, not repaired afterwards).
+- A cell keeps its named style (Good, Heading 1, one of your own)
+  through a load and save, with the formatting changed over it; it was
+  saved in the Normal style with the look as direct formatting, so
+  Excel's Cell Styles no longer showed or changed it.
+- Center Across Selection, Fill alignment, reading order, accounting
+  underlines, superscript and subscript on a whole cell and gradient
+  fills are saved as they were; a save made them Center, General, no
+  order, plain underlines, level text and no fill.
+- A cell that is a checkbox in Excel (Insert > Checkbox) is still one
+  after a save; it became a plain TRUE or FALSE.
+- Number formats that are General with a prefix, such as
+  `[DBNum1][$-411]General` (East Asian numerals) and `[$-412]General`,
+  are saved; the cells became General.
+- The cells' context menu's Format submenu started with a separator
+  line.
+- A click outside a dialog, on the grid or the title bar, closed it;
+  dialogs are modal now, as Excel's are.
+- Enter presses the button a dialog draws as its default in every
+  dialog; in some it pressed none, or a different one.
+- OK in Format Cells with nothing changed rewrote a euro accounting
+  format without its trailing space; it now changes nothing and adds no
+  undo step. The Sample of an empty cell is empty, as in Excel, and a
+  merge the dialog cannot do is reported instead of dropped.
+- Number formats show as Excel shows them: the Phone Number format of
+  0 is `-`, a condition drops a number's sign only when it takes
+  negative numbers alone (`[<=100]0` of -5 is `-5`), a lone condition
+  that does not hold shows the number as General, the system's long
+  date (`[$-F800]`) and time show in the system's pattern, and language
+  tags written by name (`[$€-de-DE]`) are read.
+- A dialog could be dragged, or open, over zcel's title bar; it stays
+  below it now. In a low window a dialog scrolls, so its OK and Cancel
+  can be reached.
+- A screen reader's press on Save, Undo, Redo, a ribbon control or the
+  status bar ran while a dialog or a question was open; it waits now,
+  as a click does.
+- Ctrl+Z and Ctrl+Y typed in the find, link and note bars or a tab
+  being renamed undid or redid the sheet behind; they do nothing there
+  now.
+- A click in a pane right of a split selects the cell under the pointer;
+  it selected one a few columns to the right.
+- Pressing just right of a column header's edge (or just below a row
+  header's) resizes the line before it without also selecting the next
+  one, and a column too narrow for its letters no longer shows them
+  spilling over its neighbours.
+- The row headers widen in time for a four-digit row number that comes
+  into view below hidden rows, and no longer widen a row early below
+  frozen rows.
+- The Comment bar's label reads "Comment" on one line.
+- A screen reader's Restore on the title bar restores a maximized
+  window on Windows; it did nothing.
+- Save on the title bar is greyed while a cell is being edited, as in
+  Excel; it saved the workbook without the entry being typed.
+- Ctrl+Z and Ctrl+Y in the search box or the name box no longer undo
+  or redo the last change to the sheet.
+- With the system's title bar (`ZCEL_SYSTEM_TITLE_BAR`, or Linux where
+  the compositor draws it), the search box can no longer be clicked
+  through an open dialog.
+- A workbook of hundreds of sheets no longer measures every sheet's tab
+  each time the window is drawn.
+- Two pivot tables reading the same data (one pivot cache) stay
+  together: a group made, dates or numbers grouped or ungrouped, or a
+  calculated field or item added in one is put in the other as well, as
+  Excel does, in the same undo step. Saved, such a file opened in Excel
+  only after repair, or not at all.
+- A pivot table's format on a field (a bold group label) stays on it
+  when fields before it are taken away, ungrouping dates for one; it
+  was dropped, or saved naming the wrong field so that Excel would not
+  open the file.
+- A pick from Formulas > Formula Language is marked in the menu of the
+  window it was made in at once; it was marked only in the other
+  windows until something rebuilt the menus.
+- The toolbar's Font box shows the workbook's font by name ("Calibri")
+  for a cell with no font of its own, where it said "Default".
+- A screen reader can open a submenu (Format > Row, Edit > Chart): the
+  row said it could expand and then did not answer.
+- PivotTable Value Field Settings lists "Count Numbers" under that name;
+  it was a second "Count". With a screen reader attached, the two, and
+  the Pick buttons of Edit Chart, were told apart by nothing.
+- Opening a file keeps the formula language in force: the formula bar
+  showed the file's formulas in English until the language was picked
+  again.
+- Changing the notes of a sheet whose notes' drawing is not well-formed
+  XML, as Excel 2007 and 2010 write it with unclosed `<br>` tags, keeps
+  the form controls and other shapes in it as they were, instead of
+  dropping them without a word. A drawing that cannot be read at all
+  makes the save fail with a message, leaving the file as it was.
+- A pivot table's date field left ungrouped shows its dates after a
+  refresh, in its column's date format as in Excel, instead of serial
+  numbers.
+- Rich text read from a file whose runs follow its theme's font keeps
+  its font when saved as a new file, instead of turning to Calibri in
+  Excel.
+- Format > Row > Height… and Format > Column > Width… (and Row Height…
+  and Column Width… on the header menus) set the selected lines' size in
+  Excel's units, points and characters, as one undo step: blank when the
+  lines differ, 0 hides them, Excel's limits (409 points, 255
+  characters) and messages.
+- Sheet > Allow Edit Ranges… lists the sheet's editable ranges, whether
+  each has a password and which have been unlocked, and adds, changes
+  and deletes them (not while the sheet is protected, as in Excel),
+  with passwords kept under the spun SHA-512 hash Excel writes.
+- The filter menu filters by cell colour, font colour and conditional
+  format icon (Filter by Color), listing what the column shows in
+  Excel's order, and Custom Filter… opens a Custom Autofilter dialog of
+  Excel's shape: two conditions from Excel's twelve operators, And or
+  Or, and its hint on wildcards.
+- A colour filter sees a conditional format's fill and font colour, as
+  Excel's does, and a filter by colour read from Excel's file names
+  Excel's colour: zcel read the white behind it, and a font colour as
+  none. Colour filters are written as Excel writes them.
+- Chart colours shaded or tinted from the theme (Excel's monochromatic
+  palettes) draw as Excel draws them, mixed in linear light; they came
+  out too dark. An axis title added to a chart from a file is written in
+  Excel's default style, so Excel no longer reads the chart as having
+  no style or palette.
+- A chart made in zcel, or given another kind, is written in its style
+  (the first of its kind's gallery for a new one) with the style and
+  colours parts Excel writes beside a chart, so Excel reports its style
+  and palette rather than 2. A new scatter chart has gridlines both ways
+  and a new area chart shows blank cells as zero, as Excel's do.
+- A new book is written in the Office 2013 - 2022 theme zcel draws it
+  in, rather than Office 2007's, so the theme colours of cells, tables,
+  sparklines and charts open in Excel as zcel showed them. A file's own
+  theme is kept.
+
+- A workbook's default font (the Normal style's) is kept when it is
+  saved: a book in Arial 10, Aptos Narrow or Meiryo no longer saves with
+  Calibri 11, bold and other styled cells stay in its family and size,
+  and the sheets' default row height is left to the font as Excel leaves
+  it. Cells without a font of their own draw and print in it. New books
+  are still Calibri 11.
+- Charts follow the cells they read when the cells are cut and pasted,
+  dragged, or moved by Insert and Delete Cells, as Excel's do, onto
+  another sheet too; a range whose cells are all pasted over or deleted,
+  or that is on a deleted sheet, becomes `#REF!` as in Excel, and comes
+  back when the deletion is undone. The values a chart part caches
+  beside a changed range are written afresh from the cells, so a file
+  no longer shows the old ones until Excel redraws the chart.
+- Insert Cells and Delete Cells (Sheet menu and the cell menu, all four
+  directions) move what follows the cells as Excel does: formulas and
+  defined names reading them move, grow or shrink, and those reading
+  deleted cells become `#REF!` (`Data!#REF!` on another sheet) instead of
+  reading the cells that moved in; conditional formats, validation and
+  editable ranges move, grow, shrink or split, a rule whose cells no
+  longer read alike becoming two; merged cells and tables in the moving
+  cells move, tables grow or shrink, a deletion inside a table takes in
+  its columns (or rows) and Shift Right inside one adds columns. A table
+  or merged cell across the moving cells' edge refuses it, and so does a
+  protected sheet. A table's new header, totals or data row now splits
+  validation around the new cells as it did conditional formats.
+- Validation over several ranges is read and written relative to the
+  top-left corner of its cells, as Excel writes it, not to its first
+  range's first cell.
+- Lookups compare numbers exactly, as Excel does, so MATCH, VLOOKUP,
+  XLOOKUP and their kin no longer find `0.1+0.2` when asked for `0.3`
+  (COUNTIF and the other criteria still count them equal, as Excel
+  does).
+- `VLOOKUP(x, A:B, 2, TRUE)` and the other approximate lookups over
+  ranges with empty cells, whole columns among them, pass over the empty
+  cells as Excel does instead of giving `#N/A`, and XLOOKUP's and
+  XMATCH's binary search treats them as Excel does.
+- A nearest match in XLOOKUP or XMATCH that finds nothing of its kind on
+  the near side takes the closest value of the next kind (numbers, text,
+  booleans), as in Excel.
+- GROUPBY and PIVOTBY over large ranges recalculate several times faster:
+  the groups are kept between calculations and shared by formulas over
+  the same fields, until a cell in those fields changes.
+- GROUPBY and PIVOTBY headers match Excel's: headers found in the data
+  are no longer shown unless asked for, several column fields' names
+  share one cell ("Year, Category") over the first group, past totals
+  shown first, and made-up names read "Column Field 1".
+- Where a protected sheet lets only unlocked cells be selected, the arrow
+  keys, Tab, Enter and Home go from one unlocked cell to the next as in
+  Excel, instead of stopping at locked ones; Ctrl+arrows and Shift no
+  longer move or extend the selection there.
+- A protected sheet's editable ranges move, grow and shrink with inserted
+  and deleted rows and columns as Excel's do, and go when all their cells
+  are deleted.
+- On a protected sheet, resizing rows or columns, dragging pictures and
+  charts, and moving locked cells are refused when the drag starts,
+  rather than snapping back when it ends.
+- Insert > Sparklines > Options… sets a sparkline group's kind, points
+  and their colours, line weight, value axis, date range, and empty and
+  hidden cells. A group with a date range spaces its points by date, as
+  Excel does.
+- Date Filters offers Equals, Before, After and Between, Next and Last
+  Quarter, Next Year, and every quarter and month of any year.
+- Wrapped rich text draws each run in its own size and raises or lowers
+  super- and subscripts, and a run larger than the cell's font, or
+  raised or lowered, makes its row taller, as in Excel.
+- AutoFilter conditions hide the rows Excel hides: numbers and text no
+  longer match each other's conditions, `~` escapes a wildcard, "does not
+  equal" nothing shows the cells that are not empty, and Top N percent
+  rounds down. Conditions are saved as Excel writes them, with the
+  cut-off, average or dates they came to.
+- Rows fitted to wrapped text or a larger font are as tall as their
+  lines, as in Excel, not 3 points taller, and the first line of wrapped
+  text is no longer cut off.
+- Excel now shows the sparklines zcel writes. It passed over every one
+  before, because zcel spelt the extension's name in other capitals.
+- Sparklines without a date range place each point in the middle of its
+  slot, as Excel does, and right to left keeps the first and last points
+  on the first and last values.
+
+- Saving a sheet whose notes or threaded comments changed no longer drops
+  the pictures in its header or footer.
+- A copied sheet takes its charts and shapes along, not only its
+  pictures, and its charts and sparklines read the copy where they read
+  the original, as in Excel. Deleting a sheet no longer leaves its
+  drawing and charts in the saved file.
+- Notes and threaded comments are no longer left behind by copy, cut and
+  paste or by sorting, nor sparklines by copy, cut and paste or fills:
+  they come with their cells as in Excel, sparkline ranges shifting as a
+  copied formula's references do, and each undoes in one step.
+- Hyperlinks are no longer left behind by sorting, copy, cut and paste,
+  fills or Insert and Delete Cells: they move with their cells as Excel
+  moves them, and each undoes in one step. Delete (Clear Contents) now
+  takes the links of the cells it clears, as in Excel, and a paste on a
+  protected sheet that does not allow inserting hyperlinks brings the
+  cells without their links instead of being refused.
+- A chart made in zcel and edited between two saves no longer leaves its
+  old chart part in the file, and a deleted chart takes its part, style
+  and colours with it.
+- The formulas of a copied sheet recalculate when the copy's own cells
+  change; they were linked to the cells of the sheet they were copied
+  from.
+- `DELTA(5)` takes its second argument as 0, as Excel does, instead of
+  being refused for having too few arguments.
+- Formulas zcel cannot calculate and keeps from the file (range chains
+  such as `SUM(A2:B3:C4)`, `Sheet1!A2:Sheet1!B3`, another workbook's whole
+  columns, tables or sheets the book lacks) have their references
+  rewritten as Excel rewrites them when a sheet is renamed or deleted,
+  rows or columns are inserted or deleted, cells are inserted, deleted,
+  cut and pasted or dragged. Copying, pasting or filling one makes a kept
+  formula with its references shifted, showing `#N/A` until Excel
+  recalculates it, where before it pasted as text; a cut and paste no
+  longer turns kept formulas into text.
+- A pivot table whose fields were rearranged in zcel keeps its value
+  fields' number formats, its fields' and items' captions, its fields'
+  other settings and every row and column item in the saved file, so
+  zcel shows the whole table on reopening rather than a single line. A
+  refresh shows the captions and number formats as Excel does, and a
+  field caption no longer stops the table refreshing. A filter set to a
+  value of a column of numbers no table had used is saved set, as Excel
+  saves it, instead of letting every item through.
+- Formatting Excel applied to parts of a pivot table (its formats,
+  conditional formats and pivot chart formats) is kept when zcel
+  rearranges and refreshes the table, and dropped only where Excel drops
+  it, with the field or value field it is on; a refresh puts each format
+  and each conditional format's rule on the cells it covers in the new
+  layout, as Excel does, and undoes with the refresh. A saved book whose
+  pivot table had conditional formats no longer needs repair in Excel
+  (the rules lost their link to the table). A table's own captions for
+  its grand totals and its "Row Labels" and "Column Labels" headings are
+  shown in place of Excel's defaults.
+
+### Security
+
+- Crafted .xls, .xlsb and .ods files could make zcel panic, or
+  allocate memory without bound, when opened: calamine, which reads
+  those formats, is updated to 0.39 (RUSTSEC-2026-0628).
+
+## [0.1.0] - 2026-11-14
+
+### Added
+
+- Linux packages. The release now carries an AppImage
+  (`just appimage`), and the Linux tarball holds an `install.sh` that puts
+  zcel, its desktop entry, icons and AppStream metadata under `~/.local`
+  (or any `--prefix`), adding zcel to the application menu and to "Open
+  With" for xlsx, xlsm, xls, xlsb, ods, csv and tsv without taking over
+  any default. `--uninstall` removes them again. A Nix package
+  (`nix-build`, `nix/package.nix`) installs the same files.
+- On Linux, zcel's windows carry the app id `org.zcel.zcel`, so docks and
+  task switchers show them under zcel's desktop entry and icon.
+- Documentation in `docs/`: the supported functions and the keyboard
+  shortcuts (both generated from the code), the known limitations,
+  including what can be lost on save, and an architecture overview. The
+  README shows a screenshot.
+- An issue form for files that open or save wrongly.
+- GROUPBY and PIVOTBY, which summarise data by groups in a formula, with
+  totals, subtotals, sorting, filtering and any built-in or LAMBDA
+  aggregator, and the PERCENTOF function they use for shares of a total.
+- The odd-period bond functions ODDFPRICE, ODDFYIELD, ODDLPRICE and
+  ODDLYIELD, on the five day-count bases, matching what Excel computes
+  where it departs from its documentation (month-end schedules, bases 2
+  and 3, first coupons off maturity's schedule).
+- Locale-aware formula entry: formulas are shown and typed with the
+  formula language's decimal comma, `;` argument separator, array
+  separators and localised function names, TRUE/FALSE and error values
+  (German, French, Spanish, Italian, Dutch, Portuguese), while cells and
+  saved files keep the en-US form. Formulas > Formula Language chooses
+  the language, which defaults to the system's; `ZCEL_FORMULA_LOCALE`
+  overrides it.
+- Threaded comments can be started, replied to, edited, resolved,
+  reopened and deleted from the Edit and cell menus, each undoable, and
+  are saved with Excel's placeholder notes and persons part. Clear All
+  removes threads too.
+- Charts can be made and edited. Edit > Chart and the toolbar's Chart
+  dropdown make a column, bar, line, pie, scatter or area chart of the
+  selection, and Edit Chart changes a chart's kind, title, legend and
+  series ranges, with undo. New charts are saved into xlsx; an edited
+  chart keeps the formatting zcel does not model, except in the plot area
+  when its kind is changed.
+- Pivot tables are refreshed in the outline and tabular forms as well as
+  the compact one, with subtotals at the top or bottom of each group,
+  repeated item labels, blank lines and field-name headers. Report
+  Layout, Subtotals and Grand Totals commands in the PivotTable menu and
+  the cell menu switch them, each undoable, and a save writes the new
+  layout into the table's own definition.
+
+### Fixed
+
+- Notes added, changed or removed on a sheet with threaded comments were
+  lost on save, and plain notes beside threads were not read.
+- Saved formulas that mixed REGEX functions with other newer functions
+  left the others without the `_xlfn.` prefix, so Excel showed `#NAME?`;
+  TRIMRANGE was never prefixed. Every newer function is now prefixed.
+
+- On Windows and Linux, Ctrl+V opened the Paste Special dialog instead of
+  pasting. Paste Special is Ctrl+Alt+V there, and Cmd+Ctrl+V or
+  Cmd+Alt+V on macOS.
+
+## [0.1.0-rc.1] - 2026-11-12
+
+The first release candidate: everything to date.
+
+### Added
+
+**Grid and editing**
+
+- An editable grid with Excel's editing modes, a formula bar, point mode
+  for picking references with the arrow keys or the mouse, and undo and
+  redo of every edit (100 steps, including sheet, pane and style changes).
+- A cell editor with text selection, word and line moves, mouse caret
+  placement, Alt+Enter line breaks, a multi-line formula bar and
+  input-method text in the cell and every field.
+- Formula aids: coloured references, pointing at other sheets, function
+  completion with an argument hint, F4 to cycle absolute and relative
+  references, and column AutoComplete.
+- Copy, cut and paste with references adjusted, a rich clipboard shared
+  across windows, and Paste Special (values, formats, operations, column
+  widths); cut moves the references to the cells it moves.
+- Fill down and right, the fill handle (double-click to fill to the end of
+  the data, Ctrl and list series), and drag and drop of selections to move
+  or copy them.
+- Insert and delete rows, columns and cells (with shift right or down),
+  multiple sheets with cross-sheet formulas, and find and replace.
+- Keyboard shortcuts that follow the platform (Cmd on macOS, Ctrl
+  elsewhere), including Ctrl+Enter, Ctrl+;, Shift/Ctrl+Space, Ctrl+End,
+  Ctrl+Shift+1 to 6 and the Clear commands.
+- Column resizing, row heights (dragged, auto-fitted, undoable), hidden
+  rows and columns with header markers, and per-sheet gridline and Show
+  Formulas toggles.
+- Text overflow into empty neighbours as Excel does it, for left, right
+  and centred text.
+- Merged cells (Merge & Center, Merge Across, Merge Cells, Unmerge) that
+  selection, navigation, copy and paste treat as one cell.
+- Hyperlinks inserted from a link bar and followed with Cmd+click, and cell
+  notes shown on hover and editable.
+- Freeze panes, split panes that scroll on their own, and several windows
+  on one workbook, each with its own view, sharing the book and its undo
+  history.
+- Sheet tabs that scroll, reorder by dragging, take colours, and can be
+  duplicated and hidden; zoom from 25% to 400% with keys, the wheel and a
+  status-bar slider; status-bar statistics with a picker.
+
+**Formulas and calculation**
+
+- A formula engine with dependency-tracked, incremental recalculation;
+  volatile functions (NOW, TODAY, RAND, OFFSET, INDIRECT), with the cells
+  OFFSET and INDIRECT reach tracked as dependencies.
+- Dynamic arrays: array constants and arithmetic, formulas that spill (with
+  `#SPILL!` when blocked) and spill references such as `A1#`.
+- Every reference form: whole columns and rows, 3D sheet spans, unions,
+  intersections, sheet-qualified and relative defined names, computed range
+  ends, the `@` operator, structured references into tables and external
+  workbook references read from the file's caches.
+- Legacy formulas keep their meaning with implicit intersection, and
+  Ctrl+Shift+Enter array formulas keep their shape.
+- Excel's calculation semantics: 15-digit equality and near-zero snapping,
+  the 1900 leap day, the 1904 date system, text coerced to numbers, and
+  Excel's criteria and binary-search lookup rules.
+- Circular references show 0 with a status-bar warning or iterate to a
+  settled value; manual calculation with F9.
+- LET and LAMBDA, with named lambdas, optional parameters, MAP, REDUCE,
+  SCAN, BYROW, BYCOL and MAKEARRAY.
+
+**Functions**
+
+- Some 500 worksheet functions, checked against values Excel computed:
+  lookup and reference, logical, text, maths, date and time, information
+  and statistics.
+- Dynamic array and array-shaping functions: FILTER, SORT, SORTBY, UNIQUE,
+  SEQUENCE, RANDARRAY, TRANSPOSE, TEXTSPLIT, VSTACK, HSTACK, TAKE, DROP,
+  CHOOSEROWS, CHOOSECOLS, EXPAND, TOCOL, TOROW, WRAPROWS, WRAPCOLS and
+  TRIMRANGE.
+- SUBTOTAL and AGGREGATE over hidden rows, matrix functions, combinatorics,
+  number bases and least-squares regression (LINEST, LOGEST, TREND, GROWTH
+  and others).
+- Database functions, financial functions including bonds and securities,
+  engineering functions and the probability distributions.
+- REGEXTEST, REGEXEXTRACT and REGEXREPLACE; CELL and INFO; HYPERLINK.
+
+**Data tools**
+
+- Sort with a multi-key dialog (header detection, case sensitivity, sort by
+  colour); sorting moves styles, rich text and validation with their rows.
+- AutoFilter with value lists, a search box, number, text and date
+  conditions, top-N, dynamic, colour and icon filters.
+- Data validation for whole numbers, decimals, lists (with a dropdown),
+  dates, times, text lengths and custom formulas, with input messages and
+  Stop, Warning and Information alerts.
+- Conditional formatting: value, text, formula, top/bottom, average,
+  duplicate, blank, error and date rules, colour scales, data bars and icon
+  sets, with a rule manager that adds, edits and clears rules.
+- Defined names (book-wide and per sheet), an editable name box with a
+  dropdown, and a Name Manager dialog.
+
+**Formatting**
+
+- Cell styles: font family and size, bold, italic, single and double
+  underline, strikethrough, font and fill colours, pattern fills, borders
+  (including diagonal), alignment (including justified and distributed),
+  wrap text, indent, rotation and shrink-to-fit.
+- A tabbed Format Cells dialog with custom formats, a colour palette,
+  per-side borders and protection flags, and a formatting toolbar above
+  the formula bar.
+- Number formats and date serials, with every built-in format id,
+  fractions, conditional sections, colours, fill, interleaved literals,
+  engineering notation and localised format names.
+- Rich text runs inside a cell, drawn in the grid and in print and carried
+  by copy, fill and sort (editing runs in the cell editor is not yet
+  possible).
+- Light and dark themes following the system appearance.
+
+**Tables and pivot tables**
+
+- Tables drawn in their 60 built-in or the file's own styles, with filter
+  buttons and totals rows, created and edited from a Table menu (Cmd+T):
+  header and totals toggles, banding, a style gallery, resize, rename,
+  convert to range, and growth when typing beside or under a table.
+- Pivot tables in the compact layout: drawn in Excel's 84 pivot styles,
+  refreshed from their data as Excel lays them out, rearranged and created
+  from a Fields dialog, and written so that Excel rebuilds them on opening.
+  Other layouts and calculated or grouped fields are kept but cannot be
+  refreshed.
+
+**Charts, pictures and sparklines**
+
+- Column, bar, line, area, pie, doughnut and scatter charts drawn from the
+  cells they read, following edits to those cells and to rows, columns and
+  sheet names. Charts cannot yet be created or edited in zcel.
+- Pictures drawn at their anchors, selected, moved, resized, inserted (from
+  the menu, by dropping an image file or from the clipboard) and deleted;
+  PNG, JPEG, GIF, BMP, TIFF, WebP and SVG are drawn.
+- Line, column and win/loss sparklines drawn in their cells, kept current
+  with edits, and inserted and cleared from the Edit menu.
+
+**Printing and PDF**
+
+- A Page Setup dialog (page, margins, header and footer, sheet), print
+  areas, title rows and columns, and manual page breaks.
+- Pagination that matches Excel's breaks, a print preview, printing through
+  the system, and PDF export with embedded font subsets; tables, pictures,
+  charts, sparklines, data bars, icon sets and rotated text all print.
+- Printing the selection, the sheet or the whole workbook, and View > Page
+  Breaks to show where pages break.
+
+**Protection**
+
+- Sheet and workbook protection read, written and enforced for every
+  change, with Protect and Unprotect commands whose passwords are hashed
+  and checked as Excel does it.
+- Encrypted (password-protected) workbooks are refused with a message
+  saying so.
+
+**Files**
+
+- Open and save xlsx, xlsm (macros kept) and CSV; open .xls, .xlsb and .ods
+  read-only; delimited text with detected delimiters and encodings, and
+  export without formula injection.
+- Saving writes into the package the file was loaded from, so charts,
+  macros, comments and everything else zcel does not model stay as they
+  were; formulas zcel cannot parse are kept with their cached values.
+- A load report saying what zcel holds but does not show and what it did
+  not understand, instead of losing it in silence.
+- Round-tripping of theme colours, named cell styles, row and column
+  default styles, sheet views (selection, scroll position, active sheet,
+  tab colours), split panes, notes and threaded comments, defined name
+  details, and calculation settings.
+- Background load and save, recent files, drag and drop onto the window,
+  Open With, the edited state in the title bar, a reload prompt when the
+  file changes on disk, and periodic autosave with recovery at the next
+  launch.
+- In-window menu bar and context menus on Linux and Windows, alongside the
+  native menus on macOS.
+
+**Performance**
+
+- A workbook of a million cells with 50,000 formulas opens in about 0.4 s,
+  recalculates one edit in about 3.5 ms and everything in about 25 ms, and
+  scrolls at the display's refresh rate in a window filling the screen
+  (measured on an Apple Silicon Mac).
+- Multi-threaded recalculation of independent formulas, a streaming xlsx
+  reader with limits on package size, cached lookups, and cells painted on
+  one canvas.
+- Divan benchmarks (`just bench`) and a performance budget check
+  (`just perf-check`) that CI runs.
+
+**Packaging and builds**
+
+- A macOS app bundle (`just bundle`) with an icon, document types for the
+  formats zcel edits and views, and files opened at launch; signed ad-hoc
+  unless a signing identity is given. The icon is a placeholder, and
+  notarisation is not automated yet.
+- A Windows installer (`just installer`, Inno Setup): per-user by default
+  with no administrator rights needed, a Start menu entry, and zcel added
+  to Explorer's "Open with" for xlsx, xlsm, xls, xlsb, ods, csv and tsv
+  without taking over any default. `zcel.exe` carries the app icon and
+  version information. The installer is unsigned for now, so SmartScreen
+  warns on first run.
+- A tuned release profile (thin LTO, one codegen unit, stripped,
+  panic=abort).
+- CI on macOS, Linux and Windows, with rustdoc, MSRV (1.88), `cargo deny`
+  (advisories and licences) and coverage jobs.
+- An Excel oracle (`tools/oracle/`) and a corpus of workbooks saved by
+  Excel for Mac, against which every computed value and every resave is
+  checked; a justfile of common tasks.
+
+### Changed
+
+- Column widths are kept in the file's unit (characters), so a column holds
+  the same number of digits as in other spreadsheets.
+- Saves are atomic: files are written beside the target and renamed into
+  place, so a failed save no longer truncates the original.
+
+### Fixed
+
+- Saving an `.xlsm` file no longer drops its VBA project.
+- `-0` compares equal to `0`, in sorting and lookups too.
+- Hidden and very hidden sheets stay hidden.
+- Files whose cached values include `#SPILL!` or `#CALC!` load.
+- A resaved workbook with a table header reference opens in Excel without
+  repair.
+
+[Unreleased]: https://github.com/RAGTUX-COM/ZCEL/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/RAGTUX-COM/ZCEL/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/RAGTUX-COM/ZCEL/compare/v0.1.0-rc.1...v0.1.0
+[0.1.0-rc.1]: https://github.com/RAGTUX-COM/ZCEL/releases/tag/v0.1.0-rc.1

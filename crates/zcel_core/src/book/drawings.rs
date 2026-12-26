@@ -1,0 +1,1074 @@
+//! Drawings: the pictures, charts and shapes that float over a sheet's
+//! cells, each anchored to the cells under it. A picture holds its image;
+//! a chart holds what its part describes (see `chart.rs`); anything else
+//! (shapes, connectors, groups, controls) is only known to be there, so a
+//! save keeps it where the file had it.
+
+use std::sync::Arc;
+
+use super::{Book, Grid};
+use crate::chart::Chart;
+use crate::{Axis, CellRange, CellRef, LineEdit, SheetId};
+
+/// English Metric Units, which drawings measure in, per pixel at 96 dpi.
+pub const EMU_PER_PIXEL: i64 = 9525;
+
+/// A point on the sheet: a cell and how far into it, in EMU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Marker {
+    pub col: u32,
+    pub col_off: i64,
+    pub row: u32,
+    pub row_off: i64,
+}
+
+impl Marker {
+    pub const fn new(col: u32, col_off: i64, row: u32, row_off: i64) -> Self {
+        Self {
+            col,
+            col_off,
+            row,
+            row_off,
+        }
+    }
+
+    fn line(&mut self, axis: Axis) -> (&mut u32, &mut i64) {
+        match axis {
+            Axis::Cols => (&mut self.col, &mut self.col_off),
+            Axis::Rows => (&mut self.row, &mut self.row_off),
+        }
+    }
+
+    /// Follows its cell through a line edit; a point on a deleted line
+    /// lands at the start of the line that takes its place.
+    fn shift(&mut self, edit: &LineEdit) {
+        let (line, off) = self.line(edit.axis);
+        match edit.map_line(*line) {
+            Some(to) => *line = to,
+            None if edit.insert => *line = edit.axis.size() - 1,
+            None => {
+                *line = edit.start;
+                *off = 0;
+            }
+        }
+    }
+}
+
+/// What a drawing does when the cells under it move or change size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Follows {
+    /// Moves and sizes with the cells.
+    #[default]
+    MoveAndSize,
+    /// Moves with the cell its corner is in, keeping its size.
+    Move,
+    /// Stays where it is on the sheet.
+    Stay,
+}
+
+/// Where a drawing sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Anchor {
+    /// From one point in the cells to another. `size` is the extent the
+    /// file gave beside the corners, in EMU, which is what counts when the
+    /// drawing does not size with its cells.
+    TwoCell {
+        from: Marker,
+        to: Marker,
+        follows: Follows,
+        size: Option<(i64, i64)>,
+    },
+    /// At a point in the cells, with a size in EMU.
+    OneCell { from: Marker, size: (i64, i64) },
+    /// At a position on the sheet in EMU, whatever the cells do.
+    Absolute { pos: (i64, i64), size: (i64, i64) },
+}
+
+impl Anchor {
+    /// The top-left point, for the anchors that have one in the cells.
+    pub fn from(&self) -> Option<Marker> {
+        match self {
+            Self::TwoCell { from, .. } | Self::OneCell { from, .. } => Some(*from),
+            Self::Absolute { .. } => None,
+        }
+    }
+
+    fn shift(&mut self, edit: &LineEdit) {
+        match self {
+            Self::TwoCell {
+                from, to, follows, ..
+            } => {
+                if *follows == Follows::Stay {
+                    return;
+                }
+                from.shift(edit);
+                to.shift(edit);
+                // A drawing never ends before it starts.
+                let (f, fo) = from.line(edit.axis);
+                let (f, fo) = (*f, *fo);
+                let (t, to_off) = to.line(edit.axis);
+                if (*t, *to_off) < (f, fo) {
+                    (*t, *to_off) = (f, fo);
+                }
+            }
+            Self::OneCell { from, .. } => from.shift(edit),
+            Self::Absolute { .. } => {}
+        }
+    }
+}
+
+/// The kinds of image a picture can hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PictureFormat {
+    Png,
+    Jpeg,
+    Gif,
+    Bmp,
+    Tiff,
+    Webp,
+    Svg,
+    /// Windows metafiles, which zcel keeps but cannot draw.
+    Emf,
+    Wmf,
+}
+
+impl PictureFormat {
+    /// The format a file extension names.
+    pub fn from_extension(extension: &str) -> Option<Self> {
+        Some(match extension.to_ascii_lowercase().as_str() {
+            "png" => Self::Png,
+            "jpg" | "jpeg" | "jpe" => Self::Jpeg,
+            "gif" => Self::Gif,
+            "bmp" => Self::Bmp,
+            "tif" | "tiff" => Self::Tiff,
+            "webp" => Self::Webp,
+            "svg" => Self::Svg,
+            "emf" => Self::Emf,
+            "wmf" => Self::Wmf,
+            _ => return None,
+        })
+    }
+
+    /// The format the first bytes of an image say it is.
+    pub fn sniff(bytes: &[u8]) -> Option<Self> {
+        let starts = |magic: &[u8]| bytes.starts_with(magic);
+        if starts(b"\x89PNG\r\n\x1a\n") {
+            Some(Self::Png)
+        } else if starts(b"\xff\xd8\xff") {
+            Some(Self::Jpeg)
+        } else if starts(b"GIF87a") || starts(b"GIF89a") {
+            Some(Self::Gif)
+        } else if starts(b"BM") {
+            Some(Self::Bmp)
+        } else if starts(b"II*\0") || starts(b"MM\0*") {
+            Some(Self::Tiff)
+        } else if starts(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            Some(Self::Webp)
+        } else {
+            None
+        }
+    }
+
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpeg",
+            Self::Gif => "gif",
+            Self::Bmp => "bmp",
+            Self::Tiff => "tiff",
+            Self::Webp => "webp",
+            Self::Svg => "svg",
+            Self::Emf => "emf",
+            Self::Wmf => "wmf",
+        }
+    }
+
+    pub const fn mime(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Gif => "image/gif",
+            Self::Bmp => "image/bmp",
+            Self::Tiff => "image/tiff",
+            Self::Webp => "image/webp",
+            Self::Svg => "image/svg+xml",
+            Self::Emf => "image/x-emf",
+            Self::Wmf => "image/x-wmf",
+        }
+    }
+}
+
+/// An image as its file holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub format: PictureFormat,
+    pub bytes: Arc<[u8]>,
+}
+
+impl Picture {
+    /// A picture from the bytes of an image file, if they are an image
+    /// zcel knows; `extension` settles what the bytes do not say.
+    pub fn from_bytes(bytes: Vec<u8>, extension: Option<&str>) -> Option<Self> {
+        let format = PictureFormat::sniff(&bytes)
+            .or_else(|| extension.and_then(PictureFormat::from_extension))?;
+        Some(Self {
+            format,
+            bytes: bytes.into(),
+        })
+    }
+
+    /// Width and height in pixels, read from the image's header (PNG, GIF,
+    /// BMP and JPEG).
+    pub fn pixel_size(&self) -> Option<(u32, u32)> {
+        let b = &self.bytes[..];
+        let be16 = |at: usize| {
+            Some(u32::from(u16::from_be_bytes([
+                *b.get(at)?,
+                *b.get(at + 1)?,
+            ])))
+        };
+        let le16 = |at: usize| {
+            Some(u32::from(u16::from_le_bytes([
+                *b.get(at)?,
+                *b.get(at + 1)?,
+            ])))
+        };
+        let be32 = |at: usize| Some(be16(at)? << 16 | be16(at + 2)?);
+        let le32 = |at: usize| Some(le16(at + 2)? << 16 | le16(at)?);
+        let size = match self.format {
+            PictureFormat::Png => (be32(16)?, be32(20)?),
+            PictureFormat::Gif => (le16(6)?, le16(8)?),
+            PictureFormat::Bmp => (le32(18)?, le32(22)? & 0x7fff_ffff),
+            PictureFormat::Jpeg => {
+                // Segments until a start-of-frame, which holds the size.
+                let mut at = 2;
+                loop {
+                    if *b.get(at)? != 0xff {
+                        return None;
+                    }
+                    let marker = *b.get(at + 1)?;
+                    if matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
+                        break (be16(at + 7)?, be16(at + 5)?);
+                    }
+                    at += 2 + be16(at + 2)? as usize;
+                }
+            }
+            _ => return None,
+        };
+        (size.0 > 0 && size.1 > 0).then_some(size)
+    }
+}
+
+/// What a drawing is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DrawingKind {
+    Picture(Arc<Picture>),
+    Chart(Arc<Chart>),
+    /// Something zcel does not draw: the element's name in the file
+    /// (`sp`, `grpSp`, `cxnSp`, `graphicFrame`...).
+    Other(Box<str>),
+}
+
+/// Identifies a drawing for as long as its book is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DrawingId(pub u32);
+
+/// One object floating over a sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawing {
+    pub id: DrawingId,
+    pub name: String,
+    /// Alternative text.
+    pub description: Option<String>,
+    pub anchor: Anchor,
+    pub kind: DrawingKind,
+    /// The anchor element this was read from, as the file wrote it, and
+    /// where that put it; `None` for one made since. A save writes the
+    /// element back as it was, moved if the anchor changed, so what zcel
+    /// does not model in it is kept.
+    pub source: Option<(Arc<str>, Anchor)>,
+}
+
+/// A drawing as a file has it: what [`Book::load_drawings`] takes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedDrawing {
+    pub name: String,
+    pub description: Option<String>,
+    pub anchor: Anchor,
+    pub kind: DrawingKind,
+    /// The anchor element as written.
+    pub xml: Arc<str>,
+}
+
+/// A sheet's drawings, back to front.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Drawings {
+    items: Vec<Drawing>,
+}
+
+impl Drawings {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Drawing> {
+        self.items.iter()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
+/// Every sheet's drawings, kept to undo a change to them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DrawingSnapshot(Vec<(SheetId, Drawings)>);
+
+impl Book {
+    /// The drawings of a sheet, back to front.
+    pub fn drawings(&self, sheet: SheetId) -> impl DoubleEndedIterator<Item = &Drawing> {
+        self.grid(sheet).into_iter().flat_map(|g| g.drawings.iter())
+    }
+
+    pub fn drawing(&self, sheet: SheetId, id: DrawingId) -> Option<&Drawing> {
+        self.drawings(sheet).find(|d| d.id == id)
+    }
+
+    /// Sets the drawings a sheet's file has, in the order of its drawing
+    /// part, each with the element it was read from.
+    pub fn load_drawings(&mut self, sheet: SheetId, drawings: Vec<LoadedDrawing>) {
+        let mut next = self.next_drawing;
+        let items: Vec<Drawing> = drawings
+            .into_iter()
+            .map(|loaded| {
+                let LoadedDrawing {
+                    name,
+                    description,
+                    anchor,
+                    kind,
+                    xml,
+                } = loaded;
+                next += 1;
+                Drawing {
+                    id: DrawingId(next),
+                    name,
+                    description,
+                    anchor,
+                    kind,
+                    source: Some((xml, anchor)),
+                }
+            })
+            .collect();
+        self.next_drawing = next;
+        if let Some(grid) = self.grid_mut(sheet) {
+            grid.drawings = Drawings { items };
+        }
+    }
+
+    /// Puts a new drawing in front of a sheet's others, named after its
+    /// kind and number as Excel names them ("Picture 3").
+    pub fn add_drawing(
+        &mut self,
+        sheet: SheetId,
+        anchor: Anchor,
+        kind: DrawingKind,
+        description: Option<String>,
+    ) -> Option<DrawingId> {
+        let id = DrawingId(self.next_drawing + 1);
+        let grid = self.grid_mut(sheet)?;
+        let word = match &kind {
+            DrawingKind::Picture(_) => "Picture",
+            DrawingKind::Chart(_) => "Chart",
+            DrawingKind::Other(_) => "Shape",
+        };
+        let number = (1..)
+            .find(|n| {
+                let name = format!("{word} {n}");
+                !grid.drawings.items.iter().any(|d| d.name == name)
+            })
+            .expect("some number is free");
+        grid.drawings.items.push(Drawing {
+            id,
+            name: format!("{word} {number}"),
+            description,
+            anchor,
+            kind,
+            source: None,
+        });
+        self.next_drawing += 1;
+        Some(id)
+    }
+
+    /// Moves or resizes a drawing. Says whether it was there.
+    pub fn set_drawing_anchor(&mut self, sheet: SheetId, id: DrawingId, anchor: Anchor) -> bool {
+        self.drawing_mut(sheet, id)
+            .map(|d| d.anchor = anchor)
+            .is_some()
+    }
+
+    /// Puts `chart` in place of what a chart drawing shows. Says whether
+    /// the drawing is a chart.
+    pub fn set_chart(&mut self, sheet: SheetId, id: DrawingId, chart: Chart) -> bool {
+        match self.drawing_mut(sheet, id) {
+            Some(drawing) if matches!(drawing.kind, DrawingKind::Chart(_)) => {
+                drawing.kind = DrawingKind::Chart(Arc::new(chart));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The accent colours of the book's theme, which a new chart's series
+    /// take in turn.
+    pub fn chart_accents(&self) -> [u32; 6] {
+        self.chart_accents
+    }
+
+    /// Sets the accent colours of the theme the book's file has.
+    pub fn set_chart_accents(&mut self, accents: [u32; 6]) {
+        self.chart_accents = accents;
+    }
+
+    /// Takes a drawing off its sheet.
+    pub fn remove_drawing(&mut self, sheet: SheetId, id: DrawingId) -> Option<Drawing> {
+        let items = &mut self.grid_mut(sheet)?.drawings.items;
+        let index = items.iter().position(|d| d.id == id)?;
+        Some(items.remove(index))
+    }
+
+    /// Brings a drawing in front of the others, or sends it behind them.
+    pub fn reorder_drawing(&mut self, sheet: SheetId, id: DrawingId, to_front: bool) -> bool {
+        let Some(items) = self.grid_mut(sheet).map(|g| &mut g.drawings.items) else {
+            return false;
+        };
+        let Some(index) = items.iter().position(|d| d.id == id) else {
+            return false;
+        };
+        let drawing = items.remove(index);
+        if to_front {
+            items.push(drawing);
+        } else {
+            items.insert(0, drawing);
+        }
+        true
+    }
+
+    fn drawing_mut(&mut self, sheet: SheetId, id: DrawingId) -> Option<&mut Drawing> {
+        self.grid_mut(sheet)?
+            .drawings
+            .items
+            .iter_mut()
+            .find(|d| d.id == id)
+    }
+
+    /// Puts every formula of every chart in the book through `rewrite`,
+    /// which is given the sheet the chart is on.
+    fn rewrite_chart_formulas(&mut self, rewrite: &dyn Fn(SheetId, &str) -> String) {
+        let mut changes = Vec::new();
+        for data in &self.sheets {
+            for (index, drawing) in data.grid.drawings.items.iter().enumerate() {
+                if let DrawingKind::Chart(chart) = &drawing.kind
+                    && let Some(chart) = chart.with_formulas(&|f| rewrite(data.id, f))
+                {
+                    changes.push((data.id, index, chart));
+                }
+            }
+        }
+        for (sheet, index, chart) in changes {
+            if let Some(grid) = self.grid_mut(sheet) {
+                grid.drawings.items[index].kind = DrawingKind::Chart(Arc::new(chart));
+            }
+        }
+    }
+
+    /// Moves the ranges charts read with the rows and columns of `sheet`.
+    pub(super) fn edit_lines_in_charts(&mut self, sheet: SheetId, edit: &LineEdit) {
+        self.edit_chart_ranges(sheet, edit, None);
+    }
+
+    /// Moves the ranges charts read with cells inserted or deleted in some
+    /// lanes of `sheet`, as Excel's Insert and Delete Cells do: `edit`
+    /// inserts or deletes along its axis, in the columns (for rows) or
+    /// rows (for columns) `lanes`. A range wholly in the lanes moves, grows
+    /// or shrinks, and one whose cells are all deleted becomes
+    /// `Sheet!#REF!`; the rest read what they read.
+    pub fn shift_cells_in_charts(&mut self, sheet: SheetId, edit: &LineEdit, lanes: (u32, u32)) {
+        self.edit_chart_ranges(sheet, edit, Some(lanes));
+    }
+
+    fn edit_chart_ranges(&mut self, sheet: SheetId, edit: &LineEdit, lanes: Option<(u32, u32)>) {
+        let name = self.sheet_name(sheet).to_owned();
+        self.rewrite_chart_formulas(&|chart_sheet, formula| {
+            let on_sheet = |prefix: Option<&str>| match prefix {
+                None => chart_sheet == sheet,
+                Some(prefix) => prefix.eq_ignore_ascii_case(&name),
+            };
+            crate::formula::adjust_series_references(formula, edit, &on_sheet, lanes)
+        });
+    }
+
+    /// Moves the ranges charts read with cells cut from `source` on `from`
+    /// and pasted at `to` on `sheet`, as Excel does: a range that reads
+    /// only cut cells follows them (onto another sheet too, where the chart
+    /// stays), and one that reads only cells pasted over, without moving,
+    /// becomes `Sheet!#REF!`. A range partly cut or pasted over stays.
+    pub fn move_chart_ranges(
+        &mut self,
+        from: SheetId,
+        source: CellRange,
+        sheet: SheetId,
+        to: CellRef,
+    ) {
+        let delta = (
+            i64::from(to.row) - i64::from(source.start.row),
+            i64::from(to.col) - i64::from(source.start.col),
+        );
+        if !self.contains_sheet(from) || !self.contains_sheet(sheet) {
+            return;
+        }
+        let dest = CellRange::new(to, source.end.offset(delta.0, delta.1));
+        let from_name = self.sheet_name(from).to_owned();
+        let dest_name = self.sheet_name(sheet).to_owned();
+        self.rewrite_chart_formulas(&|chart_sheet, formula| {
+            let on_source = |prefix: Option<&str>| match prefix {
+                None => chart_sheet == from,
+                Some(prefix) => prefix.eq_ignore_ascii_case(&from_name),
+            };
+            let on_dest = |prefix: Option<&str>| match prefix {
+                None => chart_sheet == sheet,
+                Some(prefix) => prefix.eq_ignore_ascii_case(&dest_name),
+            };
+            crate::formula::move_series_references(
+                formula, &on_source, source, delta, &dest_name, &on_dest, dest,
+            )
+        });
+    }
+
+    /// Follows a sheet's new name in the ranges charts read.
+    pub(super) fn rename_sheet_in_charts(&mut self, old: &str, new: Option<&str>) {
+        self.rewrite_chart_formulas(&|_, formula| {
+            crate::formula::rename_sheet_references(formula, old, new)
+        });
+    }
+
+    /// Gives the charts' references to a deleted sheet `#REF!`, as Excel
+    /// does, returning the charts that changed as they were, for
+    /// [`Book::restore_charts`].
+    pub(super) fn delete_sheet_in_charts(
+        &mut self,
+        old: &str,
+    ) -> Vec<(SheetId, DrawingId, Arc<Chart>)> {
+        let charts = |book: &Self| {
+            book.sheets
+                .iter()
+                .flat_map(|s| {
+                    s.grid
+                        .drawings
+                        .items
+                        .iter()
+                        .filter_map(move |d| match &d.kind {
+                            DrawingKind::Chart(chart) => Some((s.id, d.id, chart.clone())),
+                            _ => None,
+                        })
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = charts(self);
+        self.rename_sheet_in_charts(old, None);
+        let after = charts(self);
+        before
+            .into_iter()
+            .zip(after)
+            .filter(|(was, now)| !Arc::ptr_eq(&was.2, &now.2))
+            .map(|(was, _)| was)
+            .collect()
+    }
+
+    /// Puts back charts [`Book::delete_sheet_in_charts`] changed, where
+    /// they still are.
+    pub(super) fn restore_charts(&mut self, charts: Vec<(SheetId, DrawingId, Arc<Chart>)>) {
+        for (sheet, id, chart) in charts {
+            if let Some(drawing) = self.drawing_mut(sheet, id)
+                && matches!(drawing.kind, DrawingKind::Chart(_))
+            {
+                drawing.kind = DrawingKind::Chart(chart);
+            }
+        }
+    }
+
+    /// Every sheet's drawings, to put back with [`Book::restore_drawings`].
+    pub fn drawing_snapshot(&self) -> DrawingSnapshot {
+        DrawingSnapshot(
+            self.sheets
+                .iter()
+                .map(|s| (s.id, s.grid.drawings.clone()))
+                .collect(),
+        )
+    }
+
+    /// Puts back drawings from a snapshot, returning the ones they
+    /// replaced.
+    pub fn restore_drawings(&mut self, snapshot: DrawingSnapshot) -> DrawingSnapshot {
+        let current = self.drawing_snapshot();
+        for (sheet, drawings) in snapshot.0 {
+            if let Some(grid) = self.grid_mut(sheet) {
+                grid.drawings = drawings;
+            }
+        }
+        current
+    }
+}
+
+/// Moves a sheet's drawings with its rows and columns.
+pub(super) fn shift_lines(grid: &mut Grid, edit: &LineEdit) {
+    for drawing in &mut grid.drawings.items {
+        drawing.anchor.shift(edit);
+    }
+}
+
+/// Makes a copied sheet's drawings its own: its charts read the copy
+/// where they read the sheet it was copied from, named `from`, and what
+/// they read elsewhere stays. Each keeps the element it was read from,
+/// which a save writes into the copy's own drawing part.
+pub(super) fn retarget(grid: &mut Grid, from: &str, to: &str) {
+    for drawing in &mut grid.drawings.items {
+        if let DrawingKind::Chart(chart) = &drawing.kind
+            && let Some(chart) =
+                chart.with_formulas(&|f| crate::formula::rename_sheet_references(f, from, Some(to)))
+        {
+            drawing.kind = DrawingKind::Chart(Arc::new(chart));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S: SheetId = SheetId(0);
+
+    /// The smallest PNG header that says 3 by 2 pixels.
+    fn png() -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        bytes.extend([0, 0, 0, 3, 0, 0, 0, 2]);
+        bytes
+    }
+
+    fn picture() -> DrawingKind {
+        DrawingKind::Picture(Arc::new(Picture::from_bytes(png(), None).unwrap()))
+    }
+
+    fn two_cell(from: (u32, u32), to: (u32, u32)) -> Anchor {
+        Anchor::TwoCell {
+            from: Marker::new(from.0, 0, from.1, 0),
+            to: Marker::new(to.0, 100, to.1, 200),
+            follows: Follows::MoveAndSize,
+            size: None,
+        }
+    }
+
+    #[test]
+    fn pictures_know_their_format_and_size() {
+        let picture = Picture::from_bytes(png(), Some("jpg")).unwrap();
+        assert_eq!(picture.format, PictureFormat::Png, "the bytes decide");
+        assert_eq!(picture.pixel_size(), Some((3, 2)));
+        let gif = Picture::from_bytes(b"GIF89a\x05\0\x04\0".to_vec(), None).unwrap();
+        assert_eq!(gif.pixel_size(), Some((5, 4)));
+        // A JPEG: start of image, an APP0 segment, then the frame header.
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0];
+        jpeg.extend([0xff, 0xc0, 0, 11, 8, 0, 7, 0, 9, 3]);
+        let jpeg = Picture::from_bytes(jpeg, None).unwrap();
+        assert_eq!(jpeg.format, PictureFormat::Jpeg);
+        assert_eq!(jpeg.pixel_size(), Some((9, 7)));
+        assert!(Picture::from_bytes(b"hello".to_vec(), Some("txt")).is_none());
+        assert_eq!(
+            Picture::from_bytes(b"<svg/>".to_vec(), Some("SVG")).map(|p| p.format),
+            Some(PictureFormat::Svg)
+        );
+    }
+
+    #[test]
+    fn drawings_are_added_named_reordered_and_removed() {
+        let mut book = Book::new();
+        let a = book
+            .add_drawing(S, two_cell((1, 1), (3, 4)), picture(), None)
+            .unwrap();
+        let b = book
+            .add_drawing(S, two_cell((2, 2), (4, 5)), picture(), Some("alt".into()))
+            .unwrap();
+        assert_ne!(a, b);
+        let names: Vec<&str> = book.drawings(S).map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["Picture 1", "Picture 2"]);
+
+        assert!(book.reorder_drawing(S, b, false));
+        let order: Vec<DrawingId> = book.drawings(S).map(|d| d.id).collect();
+        assert_eq!(order, [b, a]);
+
+        let before = book.drawing_snapshot();
+        assert!(book.remove_drawing(S, a).is_some());
+        assert!(book.drawing(S, a).is_none());
+        book.restore_drawings(before);
+        assert!(book.drawing(S, a).is_some());
+        // A freed name is used again.
+        book.remove_drawing(S, a);
+        book.add_drawing(S, two_cell((0, 0), (1, 1)), picture(), None);
+        assert!(book.drawings(S).any(|d| d.name == "Picture 1"));
+    }
+
+    /// A book whose sheet `Data` holds the data Excel was asked about,
+    /// months in A2:A5 and two series in B and C, with a column chart of
+    /// A1:C5 on it. With `by_rows` its first series reads along row 2
+    /// instead, as Excel's chart of the same cells by rows does.
+    fn charted(by_rows: bool) -> (Book, DrawingId) {
+        use crate::chart::ChartType;
+        let mut book = Book::new();
+        book.rename_sheet(S, "Data").unwrap();
+        let rows = [
+            ["Month", "North", "South"],
+            ["Jan", "1", "5"],
+            ["Feb", "2", "6"],
+            ["Mar", "3", "7"],
+            ["Apr", "4", "8"],
+        ];
+        for (r, row) in rows.iter().enumerate() {
+            for (c, text) in row.iter().enumerate() {
+                book.set_input(S, CellRef::new(r as u32, c as u32), text)
+                    .unwrap();
+            }
+        }
+        book.set_input(S, at("F1"), "99").unwrap();
+        let range = CellRange::new(at("A1"), at("C5"));
+        let mut chart = book.chart_from_range(S, range, ChartType::Column).unwrap();
+        if by_rows {
+            let first = &mut chart.plots[0].series[0];
+            for (source, formula) in [
+                (&mut first.name, "Data!$A$2"),
+                (&mut first.categories, "Data!$B$1:$C$1"),
+                (&mut first.values, "Data!$B$2:$C$2"),
+            ] {
+                source.as_mut().unwrap().formula = Some(formula.into());
+            }
+        }
+        let anchor = two_cell((6, 0), (12, 8));
+        let id = book
+            .add_drawing(S, anchor, DrawingKind::Chart(Arc::new(chart)), None)
+            .unwrap();
+        (book, id)
+    }
+
+    fn at(s: &str) -> CellRef {
+        s.parse().unwrap()
+    }
+
+    fn chart_of(book: &Book, sheet: SheetId, id: DrawingId) -> Arc<Chart> {
+        match &book.drawing(sheet, id).unwrap().kind {
+            DrawingKind::Chart(chart) => chart.clone(),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Each series' name, categories and values, as Excel's `SERIES`
+    /// formula lists them.
+    fn series(book: &Book, sheet: SheetId, id: DrawingId) -> Vec<String> {
+        chart_of(book, sheet, id)
+            .all_series()
+            .map(|s| {
+                [&s.name, &s.categories, &s.values]
+                    .map(|s| {
+                        s.as_ref()
+                            .and_then(|s| s.formula.clone())
+                            .unwrap_or_default()
+                    })
+                    .join(",")
+            })
+            .collect()
+    }
+
+    const SERIES: [&str; 2] = [
+        "Data!$B$1,Data!$A$2:$A$5,Data!$B$2:$B$5",
+        "Data!$C$1,Data!$A$2:$A$5,Data!$C$2:$C$5",
+    ];
+
+    /// What Excel 365 for Windows did to the same chart's `SERIES`
+    /// formulas, cut by cut (`Range.Cut Destination`, as a drag does).
+    #[test]
+    fn chart_ranges_follow_cut_cells_as_in_excel() {
+        let range = |a: &str, b: &str| CellRange::new(at(a), at(b));
+        let cut = |source: CellRange, to: &str| {
+            let (mut book, id) = charted(false);
+            book.move_chart_ranges(S, source, S, at(to));
+            series(&book, S, id)
+        };
+        assert_eq!(
+            cut(range("B1", "B5"), "E1"),
+            ["Data!$E$1,Data!$A$2:$A$5,Data!$E$2:$E$5", SERIES[1]]
+        );
+        // A range cut in part stays.
+        assert_eq!(cut(range("B2", "B3"), "E2"), SERIES);
+        assert_eq!(
+            cut(range("B2", "B5"), "E2"),
+            ["Data!$B$1,Data!$A$2:$A$5,Data!$E$2:$E$5", SERIES[1]]
+        );
+        assert_eq!(
+            cut(range("A1", "C5"), "A10"),
+            [
+                "Data!$B$10,Data!$A$11:$A$14,Data!$B$11:$B$14",
+                "Data!$C$10,Data!$A$11:$A$14,Data!$C$11:$C$14"
+            ]
+        );
+        // Onto cells of its own.
+        assert_eq!(
+            cut(range("B1", "B5"), "B2"),
+            ["Data!$B$2,Data!$A$2:$A$5,Data!$B$3:$B$6", SERIES[1]]
+        );
+        // Pasting over all the cells a range reads loses it; over some of
+        // them, it stays.
+        assert_eq!(cut(range("F1", "F1"), "B3"), SERIES);
+        assert_eq!(
+            cut(range("F1", "F1"), "B1"),
+            ["Data!#REF!,Data!$A$2:$A$5,Data!$B$2:$B$5", SERIES[1]]
+        );
+        assert_eq!(
+            cut(range("E1", "E5"), "B1"),
+            ["Data!#REF!,Data!$A$2:$A$5,Data!#REF!", SERIES[1]]
+        );
+        // Onto another sheet, the chart stays and reads them there.
+        let (mut book, id) = charted(false);
+        let other = book.add_sheet(Some("Other"), None).unwrap();
+        book.move_chart_ranges(S, range("B1", "B5"), other, at("A1"));
+        assert_eq!(
+            series(&book, S, id),
+            ["Other!$A$1,Data!$A$2:$A$5,Other!$A$2:$A$5", SERIES[1]]
+        );
+    }
+
+    /// A range that is gone holds what Excel caches for it: `#REF!` for a
+    /// name, the number 1 for values, nothing for categories.
+    #[test]
+    fn a_lost_chart_range_holds_what_excel_caches_for_it() {
+        use crate::chart::Datum;
+        let (mut book, id) = charted(false);
+        let empty = |col: &str| CellRange::new(at(&format!("{col}1")), at(&format!("{col}5")));
+        book.move_chart_ranges(S, empty("E"), S, at("B1"));
+        book.move_chart_ranges(S, empty("G"), S, at("A1"));
+        let chart = chart_of(&book, S, id);
+        let first = chart.all_series().next().unwrap();
+        assert_eq!(
+            first.name.as_ref().unwrap().cached,
+            [Some(Datum::Text("#REF!".into()))]
+        );
+        assert!(first.categories.as_ref().unwrap().cached.is_empty());
+        let values = first.values.as_ref().unwrap();
+        assert_eq!(values.cached, [Some(Datum::Number(1.))]);
+        // Which is what the chart draws, as Excel does.
+        let (points, _) = book.chart_source(S, values, true);
+        assert_eq!(points, [(Some(1.), "1".to_owned())]);
+    }
+
+    /// What Excel 365 for Windows did to the same chart's `SERIES`
+    /// formulas on Insert and Delete Cells (`Range.Insert` and
+    /// `Range.Delete` with a shift).
+    #[test]
+    fn chart_ranges_follow_inserted_and_deleted_cells_as_in_excel() {
+        let shift = |by_rows: bool, edit: LineEdit, lanes: (u32, u32)| {
+            let (mut book, id) = charted(by_rows);
+            book.shift_cells_in_charts(S, &edit, lanes);
+            series(&book, S, id)
+        };
+        let (b, c) = (1, 2);
+        let down = |row, n| LineEdit::insert(Axis::Rows, row, n);
+        let up = |row, n| LineEdit::delete(Axis::Rows, row, n);
+        // Insert B3, shifting down: B2:B5 grows.
+        assert_eq!(
+            shift(false, down(2, 1), (b, b)),
+            ["Data!$B$1,Data!$A$2:$A$5,Data!$B$2:$B$6", SERIES[1]]
+        );
+        assert_eq!(
+            shift(false, down(1, 1), (b, b)),
+            ["Data!$B$1,Data!$A$2:$A$5,Data!$B$3:$B$6", SERIES[1]]
+        );
+        assert_eq!(shift(false, down(5, 1), (b, b)), SERIES);
+        assert_eq!(
+            shift(false, down(0, 1), (b, c)),
+            [
+                "Data!$B$2,Data!$A$2:$A$5,Data!$B$3:$B$6",
+                "Data!$C$2,Data!$A$2:$A$5,Data!$C$3:$C$6"
+            ]
+        );
+        // Insert B1:B5, shifting right.
+        assert_eq!(
+            shift(false, LineEdit::insert(Axis::Cols, b, 1), (0, 4)),
+            [
+                "Data!$C$1,Data!$A$2:$A$5,Data!$C$2:$C$5",
+                "Data!$D$1,Data!$A$2:$A$5,Data!$D$2:$D$5"
+            ]
+        );
+        // B3:B4 only: the series' cells move in part, so it stays.
+        assert_eq!(
+            shift(false, LineEdit::insert(Axis::Cols, b, 1), (2, 3)),
+            SERIES
+        );
+        assert_eq!(
+            shift(false, up(2, 1), (b, b)),
+            ["Data!$B$1,Data!$A$2:$A$5,Data!$B$2:$B$4", SERIES[1]]
+        );
+        assert_eq!(
+            shift(false, up(4, 1), (b, b)),
+            ["Data!$B$1,Data!$A$2:$A$5,Data!$B$2:$B$4", SERIES[1]]
+        );
+        assert_eq!(
+            shift(false, up(1, 4), (b, b)),
+            ["Data!$B$1,Data!$A$2:$A$5,Data!#REF!", SERIES[1]]
+        );
+        // A series along a row moves only with cells across all of it.
+        let first = |edit, lanes| shift(true, edit, lanes)[0].clone();
+        assert_eq!(
+            first(LineEdit::insert(Axis::Rows, 2, 1), (c, c)),
+            "Data!$A$2,Data!$B$1:$C$1,Data!$B$2:$C$2"
+        );
+        assert_eq!(
+            first(LineEdit::insert(Axis::Rows, 1, 1), (b, c)),
+            "Data!$A$2,Data!$B$1:$C$1,Data!$B$3:$C$3"
+        );
+        assert_eq!(
+            first(LineEdit::insert(Axis::Cols, c, 1), (1, 1)),
+            "Data!$A$2,Data!$B$1:$C$1,Data!$B$2:$D$2"
+        );
+        assert_eq!(
+            first(LineEdit::delete(Axis::Cols, c, 1), (1, 1)),
+            "Data!$A$2,Data!$B$1:$C$1,Data!$B$2:$B$2"
+        );
+    }
+
+    /// Excel writes `Data!#REF!` in the part for rows deleted under a
+    /// chart's range, keeping the sheet.
+    #[test]
+    fn deleted_rows_leave_a_chart_range_naming_its_sheet() {
+        let (mut book, id) = charted(false);
+        book.edit_lines(S, LineEdit::delete(Axis::Rows, 1, 4))
+            .unwrap();
+        assert_eq!(
+            series(&book, S, id),
+            [
+                "Data!$B$1,Data!#REF!,Data!#REF!",
+                "Data!$C$1,Data!#REF!,Data!#REF!"
+            ]
+        );
+    }
+
+    /// Excel writes `#REF!` for every range on a deleted sheet; putting
+    /// the sheet back (undo) gives the charts their ranges back.
+    #[test]
+    fn a_deleted_sheets_chart_ranges_become_ref_errors_and_come_back_with_it() {
+        let (mut book, id) = charted(false);
+        let charts = book.add_sheet(Some("Charts"), None).unwrap();
+        let chart = (*chart_of(&book, S, id)).clone();
+        let anchor = two_cell((0, 0), (5, 5));
+        let there = book
+            .add_drawing(charts, anchor, DrawingKind::Chart(Arc::new(chart)), None)
+            .unwrap();
+        let removed = book.take_sheet(S).unwrap();
+        assert_eq!(series(&book, charts, there), ["#REF!,#REF!,#REF!"; 2]);
+        book.restore_sheet(removed);
+        assert_eq!(series(&book, charts, there), SERIES);
+        assert_eq!(series(&book, S, id), SERIES);
+    }
+
+    #[test]
+    fn drawings_move_with_rows_and_columns() {
+        let mut book = Book::new();
+        let id = book
+            .add_drawing(S, two_cell((2, 3), (4, 6)), picture(), None)
+            .unwrap();
+        let ends = |book: &Book| match book.drawing(S, id).unwrap().anchor {
+            Anchor::TwoCell { from, to, .. } => ((from.col, from.row), (to.col, to.row)),
+            _ => unreachable!(),
+        };
+        book.edit_lines(S, LineEdit::insert(Axis::Rows, 0, 2))
+            .unwrap();
+        assert_eq!(ends(&book), ((2, 5), (4, 8)));
+        // Inserting inside stretches it.
+        book.edit_lines(S, LineEdit::insert(Axis::Cols, 3, 1))
+            .unwrap();
+        assert_eq!(ends(&book), ((2, 5), (5, 8)));
+        // Deleting the rows it starts in pulls its top to the cut.
+        let undo = book
+            .edit_lines(S, LineEdit::delete(Axis::Rows, 4, 3))
+            .unwrap();
+        assert_eq!(ends(&book), ((2, 4), (5, 5)));
+        book.undo_lines(undo);
+        assert_eq!(ends(&book), ((2, 5), (5, 8)));
+        // Deleting all of it leaves it collapsed, not gone.
+        book.edit_lines(S, LineEdit::delete(Axis::Cols, 1, 6))
+            .unwrap();
+        assert_eq!(ends(&book), ((1, 5), (1, 8)));
+        assert!(matches!(
+            book.drawing(S, id).unwrap().anchor,
+            Anchor::TwoCell { from, to, .. } if (to.col, to.col_off) >= (from.col, from.col_off)
+        ));
+    }
+
+    #[test]
+    fn a_copied_sheet_takes_its_drawings_along_and_its_charts_read_the_copy() {
+        use crate::chart::ChartType;
+        use crate::{CellRange, CellRef};
+        let mut book = Book::new();
+        let other = book.add_sheet(Some("Other"), None).unwrap();
+        for (cell, text) in [("A1", "x"), ("B1", "y"), ("A2", "1"), ("B2", "2")] {
+            book.set_input(S, cell.parse().unwrap(), text).unwrap();
+            book.set_input(other, cell.parse().unwrap(), text).unwrap();
+        }
+        let range = CellRange::new(CellRef::new(0, 0), CellRef::new(1, 1));
+        let own = book.chart_from_range(S, range, ChartType::Column).unwrap();
+        let elsewhere = book
+            .chart_from_range(other, range, ChartType::Line)
+            .unwrap();
+        let anchor = two_cell((1, 1), (3, 4));
+        let loaded = |name: &str, kind: DrawingKind, xml: &str| LoadedDrawing {
+            name: name.into(),
+            description: None,
+            anchor,
+            kind,
+            xml: xml.into(),
+        };
+        book.load_drawings(
+            S,
+            vec![
+                loaded("Picture 1", picture(), "<a/>"),
+                loaded("Shape 2", DrawingKind::Other("sp".into()), "<b/>"),
+                loaded("Chart 3", DrawingKind::Chart(Arc::new(own)), "<c/>"),
+                loaded("Chart 4", DrawingKind::Chart(Arc::new(elsewhere)), "<d/>"),
+            ],
+        );
+        book.set_file_sheet_id(S, Some(7));
+        let copy = book.duplicate_sheet(S).unwrap();
+        assert_eq!(book.sheet_name(copy), "Sheet1 (2)");
+        assert_eq!(book.drawings_file_sheet(copy), Some(7));
+        assert_eq!(book.file_sheet_id(copy), None);
+        let copied: Vec<&Drawing> = book.drawings(copy).collect();
+        assert_eq!(copied.len(), 4, "pictures, shapes and charts all go along");
+        assert!(copied.iter().all(|d| d.source.is_some()));
+        let formulas = |d: &Drawing| match &d.kind {
+            DrawingKind::Chart(chart) => chart
+                .all_series()
+                .flat_map(|s| [&s.name, &s.categories, &s.values])
+                .filter_map(|s| s.as_ref()?.formula.clone())
+                .collect::<Vec<_>>(),
+            _ => unreachable!(),
+        };
+        let own = formulas(copied[2]);
+        assert!(!own.is_empty());
+        assert!(
+            own.iter().all(|f| f.starts_with("'Sheet1 (2)'!")),
+            "{own:?}"
+        );
+        let elsewhere = formulas(copied[3]);
+        assert!(
+            elsewhere.iter().all(|f| f.starts_with("Other!")),
+            "{elsewhere:?}"
+        );
+        // The original's charts still read the original.
+        let first = book.drawings(S).nth(2).unwrap();
+        assert!(formulas(first).iter().all(|f| f.starts_with("Sheet1!")));
+        // A copy of the copy reads from the same drawing part.
+        let again = book.duplicate_sheet(copy).unwrap();
+        assert_eq!(book.drawings_file_sheet(again), Some(7));
+        assert_eq!(book.drawings_file_sheet(other), None);
+    }
+}

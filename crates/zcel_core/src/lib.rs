@@ -1,0 +1,101 @@
+//! Core spreadsheet engine for zcel.
+//!
+//! This crate is UI-agnostic: it knows nothing about GPUI and can be tested
+//! and benchmarked in isolation.
+
+mod address;
+pub mod autosum;
+mod book;
+pub mod chart;
+pub mod conditional;
+pub mod delimited;
+mod editor;
+pub mod entry;
+pub mod fill;
+pub mod format;
+pub mod formula;
+mod lines;
+pub mod paint;
+mod panes;
+pub mod print;
+mod range;
+pub mod rich;
+mod search;
+pub mod series;
+mod sheet_id;
+pub mod style;
+pub mod validation;
+mod value;
+
+pub use address::{CellRef, Direction, MAX_COLS, MAX_ROWS, ParseCellRefError, column_name};
+pub use book::{
+    AutoFilter, Book, BoxCorner, CellInput, ColWidth, ColumnFilter, Condition, Criteria,
+    DEFAULT_ROW_POINTS, DefinedName, DynamicKind, ExternalBook, ExternalSheet, FilterBounds,
+    FilterOp, FilterSnapshot, Hyperlink, KeptFormula, LinesUndo, LinkSnapshot, LinkTarget,
+    MAX_MERGE_CELLS, Mention, MergeError, NameError, Note, NoteBox, NoteSnapshot, RemovedSheet,
+    Reply, RowHeight, SheetError, SheetFormats, SheetView, SheetVisibility, SortError, SortKey,
+    SortState, SortUndo, StyleEdit, Table, TableColumn, TableError, TableStyleInfo, ValidationRule,
+    ValidationSnapshot, compare_values,
+};
+pub use book::{
+    CommentMeta, NO_PROVIDER, Person, comment_time_now, comment_time_shown, new_comment_id,
+};
+pub use book::{
+    FilterColors, FilterScope, Inserted, OFFICE_THEME, ShiftCells, ShiftError, TOTALS_FUNCTIONS,
+    TableElement, TableFormat, TableInput, TableLooks, TableStyleDef, TotalsCell, TotalsFunction,
+    Unlist, builtin_table_styles, table_cell_look, under_table_look, valid_table_name,
+};
+pub use book::{PasswordHash, ProtectedRange, SPIN_COUNT, SheetProtection, WorkbookProtection};
+
+pub use book::ArgumentValue;
+pub use book::{AdvancedFilter, AdvancedFilterUndo};
+pub use book::{
+    Aggregate, BaseItem, CalculatedItem, DataField, DateUnit, FieldGroup, FieldKind, FieldLayout,
+    GroupBy, Grouping, PivotArea, PivotAreaKind, PivotAxis, PivotDim, PivotError, PivotField,
+    PivotFormat, PivotFormatKind, PivotLayout, PivotLine, PivotNumFmt, PivotOutput, PivotReference,
+    PivotSnapshot, PivotSource, PivotStyleInfo, PivotSubtotals, PivotTable, ShowAs,
+    pivot_cell_look, under_pivot_look,
+};
+pub use book::{
+    Anchor, Drawing, DrawingId, DrawingKind, DrawingSnapshot, Drawings, EMU_PER_PIXEL, Follows,
+    LoadedDrawing, Marker, Picture, PictureFormat,
+};
+pub use book::{
+    AxisBound, EmptyAs, SPARKLINE_STYLES, Sparkline, SparklineColors, SparklineGroup,
+    SparklineKind, SparklineRangeError, SparklineSnapshot, SparklineStyle, Sparklines, StyleColor,
+    sparkline_layout, theme_palette_tints,
+};
+pub use book::{BatchError, BatchUndo, SheetEdit};
+pub use book::{CalcSettings, ConditionalEval, RuleError};
+pub use book::{ColumnType, DateFields, TextSplit, TextToColumns, TextToColumnsError};
+pub use book::{DataTable, DataTableError, DataTableInput};
+pub use book::{DataTableEdit, MakeDataTableError};
+pub use book::{Duplicates, DuplicatesError};
+pub use book::{ErrorCheck, ErrorCheckOptions, FormulaSteps, IgnoredError, StepPlace};
+pub use book::{GoalSeekError, GoalSought, goal_seek};
+pub use book::{MAX_OUTLINE_LEVEL, OutlineError, OutlineGroup, OutlineMark, OutlineUndo};
+pub use book::{MAX_STYLE_NAME, NamedStyle, StyleGroup, StylePart, StyleParts, StylesSnapshot};
+pub use book::{SpecialCells, SpecialValues};
+pub use book::{Subtotal, SubtotalError, SubtotalFunction};
+pub use conditional::{
+    BarAxis, BarDirection, BarLook, Comparison, ConditionalLook, ConditionalRule, DataBar,
+    IconLook, IconSet, IconStyle, IconThreshold, Rule, ScalePoint, TextMatch, Threshold,
+    ThresholdKind, TimePeriod,
+};
+pub use editor::TextBuffer;
+pub use format::{DateSystem, NumberFormat, Rendered, canonical as canonical_format};
+pub use formula::{FormulaError, RefStyle, StructuredRef, TableItems};
+pub use lines::{Axis, LineEdit, LinesError};
+pub(crate) use lines::{LineRuns, LinesMap};
+pub use panes::{Frozen, PaneId, PaneSplit};
+pub use range::CellRange;
+pub use rich::{RichText, RunFont, TextRun, VertAlign};
+pub use search::{Found, LookIn, Replacements, Search, SearchOptions, SearchOrder, Within};
+pub use sheet_id::SheetId;
+pub use style::{
+    Border, BorderStyle, Borders, CellStyle, Color, DefaultColWidth, DefaultFont, Diagonal,
+    FillPattern, FontFamily, FontSize, Gradient, GradientBand, GradientFill, GradientKind, HAlign,
+    ReadingOrder, Rotation, Script, Side, StyleName, StylePatch, Underline, VAlign,
+};
+pub use validation::{DataValidation, ErrorStyle, ValidationError, ValidationKind, ValidationOp};
+pub use value::{CellError, CellValue, format_general};

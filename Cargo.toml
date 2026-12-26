@@ -1,0 +1,46 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/zcel"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/RAGTUX-COM/ZCEL"
+rust-version = "1.89"
+
+[workspace.dependencies]
+zcel_core = { path = "crates/zcel_core" }
+zcel_io = { path = "crates/zcel_io" }
+# gpui-pre: snapshot of Zed's main branch published as crates; renamed
+# back to `gpui` so the code keeps its imports.
+gpui = { package = "gpui-pre", version = "0.3.12" }
+gpui_platform = { package = "gpui-pre-platform", version = "0.3.12", features = ["font-kit", "wayland", "x11"] }
+sys-locale = "0.3.2"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# The shipped build. Thin LTO with one codegen unit gets nearly all of fat
+# LTO's gain at a fraction of its link time; nothing catches panics (no
+# catch_unwind), so unwinding tables are dead weight.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Benchmarks and the perf budget measure the code, not the packaging: keep
+# them on the release profile's optimisation but quick to build.
+[profile.bench]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false

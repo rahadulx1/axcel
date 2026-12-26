@@ -1,0 +1,723 @@
+//! Tables (Excel's ListObjects) as structured references see them, and
+//! the cached cells of other workbooks that external references read.
+//! The table model is read from files and moved by row and column edits;
+//! editing tables is in `table_edit.rs`, how they look in
+//! `table_styles.rs`.
+
+use std::collections::HashMap;
+
+use super::Book;
+use crate::formula::{StructuredRef, TableItems};
+use crate::{AutoFilter, Axis, CellError, CellRange, CellRef, CellValue, LineEdit, SheetId};
+
+/// A table: a range with a header row, data rows and maybe a totals row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Table {
+    pub sheet: SheetId,
+    /// The id the file gives the table (unique in the workbook), by which
+    /// a save finds its part; given when the table is added if 0.
+    pub id: u32,
+    /// The name formulas use, `Sales`.
+    pub name: String,
+    /// The name shown to people; usually the same.
+    pub display_name: String,
+    /// Header, data and totals rows together.
+    pub range: CellRange,
+    /// 1 when the first row holds the column names.
+    pub header_rows: u32,
+    /// 1 when the last row holds totals.
+    pub totals_rows: u32,
+    pub columns: Vec<TableColumn>,
+    pub style: Option<TableStyleInfo>,
+    /// The filter on the header row and data, when the header shows its
+    /// buttons; its range follows the table's.
+    pub filter: Option<AutoFilter>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TableColumn {
+    /// The id the file gives the column within its table; 0 for new.
+    pub id: u32,
+    pub name: String,
+    /// The text in the totals row, `Total`.
+    pub totals_label: Option<String>,
+    /// The function the totals row applies, as the file names it (`sum`,
+    /// `count`, `average`, `custom`, ...).
+    pub totals_function: Option<String>,
+    /// The formula every data cell of the column has, without `=`.
+    pub calculated_formula: Option<String>,
+    /// The totals row's formula when its function is `custom`, without `=`.
+    pub totals_formula: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableStyleInfo {
+    /// `TableStyleMedium9` and the like.
+    pub name: String,
+    pub first_column: bool,
+    pub last_column: bool,
+    pub row_stripes: bool,
+    pub column_stripes: bool,
+}
+
+/// Why a table cannot be added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableError {
+    /// A table with that name exists already.
+    NameTaken,
+    /// The sheet does not exist.
+    NoSuchSheet,
+    /// The range overlaps another table.
+    Overlaps,
+    /// Fewer columns than the range has, or more.
+    Columns,
+    /// No such table.
+    NoSuchTable,
+    /// Not a name a table can have.
+    BadName,
+    /// Merged cells are in the way.
+    Merged,
+    /// The cells a header or totals row would take are not empty.
+    NotEmpty,
+    /// The header row has to stay where it is and the new range overlap
+    /// the old one.
+    BadResize,
+    /// The sheet's edge is in the way.
+    NoRoom,
+}
+
+impl TableError {
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::NameTaken => "A table or name with that name already exists",
+            Self::NoSuchSheet => "That sheet doesn't exist",
+            Self::Overlaps => "A table can't overlap another table",
+            Self::Columns => "The table's columns don't match its range",
+            Self::NoSuchTable => "There's no table there",
+            Self::BadName => "A table's name starts with a letter or underscore and has no spaces",
+            Self::Merged => "A table can't hold merged cells",
+            Self::NotEmpty => "The cells it needs aren't empty",
+            Self::BadResize => {
+                "The header row must stay in the same row, and the new range must overlap the table"
+            }
+            Self::NoRoom => "There's no room for that at the sheet's edge",
+        }
+    }
+}
+
+impl std::fmt::Display for TableError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl Table {
+    /// A table over `range` with a header row, no totals row, no style and
+    /// no filter buttons.
+    pub fn new(sheet: SheetId, name: &str, range: CellRange, columns: Vec<TableColumn>) -> Self {
+        Self {
+            sheet,
+            id: 0,
+            name: name.to_owned(),
+            display_name: name.to_owned(),
+            range,
+            header_rows: 1,
+            totals_rows: 0,
+            columns,
+            style: None,
+            filter: None,
+        }
+    }
+
+    /// The header row and data, which the filter covers.
+    pub fn filter_range(&self) -> CellRange {
+        let mut r = self.range;
+        r.end.row = r.end.row.saturating_sub(self.totals_rows).max(r.start.row);
+        r
+    }
+
+    /// Keeps the filter on the header and data rows, and drops it when
+    /// there is no header row to put its buttons on.
+    pub(super) fn sync_filter(&mut self) {
+        if self.header_rows == 0 {
+            self.filter = None;
+        }
+        let range = self.filter_range();
+        if let Some(f) = &mut self.filter {
+            f.range = range;
+            f.columns.retain(|col, _| range.contains_col(*col));
+        }
+    }
+    /// The data rows, header and totals excluded.
+    pub fn data_range(&self) -> Option<CellRange> {
+        let first = self.range.start.row + self.header_rows;
+        let last = self.range.end.row.checked_sub(self.totals_rows)?;
+        (first <= last).then(|| {
+            CellRange::new(
+                CellRef::new(first, self.range.start.col),
+                CellRef::new(last, self.range.end.col),
+            )
+        })
+    }
+
+    /// The header row, when there is one.
+    pub fn header_range(&self) -> Option<CellRange> {
+        (self.header_rows > 0).then(|| {
+            CellRange::new(
+                self.range.start,
+                CellRef::new(self.range.start.row, self.range.end.col),
+            )
+        })
+    }
+
+    /// The totals row, when there is one.
+    pub fn totals_range(&self) -> Option<CellRange> {
+        (self.totals_rows > 0).then(|| {
+            CellRange::new(
+                CellRef::new(self.range.end.row, self.range.start.col),
+                self.range.end,
+            )
+        })
+    }
+
+    /// The index of the column called `name`, ignoring case.
+    pub fn column_index(&self, name: &str) -> Option<u32> {
+        self.columns
+            .iter()
+            .position(|c| c.name.eq_ignore_ascii_case(name))
+            .map(|i| i as u32)
+    }
+
+    /// The rows a structured reference's items select, as a row span, and
+    /// `#REF!` for parts the table lacks or that do not join up.
+    fn rows_for(
+        &self,
+        items: TableItems,
+        origin: Option<CellRef>,
+    ) -> Result<(u32, u32), CellError> {
+        if items.this_row {
+            let at = origin.ok_or(CellError::Value)?;
+            let data = self.data_range().ok_or(CellError::Ref)?;
+            if at.row < data.start.row || at.row > data.end.row {
+                return Err(CellError::Value);
+            }
+            return Ok((at.row, at.row));
+        }
+        if items.all {
+            return Ok((self.range.start.row, self.range.end.row));
+        }
+        let headers = items
+            .headers
+            .then(|| self.header_range().ok_or(CellError::Ref))
+            .transpose()?;
+        let totals = items
+            .totals
+            .then(|| self.totals_range().ok_or(CellError::Ref))
+            .transpose()?;
+        let data = (items.data || (!items.headers && !items.totals))
+            .then(|| self.data_range().ok_or(CellError::Ref))
+            .transpose()?;
+        let parts: Vec<CellRange> = [headers, data, totals].into_iter().flatten().collect();
+        let first = parts
+            .iter()
+            .map(|r| r.start.row)
+            .min()
+            .ok_or(CellError::Ref)?;
+        let last = parts
+            .iter()
+            .map(|r| r.end.row)
+            .max()
+            .ok_or(CellError::Ref)?;
+        // Headers and totals without the data between them do not join up.
+        let span = last - first + 1;
+        let covered: u32 = parts.iter().map(|r| r.rows()).sum();
+        if covered != span {
+            return Err(CellError::Ref);
+        }
+        Ok((first, last))
+    }
+
+    /// The cells a structured reference into this table covers.
+    pub fn resolve(
+        &self,
+        sref: &StructuredRef,
+        origin: Option<CellRef>,
+    ) -> Result<CellRange, CellError> {
+        let (first_row, last_row) = self.rows_for(sref.items, origin)?;
+        let (first_col, last_col) = match &sref.columns {
+            None => (self.range.start.col, self.range.end.col),
+            Some((from, to)) => {
+                let a = self.column_index(from).ok_or(CellError::Ref)?;
+                let b = match to {
+                    Some(to) => self.column_index(to).ok_or(CellError::Ref)?,
+                    None => a,
+                };
+                (
+                    self.range.start.col + a.min(b),
+                    self.range.start.col + a.max(b),
+                )
+            }
+        };
+        Ok(CellRange::new(
+            CellRef::new(first_row, first_col),
+            CellRef::new(last_row, last_col),
+        ))
+    }
+}
+
+/// Another workbook as a file cached it: its sheets and the values of
+/// the cells formulas here read from them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExternalBook {
+    /// The file's name, `Budget.xlsx`.
+    pub name: String,
+    pub sheets: Vec<ExternalSheet>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExternalSheet {
+    pub name: String,
+    pub cells: HashMap<CellRef, CellValue>,
+    /// The file could not read the sheet when it last refreshed; its
+    /// cells are `#REF!`.
+    pub missing: bool,
+}
+
+impl Book {
+    /// Every table in the book.
+    pub fn tables(&self) -> &[Table] {
+        &self.tables
+    }
+
+    /// The tables on one sheet.
+    pub fn tables_on(&self, sheet: SheetId) -> impl Iterator<Item = &Table> + '_ {
+        self.tables.iter().filter(move |t| t.sheet == sheet)
+    }
+
+    /// The table called `name`, ignoring case.
+    pub fn table_named(&self, name: &str) -> Option<&Table> {
+        self.tables
+            .iter()
+            .find(|t| t.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The table whose range holds `at`.
+    pub fn table_at(&self, sheet: SheetId, at: CellRef) -> Option<&Table> {
+        self.tables
+            .iter()
+            .find(|t| t.sheet == sheet && t.range.contains(at))
+    }
+
+    /// Adds a table. Formulas with structured references into it are
+    /// relinked and recalculated.
+    pub fn add_table(&mut self, table: Table) -> Result<(), TableError> {
+        if !self.contains_sheet(table.sheet) {
+            return Err(TableError::NoSuchSheet);
+        }
+        if self.table_named(&table.name).is_some() {
+            return Err(TableError::NameTaken);
+        }
+        if self
+            .tables_on(table.sheet)
+            .any(|t| t.range.intersection(&table.range).is_some())
+        {
+            return Err(TableError::Overlaps);
+        }
+        if table.columns.len() as u32 != table.range.cols() {
+            return Err(TableError::Columns);
+        }
+        let mut table = table;
+        if table.id == 0 || self.tables.iter().any(|t| t.id == table.id) {
+            table.id = self.tables.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+        }
+        table.sync_filter();
+        self.tables.push(table);
+        self.tables_changed();
+        Ok(())
+    }
+
+    /// Puts `table` in place of the table called `name` (which it may
+    /// rename, move or resize), relinking what reads them.
+    pub fn replace_table(&mut self, name: &str, mut table: Table) -> Result<(), TableError> {
+        let i = self
+            .tables
+            .iter()
+            .position(|t| t.name.eq_ignore_ascii_case(name))
+            .ok_or(TableError::NoSuchTable)?;
+        if self
+            .tables
+            .iter()
+            .enumerate()
+            .any(|(j, t)| j != i && t.name.eq_ignore_ascii_case(&table.name))
+        {
+            return Err(TableError::NameTaken);
+        }
+        if self.tables.iter().enumerate().any(|(j, t)| {
+            j != i && t.sheet == table.sheet && t.range.intersection(&table.range).is_some()
+        }) {
+            return Err(TableError::Overlaps);
+        }
+        if table.columns.len() as u32 != table.range.cols() {
+            return Err(TableError::Columns);
+        }
+        table.id = self.tables[i].id;
+        table.sync_filter();
+        self.tables[i] = table;
+        self.tables_changed();
+        Ok(())
+    }
+
+    /// Puts back every table as it was (from [`Book::tables`]), for undo.
+    pub fn set_tables(&mut self, tables: Vec<Table>) {
+        self.tables = tables;
+        self.tables_changed();
+    }
+
+    /// Removes the table called `name`; its cells stay. Returns it.
+    pub fn remove_table(&mut self, name: &str) -> Option<Table> {
+        let i = self
+            .tables
+            .iter()
+            .position(|t| t.name.eq_ignore_ascii_case(name))?;
+        let table = self.tables.remove(i);
+        self.tables_changed();
+        Some(table)
+    }
+
+    /// The cells a structured reference covers, for a formula on `sheet`
+    /// in `origin`: a named table, or else the one around the formula.
+    pub(crate) fn resolve_structured(
+        &self,
+        sref: &StructuredRef,
+        sheet: SheetId,
+        origin: Option<CellRef>,
+    ) -> Result<(SheetId, CellRange), CellError> {
+        let table = match &sref.table {
+            Some(name) => self.table_named(name),
+            None => origin.and_then(|at| self.table_at(sheet, at)),
+        }
+        .ok_or(CellError::Ref)?;
+        let origin = origin.filter(|_| table.sheet == sheet);
+        Ok((table.sheet, table.resolve(sref, origin)?))
+    }
+
+    /// Moves tables on `sheet` with a row or column edit; a table whose
+    /// rows or columns are all deleted goes. Columns inserted inside a
+    /// table join it, named `Column1` and so on; columns deleted leave it,
+    /// and so does a header or totals row deleted. Returns the header
+    /// cells to name (where they are once the cells have moved).
+    pub(super) fn edit_lines_in_tables(
+        &mut self,
+        sheet: SheetId,
+        edit: &LineEdit,
+    ) -> Vec<(CellRef, String)> {
+        let mut headers = Vec::new();
+        let mut kept = Vec::with_capacity(self.tables.len());
+        for mut t in std::mem::take(&mut self.tables) {
+            if t.sheet != sheet {
+                kept.push(t);
+                continue;
+            }
+            let Some(range) = edit.map_range(t.range) else {
+                continue;
+            };
+            match edit.axis {
+                Axis::Rows => {
+                    let gone = |row: u32| !edit.insert && edit.map_line(row).is_none();
+                    if t.header_rows > 0 && gone(t.range.start.row) {
+                        t.header_rows = 0;
+                    }
+                    if t.totals_rows > 0 && gone(t.range.end.row) {
+                        t.totals_rows = 0;
+                    }
+                }
+                Axis::Cols => {
+                    let old = t.range;
+                    let mut columns: Vec<Option<TableColumn>> = vec![None; range.cols() as usize];
+                    for (i, c) in t.columns.drain(..).enumerate() {
+                        if let Some(col) = edit.map_line(old.start.col + i as u32)
+                            && col >= range.start.col
+                            && col <= range.end.col
+                        {
+                            columns[(col - range.start.col) as usize] = Some(c);
+                        }
+                    }
+                    let mut taken: Vec<String> =
+                        columns.iter().flatten().map(|c| c.name.clone()).collect();
+                    let filled: Vec<TableColumn> = columns
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, c)| {
+                            c.unwrap_or_else(|| {
+                                let name = fresh_column_name(&taken, 1);
+                                taken.push(name.clone());
+                                if t.header_rows > 0 {
+                                    headers.push((
+                                        CellRef::new(range.start.row, range.start.col + i as u32),
+                                        name.clone(),
+                                    ));
+                                }
+                                TableColumn {
+                                    name,
+                                    ..TableColumn::default()
+                                }
+                            })
+                        })
+                        .collect();
+                    t.columns = filled;
+                    if let Some(f) = &mut t.filter {
+                        f.columns = std::mem::take(&mut f.columns)
+                            .into_iter()
+                            .filter_map(|(col, c)| Some((edit.map_line(col)?, c)))
+                            .collect();
+                    }
+                }
+            }
+            t.range = range;
+            if t.range.rows() <= t.header_rows + t.totals_rows {
+                // A table keeps a data row.
+                t.totals_rows = 0;
+            }
+            t.sync_filter();
+            kept.push(t);
+        }
+        self.tables = kept;
+        headers
+    }
+
+    /// Relinks and recalculates every formula with a structured reference,
+    /// after tables were added, removed or moved.
+    pub(super) fn tables_changed(&mut self) {
+        let users = self.relink_structured();
+        self.recalculate(&users);
+    }
+
+    /// Relinks every formula with a structured reference to the tables as
+    /// they are now, returning them for recalculation.
+    pub(super) fn relink_structured(&mut self) -> Vec<super::Addr> {
+        let users: Vec<super::Addr> = self
+            .sheets
+            .iter()
+            .flat_map(|data| {
+                data.grid.cells.iter().filter_map(move |(at, cell)| {
+                    let mut any = false;
+                    cell.formula()?
+                        .shape()
+                        .for_each_structured(&mut |_| any = true);
+                    any.then_some(super::Addr { sheet: data.id, at })
+                })
+            })
+            .collect();
+        for &addr in &users {
+            self.relink_formula(addr);
+        }
+        users
+    }
+
+    /// Replaces what the book knows of other workbooks' cells.
+    pub fn set_external_books(&mut self, books: Vec<ExternalBook>) {
+        self.externals = books;
+        self.recalculate(&[]);
+    }
+
+    pub fn external_books(&self) -> &[ExternalBook] {
+        &self.externals
+    }
+
+    /// A cell of another workbook: `None` when the book or sheet is not
+    /// known, `Some(None)` for an empty cell.
+    pub(crate) fn external_cell(
+        &self,
+        book: &str,
+        sheet: &str,
+        at: CellRef,
+    ) -> Option<Option<&CellValue>> {
+        let book = match book.parse::<usize>() {
+            Ok(n) => self.externals.get(n.checked_sub(1)?)?,
+            Err(_) => self
+                .externals
+                .iter()
+                .find(|b| b.name.eq_ignore_ascii_case(book))?,
+        };
+        let sheet = book
+            .sheets
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(sheet))?;
+        if sheet.missing {
+            return None;
+        }
+        Some(sheet.cells.get(&at))
+    }
+}
+
+/// `Column{n}`, counting up from `n` past names already `taken`.
+pub(super) fn fresh_column_name(taken: &[String], n: usize) -> String {
+    (n..)
+        .map(|i| format!("Column{i}"))
+        .find(|name| !taken.iter().any(|t| t.eq_ignore_ascii_case(name)))
+        .expect("some number is free")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::{Axis, Book, LineEdit};
+
+    fn at(s: &str) -> CellRef {
+        s.parse().unwrap()
+    }
+
+    fn range(a: &str, b: &str) -> CellRange {
+        CellRange::new(at(a), at(b))
+    }
+
+    fn show(book: &Book, sheet: SheetId, cell: &str) -> String {
+        book.display(sheet, at(cell)).unwrap_or_default()
+    }
+
+    /// The Sales table of the tables fixture: a header row, three data
+    /// rows and a totals row over A3:D7.
+    fn sales(book: &mut Book) -> SheetId {
+        let s = book.first_sheet();
+        for (cell, v) in [
+            ("A3", "Item"),
+            ("B3", "Q1"),
+            ("C3", "Q2"),
+            ("D3", "Both"),
+            ("A4", "apples"),
+            ("B4", "10"),
+            ("C4", "12"),
+            ("A5", "pears"),
+            ("B5", "7"),
+            ("C5", "9"),
+            ("A6", "figs"),
+            ("B6", "3"),
+            ("C6", "4"),
+            ("A7", "Total"),
+        ] {
+            book.set_input(s, at(cell), v).unwrap();
+        }
+        let column = |name: &str| TableColumn {
+            name: name.to_owned(),
+            ..TableColumn::default()
+        };
+        let mut table = Table::new(
+            s,
+            "Sales",
+            range("A3", "D7"),
+            vec![column("Item"), column("Q1"), column("Q2"), column("Both")],
+        );
+        table.totals_rows = 1;
+        book.add_table(table).unwrap();
+        for cell in ["D4", "D5", "D6"] {
+            book.set_input(s, at(cell), "=[@Q1]+[@Q2]").unwrap();
+        }
+        for (cell, f) in [
+            ("B7", "=SUBTOTAL(109,Sales[Q1])"),
+            ("C7", "=SUBTOTAL(109,Sales[Q2])"),
+            ("D7", "=SUBTOTAL(109,Sales[Both])"),
+        ] {
+            book.set_input(s, at(cell), f).unwrap();
+        }
+        s
+    }
+
+    /// Excel 16.114's results for structured references into the table.
+    #[test]
+    fn structured_references_resolve_against_the_table() {
+        let mut book = Book::new();
+        let s = sales(&mut book);
+        for (cell, formula, shown) in [
+            ("F1", "=SUM(Sales[Q1])", "20"),
+            ("F2", "=SUM(Sales[[Q1]:[Q2]])", "45"),
+            ("F3", "=ROWS(Sales[#All])", "5"),
+            ("F4", "=ROWS(Sales[#Data])", "3"),
+            ("F5", "=ROWS(Sales[])", "3"),
+            ("F6", "=Sales[[#Headers],[Q1]]", "Q1"),
+            ("F7", "=Sales[[#Totals],[Q1]]", "20"),
+            ("F8", "=COUNTA(Sales[#Headers])", "4"),
+            ("F9", "=SUM(Sales[[#Data],[#Totals],[Q1]])", "40"),
+            ("F10", "=COLUMNS(Sales[[Item]:[Both]])", "4"),
+            ("F11", "=SUM(Sales[[#All],[Q2]])", "50"),
+            ("F12", "=INDEX(Sales[Item],2)", "pears"),
+            ("F13", "=Sales[@Q1]", "#VALUE!"),
+            ("F14", "=Sales[Nope]", "#REF!"),
+            ("F16", "=SUM(Sales[Q1]:Sales[Q2])", "45"),
+            ("F18", "=SUMPRODUCT(Sales[Q1],Sales[Q2])", "195"),
+            ("F21", "=Sales[[#This Row],[Q1]]", "#VALUE!"),
+            ("F22", "=SUM(Sales[[#Headers],[#Totals],[Q1]])", "#REF!"),
+            ("D8", "=D7", "45"),
+        ] {
+            book.set_input(s, at(cell), formula).unwrap();
+            assert_eq!(show(&book, s, cell), shown, "{formula}");
+        }
+        assert_eq!(show(&book, s, "D4"), "22");
+        assert_eq!(show(&book, s, "D6"), "7");
+        // A table that does not exist is refused on entry, as in Excel.
+        assert!(book.set_input(s, at("F15"), "=Nope[Q1]").is_err());
+        // Spills: a header row spills sideways.
+        book.set_input(s, at("F17"), "=Sales[[#Headers],[Item]:[Q2]]")
+            .unwrap();
+        assert_eq!(show(&book, s, "H17"), "Q2");
+        // Editing a data cell recalculates what reads the table.
+        book.set_input(s, at("B4"), "20").unwrap();
+        assert_eq!(show(&book, s, "F1"), "30");
+        assert_eq!(show(&book, s, "D4"), "32");
+        // Inserting a row above moves the table with its cells.
+        book.edit_lines(s, LineEdit::insert(Axis::Rows, 0, 2))
+            .unwrap();
+        assert_eq!(book.table_named("Sales").unwrap().range, range("A5", "D9"));
+        assert_eq!(show(&book, s, "F3"), "30");
+        assert_eq!(show(&book, s, "D6"), "32");
+    }
+
+    #[test]
+    fn external_references_read_the_cached_cells() {
+        let mut book = Book::new();
+        let s = book.first_sheet();
+        let mut cells = HashMap::new();
+        cells.insert(at("B1"), CellValue::Number(0.5));
+        cells.insert(at("B3"), CellValue::Number(-0.333));
+        cells.insert(at("A1"), CellValue::Text("# ?/?".into()));
+        book.set_external_books(vec![
+            ExternalBook {
+                name: "nf.xlsx".into(),
+                sheets: vec![
+                    ExternalSheet {
+                        name: "F".into(),
+                        cells,
+                        missing: false,
+                    },
+                    ExternalSheet {
+                        name: "Nope".into(),
+                        cells: HashMap::new(),
+                        missing: true,
+                    },
+                ],
+            },
+            ExternalBook {
+                name: "missing.xlsx".into(),
+                sheets: vec![ExternalSheet {
+                    name: "Sheet1".into(),
+                    cells: HashMap::new(),
+                    missing: true,
+                }],
+            },
+        ]);
+        for (cell, formula, shown) in [
+            ("E1", "=[nf.xlsx]F!B1", "0.5"),
+            ("E2", "=SUM([1]F!B1:B3)", "0.167"),
+            ("E3", "='[nf.xlsx]F'!A1", "# ?/?"),
+            ("E4", "=[1]F!B1+1", "1.5"),
+            ("E5", "=[1]Nope!A1", "#REF!"),
+            ("E6", "=[2]Sheet1!A1", "#REF!"),
+            ("E7", "=[3]Sheet1!A1", "#REF!"),
+            ("E8", "=[nf.xlsx]F!B2", "0"),
+        ] {
+            book.set_input(s, at(cell), formula).unwrap();
+            assert_eq!(show(&book, s, cell), shown, "{formula}");
+        }
+    }
+}
