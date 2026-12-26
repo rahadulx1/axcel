@@ -1,11 +1,11 @@
-"""Writes the icons zcel composes from two icons into assets/icons/zcel/,
+"""Writes the icons axcel composes from two icons into assets/icons/axcel/,
 and the SOURCE file there that says what each is made of.
 
     python tools/icons/compose.py <clone> [<commit>]
 
 <clone> is a clone of github.com/microsoft/fluentui-system-icons that has
 <commit> (by default the one assets/icons/fluent/SOURCE names). A
-composed icon is a first icon (one of Fluent's, or zcel's own drawing of
+composed icon is a first icon (one of Fluent's, or axcel's own drawing of
 a sparkline) with its lower-right quarter cut away, and a second, one of
 Fluent's filled icons, drawn smaller in that corner: the way Fluent
 builds `table_add` from `table` and `add`. Fluent's icons are MIT,
@@ -20,7 +20,7 @@ import subprocess
 import sys
 
 COMMIT = "e4d15eae757a9b04c9b22186c0b1806f7a7134cc"
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "icons", "zcel")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "icons", "axcel")
 
 # name: (base, badge, sizes)
 ICONS = {
@@ -37,8 +37,8 @@ ICONS = {
     "chart_element_add": ("data_bar_vertical", "add", (32, 16)),
     "select_data": ("table", "select_object", (32, 16)),
     "change_chart_type": ("data_bar_vertical", "arrow_swap", (32, 16)),
-    # Its base is zcel's own drawing of a sparkline.
-    "sparkline_edit_data": ("zcel_sparkline_line", "edit", (32, 16)),
+    # Its base is axcel's own drawing of a sparkline.
+    "sparkline_edit_data": ("axcel_sparkline_line", "edit", (32, 16)),
 }
 
 # For an icon of each size: where the cut starts, where the badge goes and
@@ -50,11 +50,11 @@ GEOMETRY = {
 }
 
 
-SOURCE = """The icons in this folder are zcel's own, under zcel's licence (MIT OR
+SOURCE = """The icons in this folder are axcel's own, under axcel's licence (MIT OR
 Apache-2.0), named as Fluent UI System Icons are. None is taken from
 Excel or drawn from a picture of Excel's.
 
-Those not listed below are drawn by zcel on Fluent's grid: a stroke of
+Those not listed below are drawn by axcel on Fluent's grid: a stroke of
 2 px in a 32 px icon and of 1 px in a 16 px one, round joins, one colour.
 
 Those listed below are composed by tools/icons/compose.py: the first
@@ -64,7 +64,7 @@ System Icons, https://github.com/microsoft/fluentui-system-icons, at
 commit {commit}, Copyright (c) 2020
 Microsoft Corporation, under the MIT licence, whose text is in
 ../fluent/LICENSE; that notice applies to the composed files beside
-zcel's own.
+axcel's own.
 
 """
 
@@ -79,9 +79,9 @@ def listing(clone, commit):
 
 def read(clone, commit, files, base, sizes, variant):
     """The elements of the first file of `base` among `sizes`, its size and
-    its name. A base that starts with `zcel_` is one of zcel's own."""
+    its name. A base that starts with `axcel_` is one of axcel's own."""
     for size in sizes:
-        if base.startswith("zcel_"):
+        if base.startswith("axcel_"):
             name = f"{base}_{size}_{variant}.svg"
             path = os.path.join(OUT, name)
             if os.path.exists(path):
@@ -140,7 +140,7 @@ def main():
     for name, (base, badge, sizes) in sorted(ICONS.items()):
         for size in sizes:
             svg, base_file, badge_file = compose(clone, commit, files, name, base, badge, size)
-            file = f"zcel_{name}_{size}_regular.svg"
+            file = f"axcel_{name}_{size}_regular.svg"
             with open(os.path.join(out, file), "w", encoding="utf-8", newline="\n") as f:
                 f.write(svg)
             made.append(f"{file}: {base_file} + {badge_file}")

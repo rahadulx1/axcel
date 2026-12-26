@@ -1,6 +1,6 @@
 # Has Excel for Windows write formulas in both reference styles and
-# records them in crates/zcel_core/tests/excel-oracle/r1c1.txt, which the
-# test `r1c1_matches_excel` (crates/zcel_core/tests/excel_calc.rs) reads.
+# records them in crates/axcel_core/tests/excel-oracle/r1c1.txt, which the
+# test `r1c1_matches_excel` (crates/axcel_core/tests/excel_calc.rs) reads.
 #
 #     pwsh tools/oracle/windows/make-r1c1.ps1
 #
@@ -17,7 +17,7 @@
 #
 #     cell <tab> A1 formula <tab> R1C1 as typed
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_core\tests\excel-oracle\r1c1.txt"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_core\tests\excel-oracle\r1c1.txt"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

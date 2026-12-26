@@ -1,16 +1,16 @@
 # Has Excel compute the odd-period bond functions over a grid of cases and
-# save the results, so `compare_cached` can check zcel against them:
+# save the results, so `compare_cached` can check axcel against them:
 #
 #   pwsh tools/oracle/windows/make-bonds.ps1 [out.xlsx]
-#   cargo run -p zcel_io --example compare_cached -- out.xlsx
+#   cargo run -p axcel_io --example compare_cached -- out.xlsx
 #
-# The default output is crates/zcel_io/tests/fixtures/excel-oracle/bonds.xlsx.
+# The default output is crates/axcel_io/tests/fixtures/excel-oracle/bonds.xlsx.
 # On the Bonds sheet each case is one row, a label in A and the formula
 # in B: short and long odd periods, month ends and leap days, and date
 # orders Excel rejects, on every frequency and basis. The Edges sheet
 # holds the formulas in bond-cases.txt, one per row in A: random dates
 # weighted to month ends, and maturities just past a quasi-coupon date.
-param([string] $Out = (Join-Path $PSScriptRoot '..\..\..\crates\zcel_io\tests\fixtures\excel-oracle\bonds.xlsx'))
+param([string] $Out = (Join-Path $PSScriptRoot '..\..\..\crates\axcel_io\tests\fixtures\excel-oracle\bonds.xlsx'))
 $Out = [System.IO.Path]::GetFullPath($Out)
 $edges = Get-Content (Join-Path $PSScriptRoot 'bond-cases.txt') | Where-Object { $_ -and -not $_.StartsWith('#') }
 

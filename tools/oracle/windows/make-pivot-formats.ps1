@@ -1,5 +1,5 @@
 # Has Excel for Windows make the pivot format fixtures in
-# crates/zcel_io/tests/fixtures/excel-oracle (or $Out), from the corpus
+# crates/axcel_io/tests/fixtures/excel-oracle (or $Out), from the corpus
 # pivot table (Region and Product down the rows, Quarter across the top,
 # Sum of Amount):
 #   formatted-pivot.xlsx           formats applied with PivotSelect: an item's
@@ -38,8 +38,8 @@
 # Scrub them with scrub.py before committing. PowerShell 7 and a desktop
 # Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle",
-    [string] $Corpus = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\corpus"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle",
+    [string] $Corpus = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\corpus"
 )
 $Out = [IO.Path]::GetFullPath($Out); $Corpus = [IO.Path]::GetFullPath($Corpus)
 $ErrorActionPreference = 'Stop'

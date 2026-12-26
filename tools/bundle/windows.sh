@@ -1,15 +1,15 @@
 #!/bin/sh
-# Builds zcel's Windows installer: a release build of zcel.exe (with its
-# icon and version information, from crates/zcel/build.rs) packed by Inno
-# Setup into a per-user setup program that adds zcel to Start, and to
+# Builds axcel's Windows installer: a release build of axcel.exe (with its
+# icon and version information, from crates/axcel/build.rs) packed by Inno
+# Setup into a per-user setup program that adds axcel to Start, and to
 # Explorer's "Open with" for the formats it reads.
 #
 #   tools/bundle/windows.sh [--target <triple>] [--no-build]
 #
-# Writes <target-dir>/dist/zcel-<version>-windows-<arch>-setup.exe and
+# Writes <target-dir>/dist/axcel-<version>-windows-<arch>-setup.exe and
 # prints its path last; <arch> is x86_64, or aarch64 with --target
 # aarch64-pc-windows-msvc. Runs in Git Bash and needs Inno Setup 6: ISCC on
-# PATH, in its default install directories, or named by ZCEL_ISCC
+# PATH, in its default install directories, or named by AXCEL_ISCC
 # (`winget install JRSoftware.InnoSetup` or `choco install innosetup`).
 # The installer is unsigned until a code signing certificate exists.
 set -eu
@@ -51,7 +51,7 @@ esac
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
-iscc=${ZCEL_ISCC:-}
+iscc=${AXCEL_ISCC:-}
 if [ -z "$iscc" ]; then
     for candidate in \
         "$(command -v iscc || true)" \
@@ -64,17 +64,17 @@ if [ -z "$iscc" ]; then
         fi
     done
 fi
-[ -n "$iscc" ] || { echo "windows.sh: Inno Setup's ISCC not found; install Inno Setup 6 or set ZCEL_ISCC" >&2; exit 1; }
+[ -n "$iscc" ] || { echo "windows.sh: Inno Setup's ISCC not found; install Inno Setup 6 or set AXCEL_ISCC" >&2; exit 1; }
 
 if [ "$build" = 1 ]; then
-    cargo build --release --locked -p zcel ${triple:+--target "$triple"}
+    cargo build --release --locked -p axcel ${triple:+--target "$triple"}
 fi
 
 target=$(tools/release/target_dir.sh)
 release="$target/${triple:+$triple/}release"
-[ -f "$release/zcel.exe" ] || { echo "windows.sh: no release binary at $release/zcel.exe" >&2; exit 1; }
+[ -f "$release/axcel.exe" ] || { echo "windows.sh: no release binary at $release/axcel.exe" >&2; exit 1; }
 
-pkgid=$(cargo pkgid -p zcel)
+pkgid=$(cargo pkgid -p axcel)
 version=${pkgid##*#}
 version=${version##*@}
 
@@ -87,5 +87,5 @@ MSYS2_ARG_CONV_EXCL='*' "$iscc" -Q \
     "-DSourceDir=$(cygpath -w "$release")" \
     "-DOutputDir=$(cygpath -w "$dist")" \
     "-DArch=$arch" \
-    "$(cygpath -w "$root/tools/bundle/zcel.iss")"
-echo "$dist/zcel-$version-windows-$arch-setup.exe"
+    "$(cygpath -w "$root/tools/bundle/axcel.iss")"
+echo "$dist/axcel-$version-windows-$arch-setup.exe"

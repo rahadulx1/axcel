@@ -1,5 +1,5 @@
 #!/usr/bin/env osascript -l JavaScript
-// Drives Microsoft Excel for Mac as zcel's compatibility oracle.
+// Drives Microsoft Excel for Mac as axcel's compatibility oracle.
 //
 //   oracle.js open FILE             does Excel open FILE without repair?
 //   oracle.js dump FILE [OUT.json]  every cell's value, text and formula
@@ -405,7 +405,7 @@ function resave(path, out) {
 }
 
 /// Opens `path` and saves it as `out`, in the format its extension names
-/// (xls, xlsb or ods): files zcel reads but does not write.
+/// (xls, xlsb or ods): files axcel reads but does not write.
 function convert(path, out) {
   var kind = out.split(".").pop().toLowerCase();
   var formats = {

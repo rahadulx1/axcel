@@ -106,7 +106,7 @@ for name, tkey, groups in tabs:
     lines.append("")
     lines.append(f"KeyTip {tip(tkey, '')}." + (f" Shown while the selection is {ctx}." if ctx else ""))
     lines.append("")
-    lines.append("| # | Group | Control | Kind | Size | KeyTip | zcel | Shown | Icon |")
+    lines.append("| # | Group | Control | Kind | Size | KeyTip | axcel | Shown | Icon |")
     lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     n = 0
     for gname, gkey, ctrls in groups:

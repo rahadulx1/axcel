@@ -1,5 +1,5 @@
 # Has Excel read the corpus of cell entries and writes what it made of
-# each where zcel_core's tests read them:
+# each where axcel_core's tests read them:
 #
 #   python tools/oracle/windows/make-entry-corpus.py
 #   pwsh tools/oracle/windows/make-entry-cases.ps1 -Family fractions
@@ -7,7 +7,7 @@
 #
 # The entries are tools/oracle/windows/entry-cases/<family>.txt, one to a
 # line (`\s` a leading or trailing space, `\\` a backslash). The results
-# go to crates/zcel_core/src/entry/oracle/<family>.txt: a first line `Y`
+# go to crates/axcel_core/src/entry/oracle/<family>.txt: a first line `Y`
 # with the day Excel was asked (an entry without a year takes the current
 # one), then one `E` line for each entry, its fields separated by tabs:
 #
@@ -47,7 +47,7 @@
 param(
     [string[]] $Family,
     [string] $Cases = (Join-Path $PSScriptRoot 'entry-cases'),
-    [string] $Out = (Join-Path $PSScriptRoot '..\..\..\crates\zcel_core\src\entry\oracle'),
+    [string] $Out = (Join-Path $PSScriptRoot '..\..\..\crates\axcel_core\src\entry\oracle'),
     # Where to write what Range.Formula made of each entry, to compare
     # with typing; nothing is written when it is not given.
     [string] $Assigned,
@@ -291,7 +291,7 @@ try {
         }
 
         # The same entries as the fields of a CSV file, one to a line.
-        $csv = Join-Path ([IO.Path]::GetTempPath()) "zcel-entry-$name-$PID.csv"
+        $csv = Join-Path ([IO.Path]::GetTempPath()) "axcel-entry-$name-$PID.csv"
         $fields = $entries | ForEach-Object {
             if ($_ -match '[,"]') { '"' + $_.Replace('"', '""') + '"' } else { $_ }
         }

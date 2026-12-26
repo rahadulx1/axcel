@@ -4,16 +4,16 @@
 #
 #     pwsh tools/oracle/windows/series.ps1
 #
-# writes crates/zcel_core/tests/oracle/series.txt, one line per case:
+# writes crates/axcel_core/tests/oracle/series.txt, one line per case:
 #   name | cells | selection | choices => A1=1 A2=2 ... | format A2 General
 # (the values of A1:H12 afterwards, and the number format of the second
 # cell of the selection, or of the cell after a single one), or
-# `=> error` where Excel refuses. crates/zcel_core/tests/series_oracle.rs
-# compares zcel with it. It needs a desktop Excel, which stays hidden,
+# `=> error` where Excel refuses. crates/axcel_core/tests/series_oracle.rs
+# compares axcel with it. It needs a desktop Excel, which stays hidden,
 # and it closes only the Excel it started.
 param(
     [string] $Cases = "$PSScriptRoot\series-cases.txt",
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_core\tests\oracle\series.txt"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_core\tests\oracle\series.txt"
 )
 $ErrorActionPreference = 'Stop'
 $Out = [IO.Path]::GetFullPath($Out)

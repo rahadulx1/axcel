@@ -45,7 +45,7 @@ import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CATALOG = os.path.join(HERE, "..", "..", "crates", "zcel_core", "src", "formula", "catalog.rs")
+CATALOG = os.path.join(HERE, "..", "..", "crates", "axcel_core", "src", "formula", "catalog.rs")
 INDEX = (
     "https://support.microsoft.com/en-us/office/"
     "excel-functions-alphabetical-b3944572-255d-4efb-bb96-c6d90033e188"
@@ -99,7 +99,7 @@ def fetch(url, cache):
     for wait in [DELAY, *BACKOFF]:
         time.sleep(wait)
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "zcel-formula-names"})
+            req = urllib.request.Request(url, headers={"User-Agent": "axcel-formula-names"})
             text = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
             break
         except urllib.error.HTTPError as e:
@@ -127,7 +127,7 @@ def text_of(html_text):
     return html.unescape(re.sub(r"<[^>]+>", " ", html_text or ""))
 
 
-def zcel_functions():
+def axcel_functions():
     text = open(CATALOG, encoding="utf-8").read()
     body = text.split("const FUNCTIONS: &[FunctionInfo] = &[", 1)[1].split("\n];", 1)[0]
     return set(re.findall(r'\bf\(\s*"([^"]+)"', body))
@@ -220,7 +220,7 @@ def main():
         args.remove("--errors")
     cache, langs = args[0], args[1:]
     os.makedirs(cache, exist_ok=True)
-    known = zcel_functions()
+    known = axcel_functions()
     slugs = {}
     index = "" if errors_only else fetch(INDEX, cache)
     for slug, name in re.findall(r'<a href="functions/([^"]+)"[^>]*>([^<]*)</a>', index):

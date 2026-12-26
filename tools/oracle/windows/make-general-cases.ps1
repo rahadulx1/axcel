@@ -1,5 +1,5 @@
 # Has Excel turn numbers into text in each place the General format does
-# it, and writes the results where zcel_core's tests read them:
+# it, and writes the results where axcel_core's tests read them:
 #
 #   pwsh tools/oracle/windows/make-general-cases.ps1
 #
@@ -10,7 +10,7 @@
 # put into a cell as the double it is (Range.Value2 takes a double
 # whole), in the General format.
 #
-# The results go to crates/zcel_core/src/entry/oracle/general.txt: a `W`
+# The results go to crates/axcel_core/src/entry/oracle/general.txt: a `W`
 # line with the column widths asked for, in characters, and a `G` line
 # for each number, its fields separated by tabs:
 #
@@ -30,7 +30,7 @@
 # The Excel is our own, hidden, and is closed by its process id, taken
 # from its window handle when it is made.
 param(
-    [string] $Out = (Join-Path $PSScriptRoot '..\..\..\crates\zcel_core\src\entry\oracle\general.txt')
+    [string] $Out = (Join-Path $PSScriptRoot '..\..\..\crates\axcel_core\src\entry\oracle\general.txt')
 )
 $ErrorActionPreference = 'Stop'
 $Out = [IO.Path]::GetFullPath($Out)
@@ -89,8 +89,8 @@ $x.Visible = $false
 $x.DisplayAlerts = $false
 $ExcelPid = [uint32]0
 [GeneralCases.User32]::GetWindowThreadProcessId([IntPtr]$x.Hwnd, [ref]$ExcelPid) | Out-Null
-$csv = Join-Path ([IO.Path]::GetTempPath()) "zcel-general-$PID.csv"
-$other = Join-Path ([IO.Path]::GetTempPath()) "zcel-general-$PID-other.csv"
+$csv = Join-Path ([IO.Path]::GetTempPath()) "axcel-general-$PID.csv"
+$other = Join-Path ([IO.Path]::GetTempPath()) "axcel-general-$PID-other.csv"
 try {
     $wb = $x.Workbooks.Add()
     $ws = $wb.Worksheets.Item(1)

@@ -23,12 +23,12 @@
 #                             columns, counted, the largest, where the items
 #                             named have no records, and off the table
 #
-# The default output is crates/zcel_io/tests/fixtures/excel-oracle, where
-# `pivot_layouts_match_excel` in crates/zcel_io/tests/excel_oracle.rs
-# refreshes each table again in zcel and compares every cell.
+# The default output is crates/axcel_io/tests/fixtures/excel-oracle, where
+# `pivot_layouts_match_excel` in crates/axcel_io/tests/excel_oracle.rs
+# refreshes each table again in axcel and compares every cell.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle",
-    [string] $Corpus = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\corpus",
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle",
+    [string] $Corpus = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\corpus",
     # Which parts to make: filter, show, group, date, calc, nested, item.
     [string] $Parts = 'filter,show,group,date,calc,nested,item'
 )
@@ -57,7 +57,7 @@ function Save($wb, $pt, [string] $name) {
     Busy { $wb.Close($false) }
 }
 # Opened from a copy of its own: another Excel may have the corpus open.
-$Work = Join-Path ([IO.Path]::GetTempPath()) "zcel-pivot-fields-$PID"
+$Work = Join-Path ([IO.Path]::GetTempPath()) "axcel-pivot-fields-$PID"
 New-Item -ItemType Directory -Force $Work | Out-Null
 Copy-Item "$Corpus\pivot.xlsx" "$Work\pivot.xlsx" -Force
 function Corpus() {

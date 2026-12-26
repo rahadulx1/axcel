@@ -9,17 +9,17 @@
 #
 #     pwsh tools/oracle/windows/autosum.ps1
 #
-# writes crates/zcel_core/tests/oracle/autosum.txt, one line per case:
+# writes crates/axcel_core/tests/oracle/autosum.txt, one line per case:
 #   name | cells | selection | command => edit TEXT | SELECTED
 #   name | cells | selection | command => wrote A4==SUM(A1:A3) ... | sel A1:A4
-# which crates/zcel_core/tests/autosum_oracle.rs compares with zcel. It
+# which crates/axcel_core/tests/autosum_oracle.rs compares with axcel. It
 # needs a desktop Excel, which it shows (the editor has no automation
 # tree while Excel is hidden), and it closes only the Excel it started.
 param(
     [string] $Cases = "$PSScriptRoot\autosum-cases.txt",
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_core\tests\oracle\autosum.txt",
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_core\tests\oracle\autosum.txt",
     # Where the run says which case it is at.
-    [string] $Log = "$env:TEMP\zcel-autosum-oracle.log",
+    [string] $Log = "$env:TEMP\axcel-autosum-oracle.log",
     # Run only the cases whose name is like this, adding them to the file.
     [string] $Only = ''
 )

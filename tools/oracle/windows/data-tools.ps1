@@ -3,7 +3,7 @@
 # prints each sheet as it was left, as a text fixture:
 #
 #   pwsh tools/oracle/windows/data-tools.ps1 -Cases tools/oracle/windows/subtotal-cases.txt `
-#       > crates/zcel_core/tests/fixtures/subtotal.txt
+#       > crates/axcel_core/tests/fixtures/subtotal.txt
 #
 # A case, apart from the next by an empty line, is
 #   case <name>

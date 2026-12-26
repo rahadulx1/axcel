@@ -1,8 +1,8 @@
 # Has Excel for Windows work through data tables (Data > What-If Analysis >
 # Data Table) and writes what it did and what every cell then showed to
-# crates/zcel_core/tests/excel-oracle/data-tables.txt, which the test
-# `data_tables_match_excel` (crates/zcel_core/tests/excel_calc.rs) replays
-# in zcel.
+# crates/axcel_core/tests/excel-oracle/data-tables.txt, which the test
+# `data_tables_match_excel` (crates/axcel_core/tests/excel_calc.rs) replays
+# in axcel.
 #
 #     pwsh tools/oracle/windows/make-data-tables.ps1
 #
@@ -23,7 +23,7 @@
 # Values are numbers to 17 digits, text in quotes, TRUE, FALSE or an
 # error. PowerShell 7 and a desktop Excel.
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_core\tests\excel-oracle\data-tables.txt"
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_core\tests\excel-oracle\data-tables.txt"
 )
 $Out = [IO.Path]::GetFullPath($Out)
 $ErrorActionPreference = 'Stop'

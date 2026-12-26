@@ -1,4 +1,4 @@
-# Common tasks for zcel. Run `just` to list them.
+# Common tasks for axcel. Run `just` to list them.
 
 # Pass recipe arguments through as they were quoted, so paths can hold spaces.
 set positional-arguments
@@ -15,7 +15,7 @@ run *args:
 release *args:
     cargo run --release -- "$@"
 
-# Build zcel.app (macOS) in target/release/bundle, ad-hoc signed: `just bundle --zip` or `--dmg` also packs it
+# Build axcel.app (macOS) in target/release/bundle, ad-hoc signed: `just bundle --zip` or `--dmg` also packs it
 bundle *args:
     tools/bundle/macos.sh "$@"
 
@@ -43,7 +43,7 @@ build:
 test *args:
     cargo test --workspace --locked "$@"
 
-# Run one crate's tests: `just test-crate zcel_core spill`
+# Run one crate's tests: `just test-crate axcel_core spill`
 test-crate crate *args:
     cargo test --locked -p "$@"
 
@@ -75,10 +75,10 @@ msrv:
 
 # Regenerate docs/functions.md and docs/shortcuts.md from the code (the tests fail when they drift)
 docs:
-    ZCEL_UPDATE_DOCS=1 cargo test --locked -p zcel_core --test function_docs
-    ZCEL_UPDATE_DOCS=1 cargo test --locked -p zcel --bin zcel shortcuts_page_is_up_to_date
+    AXCEL_UPDATE_DOCS=1 cargo test --locked -p axcel_core --test function_docs
+    AXCEL_UPDATE_DOCS=1 cargo test --locked -p axcel --bin axcel shortcuts_page_is_up_to_date
 
-# Rewrite the table of embedded icons in crates/zcel/src/icons.rs from assets/icons/ (a test fails when they differ)
+# Rewrite the table of embedded icons in crates/axcel/src/icons.rs from assets/icons/ (a test fails when they differ)
 icons:
     tools/icons/table.sh
 
@@ -90,26 +90,26 @@ oracle *args:
     tools/oracle/oracle "$@"
 
 # Rebuild the fixture corpus: seed it with rust_xlsxwriter, then save every seed through Excel
-fixtures dir="crates/zcel_io/tests/fixtures/corpus":
-    cargo run -q -p zcel_io --example make_fixtures -- "{{dir}}"
+fixtures dir="crates/axcel_io/tests/fixtures/corpus":
+    cargo run -q -p axcel_io --example make_fixtures -- "{{dir}}"
     for f in "{{dir}}"/*.xlsx "{{dir}}"/*.xlsm; do tools/oracle/oracle resave "$f" > /dev/null && echo "resaved $f"; done
     tools/oracle/oracle quit
 
-# Compare zcel's results with the values Excel saved: `just compare file.xlsx...` (default: the corpus)
-compare *args="crates/zcel_io/tests/fixtures/corpus/*.xls*":
-    cargo run -q -p zcel_io --example compare_cached -- {{args}}
+# Compare axcel's results with the values Excel saved: `just compare file.xlsx...` (default: the corpus)
+compare *args="crates/axcel_io/tests/fixtures/corpus/*.xls*":
+    cargo run -q -p axcel_io --example compare_cached -- {{args}}
 
-# Load files and print what zcel could not keep or understand: `just load-report file.xlsx...`
-load-report *args="crates/zcel_io/tests/fixtures/corpus/*.xls*":
-    cargo run -q -p zcel_io --example load_report -- {{args}}
+# Load files and print what axcel could not keep or understand: `just load-report file.xlsx...`
+load-report *args="crates/axcel_io/tests/fixtures/corpus/*.xls*":
+    cargo run -q -p axcel_io --example load_report -- {{args}}
 
 # Run the benchmarks, optionally only those matching a name: `just bench lookup`
 bench *args:
-    cargo bench -p zcel_io -- "$@"
+    cargo bench -p axcel_io -- "$@"
 
 # Check the performance budget (open, edit, scroll, save a million cells); fails when it is missed
 perf-check:
-    cargo run -q --release -p zcel_io --example perf_check
+    cargo run -q --release -p axcel_io --example perf_check
 
 # Build the API docs and open them
 doc:
@@ -119,6 +119,6 @@ doc:
 clean:
     cargo clean
 
-# Save a file through zcel, with optional edits, to check it in Excel: `just resave in.xlsx out.xlsx rename=Old:New add=Name delete=Name set=Sheet!A1:text note=Sheet!A1:text`
+# Save a file through axcel, with optional edits, to check it in Excel: `just resave in.xlsx out.xlsx rename=Old:New add=Name delete=Name set=Sheet!A1:text note=Sheet!A1:text`
 resave *args:
-    cargo run -q -p zcel_io --example resave -- "$@"
+    cargo run -q -p axcel_io --example resave -- "$@"

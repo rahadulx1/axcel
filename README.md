@@ -1,11 +1,11 @@
-# zcel
+# axcel
 
 An open-source functional clone of Microsoft Excel: fast, native, written
 in Rust with [GPUI](https://gpui.rs).
 
-zcel aims to open your Excel files, compute what Excel computes, keep
+axcel aims to open your Excel files, compute what Excel computes, keep
 everything in the file on save, and look and behave like Excel 365 for
-Windows, down to its Fluent design. What Excel does not do, zcel does not
+Windows, down to its Fluent design. What Excel does not do, axcel does not
 try to do.
 
 > **Status:** early prototype. Expect everything to change. The engine and
@@ -17,21 +17,21 @@ try to do.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dark.png">
-  <img alt="zcel showing a workbook with a table, formulas, conditional formatting and a stacked column chart" src="assets/screenshots/light.png">
+  <img alt="axcel showing a workbook with a table, formulas, conditional formatting and a stacked column chart" src="assets/screenshots/light.png">
 </picture>
 
 ## Documentation
 
 - [Supported functions](docs/functions.md): the 514 worksheet functions
-  zcel evaluates, with their arguments.
+  axcel evaluates, with their arguments.
 - [Keyboard shortcuts](docs/shortcuts.md), with the macOS differences.
-- [Known limitations](docs/limitations.md): what zcel does not do yet or
+- [Known limitations](docs/limitations.md): what axcel does not do yet or
   does differently from Excel, including what can be lost on save. Read
-  this before trusting zcel with a workbook.
+  this before trusting axcel with a workbook.
 - [Architecture](docs/architecture.md): the crates, cell storage,
   recalculation and spilling, for contributors.
 - [Design](docs/design.md): measurements of Excel's interface and the
-  tokens zcel's interface is drawn from, for contributors.
+  tokens axcel's interface is drawn from, for contributors.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release, and the
   versioning policy.
 
@@ -43,9 +43,9 @@ rewrites them, and the tests fail when they fall behind.
 
 | Crate | Purpose |
 | --- | --- |
-| [`crates/zcel`](crates/zcel) | The desktop app (GPUI window, grid UI) |
-| [`crates/zcel_core`](crates/zcel_core) | UI-agnostic engine: cell addressing, sheet storage, formulas and recalculation |
-| [`crates/zcel_io`](crates/zcel_io) | File formats: CSV and xlsx |
+| [`crates/axcel`](crates/axcel) | The desktop app (GPUI window, grid UI) |
+| [`crates/axcel_core`](crates/axcel_core) | UI-agnostic engine: cell addressing, sheet storage, formulas and recalculation |
+| [`crates/axcel_io`](crates/axcel_io) | File formats: CSV and xlsx |
 
 ## Building
 
@@ -65,19 +65,19 @@ for these and more: `just run book.xlsx`, `just test`, `just lint`, and
 just bundle          # or tools/bundle/macos.sh
 just bundle --zip    # also pack it as a zip (--dmg for a disk image)
 just bundle --universal  # Apple silicon and Intel in one binary
-open target/release/bundle/zcel.app
+open target/release/bundle/axcel.app
 ```
 
 `tools/bundle/macos.sh` builds the release binary and wraps it in
-`target/release/bundle/zcel.app` with an icon and the document types zcel
+`target/release/bundle/axcel.app` with an icon and the document types axcel
 handles, so Finder offers it under "Open With" for .xlsx, .xlsm, .csv and
 .tsv (to edit) and .xls, .xlsb and .ods (to view) without taking them over
 from Excel or Numbers. It needs only the tools macOS ships with. The bundle
 is signed ad-hoc, which runs on the Mac that built it; set
-`ZCEL_CODESIGN_IDENTITY` to a Developer ID identity to sign it for others
-(notarisation is not automated yet), or `ZCEL_CODESIGN=0` to skip signing.
+`AXCEL_CODESIGN_IDENTITY` to a Developer ID identity to sign it for others
+(notarisation is not automated yet), or `AXCEL_CODESIGN=0` to skip signing.
 The icon is a placeholder drawn by `tools/bundle/make_icon.py` into
-`assets/icon/zcel-1024.png`.
+`assets/icon/axcel-1024.png`.
 
 ### Linux packages
 
@@ -87,12 +87,12 @@ just archive         # the tarball, with install.sh
 nix-build            # the Nix package, in ./result
 ```
 
-`tools/bundle/linux.sh` builds `zcel-<version>-linux-x86_64.AppImage`, a
+`tools/bundle/linux.sh` builds `axcel-<version>-linux-x86_64.AppImage`, a
 single file that runs without installing (`chmod +x` it first; without
 FUSE, add `--appimage-extract-and-run`). The tarball's `install.sh` copies
-zcel, its desktop entry, icons and AppStream metadata into `~/.local` (or
+axcel, its desktop entry, icons and AppStream metadata into `~/.local` (or
 `--prefix /usr/local` for everyone, `--uninstall` to remove them), which
-adds zcel to the application menu and to "Open With" for the formats it
+adds axcel to the application menu and to "Open With" for the formats it
 reads without making it the default. Both use the system's graphics and
 font libraries, listed under [Notes](#notes), and need a glibc at least as
 new as Ubuntu 22.04's. `nix/package.nix` installs the same files and can
@@ -102,7 +102,7 @@ be added to a NixOS configuration with `pkgs.callPackage`.
 
 Pushing a tag `vX.Y.Z` runs the [Release workflow](.forgejo/workflows/release.yml):
 it checks the tag matches the workspace version, builds a universal macOS
-`zcel.app` (zip and dmg), a Linux x86_64 AppImage and tarball, a Linux
+`axcel.app` (zip and dmg), a Linux x86_64 AppImage and tarball, a Linux
 arm64 tarball, and Windows x86_64 and arm64 zips and installers,
 and publishes a Forgejo release with a `SHA256SUMS` file and that version's
 [CHANGELOG.md](CHANGELOG.md) section as its notes. Running the workflow by
@@ -111,22 +111,22 @@ Linux or Windows archive locally, and `just notes 0.2.0` prints the notes a
 release will carry. The versioning policy and the steps to cut a release are
 in the changelog.
 
-GitHub is zcel's public home. The [Push to GitHub workflow](.forgejo/workflows/github.yml)
+GitHub is axcel's public home. The [Push to GitHub workflow](.forgejo/workflows/github.yml)
 copies `main` and the tags there after every push to Forgejo, without ever
 forcing or deleting a branch. Copy each published release to GitHub by hand,
 with the same files and notes:
-`gh release create vX.Y.Z -R RAGTUX-COM/ZCEL --verify-tag --title "zcel X.Y.Z" --notes-file <(just notes X.Y.Z) <files>`.
+`gh release create vX.Y.Z -R rahadulx1/axcel --verify-tag --title "axcel X.Y.Z" --notes-file <(just notes X.Y.Z) <files>`.
 
 ## Testing against Excel
 
-Excel is the oracle for file compatibility. `crates/zcel_io/tests/fixtures/corpus/`
+Excel is the oracle for file compatibility. `crates/axcel_io/tests/fixtures/corpus/`
 holds workbooks saved by Excel for Mac, one per feature; the tests load
-each, compare every value zcel computes with the value Excel saved, and
+each, compare every value axcel computes with the value Excel saved, and
 save and load it again. On a Mac with Excel, `tools/oracle/oracle` (or
 `just oracle`) opens a file and reports whether Excel wanted to repair it,
 dumps Excel's recalculated values as JSON, or saves a file through Excel;
 `just fixtures` rebuilds the corpus that way, and `just compare book.xlsx`
-lists where zcel and Excel disagree. See [tools/oracle/README.md](tools/oracle/README.md).
+lists where axcel and Excel disagree. See [tools/oracle/README.md](tools/oracle/README.md).
 
 xlsx files keep every sheet, formulas (including references between
 sheets, and dynamic arrays: formulas that spill, such as `=SORT(A1:A9)`, and
@@ -145,19 +145,19 @@ cells, hyperlinks, notes, every kind of AutoFilter criterion, theme colours
 and the 1904 date system. It also opens .xls, .xlsb and .ods files read
 only, and delimited text in any common delimiter or encoding. Saving a
 file writes into the package it
-came from, so what zcel does not model (the VBA project, charts, pictures,
+came from, so what axcel does not model (the VBA project, charts, pictures,
 comments, tables, pivot tables, print settings and anything else) stays
-as it was. Opening a file reports what zcel holds but does not show, and
+as it was. Opening a file reports what axcel holds but does not show, and
 what it did not understand, so nothing is lost in silence.
 Column widths are kept in the file's unit (characters),
-so a column holds the same number of digits in zcel as in other
+so a column holds the same number of digits in axcel as in other
 spreadsheets.
 
 CSV files hold one sheet of values (no formatting or merged cells): fields are always loaded as data
 (never as formulas), and saving to CSV writes the current sheet's
 displayed values.
 
-Running zcel on Linux (the AppImage or the tarball) needs xkbcommon's X11
+Running axcel on Linux (the AppImage or the tarball) needs xkbcommon's X11
 library and a Vulkan driver, which most desktops already have; on a minimal
 Debian/Ubuntu system:
 
@@ -176,7 +176,7 @@ On NixOS, run `nix-shell` first to get them.
 
 ## Contributing
 
-Issues and pull requests are welcome at <https://github.com/RAGTUX-COM/ZCEL>. Report security
+Issues and pull requests are welcome at <https://github.com/rahadulx1/axcel>. Report security
 problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## License
@@ -190,9 +190,9 @@ Icons from Fluent UI System Icons, Copyright (c) 2020 Microsoft
 Corporation, MIT licence; see
 [`assets/icons/fluent/LICENSE`](assets/icons/fluent/LICENSE). The files
 are unmodified, and [`assets/icons/fluent/SOURCE`](assets/icons/fluent/SOURCE)
-names the commit they come from. Some of zcel's own icons in
-`assets/icons/zcel/` are composed from two of them;
-[`assets/icons/zcel/SOURCE`](assets/icons/zcel/SOURCE) lists which.
+names the commit they come from. Some of axcel's own icons in
+`assets/icons/axcel/` are composed from two of them;
+[`assets/icons/axcel/SOURCE`](assets/icons/axcel/SOURCE) lists which.
 
-zcel is an independent project, not affiliated with, endorsed or sponsored
+axcel is an independent project, not affiliated with, endorsed or sponsored
 by Microsoft. Microsoft and Excel are trademarks of Microsoft Corporation.

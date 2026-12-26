@@ -1,5 +1,5 @@
 # Has Excel for Windows make the advanced filter fixture in
-# crates/zcel_io/tests/fixtures/excel-oracle (or $Out):
+# crates/axcel_io/tests/fixtures/excel-oracle (or $Out):
 #
 #   pwsh tools/oracle/windows/make-advanced-filter.ps1 [-Out dir]
 #
@@ -11,20 +11,20 @@
 #                          remembers the list of. "Auto": an AutoFilter,
 #                          whose range is the sheet's filter database.
 #
-# and, with -Check, has Excel open files zcel saved from it and clear the
+# and, with -Check, has Excel open files axcel saved from it and clear the
 # filter on "Filtered" (Worksheet.ShowAllData), which Excel refuses when a
 # sheet is not in filter mode. Exits 1 unless every row shows afterwards.
 #
 #   pwsh tools/oracle/windows/make-advanced-filter.ps1 -Check saved.xlsx [...]
 #
 # `an_advanced_filter_survives_a_load_and_save` in
-# crates/zcel_io/tests/structure.rs holds the round trip.
+# crates/axcel_io/tests/structure.rs holds the round trip.
 #
 # The file carries the name of the account that ran Excel: scrub it with
 # scrub.py before committing. PowerShell 7 and a desktop Excel.
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [string] $Out = "$PSScriptRoot\..\..\..\crates\zcel_io\tests\fixtures\excel-oracle",
+    [string] $Out = "$PSScriptRoot\..\..\..\crates\axcel_io\tests\fixtures\excel-oracle",
     [switch] $Check,
     [Parameter(ValueFromRemainingArguments)] [string[]] $Files
 )

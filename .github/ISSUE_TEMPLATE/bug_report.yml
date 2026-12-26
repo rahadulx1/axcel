@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in zcel doesn't work as expected (for a file that opens or saves wrongly, use the file report)
+description: Something in axcel doesn't work as expected (for a file that opens or saves wrongly, use the file report)
 labels: ["bug", "triage"]
 body:
   - type: textarea
@@ -22,7 +22,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: zcel version or commit
+      label: axcel version or commit
     validations:
       required: true
   - type: dropdown

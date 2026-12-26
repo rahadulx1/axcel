@@ -1,6 +1,6 @@
 # Excel as the oracle
 
-zcel tests against Excel itself where it can. These scripts drive Excel for
+axcel tests against Excel itself where it can. These scripts drive Excel for
 Mac through JavaScript for Automation (JXA) and `osascript`; they need a Mac
 with Excel installed and run outside CI. Scripts for Excel for Windows are
 in `windows/`, and the open check among them runs in CI on the w11 runner;
@@ -17,7 +17,7 @@ tools/oracle/oracle quit                      # quit Excel, saving nothing
 
 `just oracle ...` runs the same. `ORACLE_TIMEOUT` (seconds, default 120)
 bounds each run. `just resave in.xlsx out.xlsx [edits]` saves a file through
-zcel, optionally renaming, adding or deleting sheets or setting cells on
+axcel, optionally renaming, adding or deleting sheets or setting cells on
 the way, which is how a change to the writer is checked here: resave the
 corpus, then `open` each result.
 
@@ -68,7 +68,7 @@ answers with consecutive rows that are not breaks, and a list of column
 breaks ends with one past the last printed column. Excel for Mac lays
 pages out with a 6-pixel digit at 72 pixels to the inch and 14-point
 default rows (Calibri 11), not the 7-pixel digit at 96 the file format
-defines, so compare with `cargo run -p zcel_io --example export_pdf --
+defines, so compare with `cargo run -p axcel_io --example export_pdf --
 book.xlsx out.pdf Sheet --mac`, which paginates with Excel for Mac's
 measures. With no printer set up, Excel paginates for the sheet's paper
 but writes the PDF on Letter.
@@ -76,8 +76,8 @@ but writes the PDF on Letter.
 **resave** opens the file (copied to `out` first when given), marks it
 changed, and saves it, so the result is Excel's own package with Excel's
 computed values cached in it. This is how `just fixtures` turns the seeds
-from `crates/zcel_io/examples/make_fixtures.rs` into the corpus under
-`crates/zcel_io/tests/fixtures/corpus/`.
+from `crates/axcel_io/examples/make_fixtures.rs` into the corpus under
+`crates/axcel_io/tests/fixtures/corpus/`.
 
 ## How it works, and what bit us
 
@@ -123,8 +123,8 @@ pwsh tools/oracle/windows/make-new-book-theme.ps1        # a new book in the Off
 pwsh tools/oracle/windows/make-protection.ps1           # Excel makes protection.xlsx
 pwsh tools/oracle/windows/make-outline.ps1 [-Cases ...]  # grouped rows and columns, and each group command done by Excel
 pwsh tools/oracle/windows/make-data-table.ps1 [-Cases ...]  # data tables, and edits around them done or refused by Excel
-pwsh tools/oracle/windows/check-data-table.ps1 saved.xlsx  # are zcel's saved data tables still tables, and recalculated?
-pwsh tools/oracle/windows/make-advanced-filter.ps1 [-Check saved.xlsx]  # an advanced filter; can Excel clear it in zcel's save?
+pwsh tools/oracle/windows/check-data-table.ps1 saved.xlsx  # are axcel's saved data tables still tables, and recalculated?
+pwsh tools/oracle/windows/make-advanced-filter.ps1 [-Check saved.xlsx]  # an advanced filter; can Excel clear it in axcel's save?
 pwsh tools/oracle/windows/make-dialogs.ps1              # Excel makes dialogs.xlsx: colour, icon and custom filters, sizes, editable ranges
 pwsh tools/oracle/windows/make-default-fonts.ps1        # Excel makes books in Arial 10, Aptos Narrow and Meiryo
 pwsh tools/oracle/windows/make-insert-cells.ps1         # Excel's Insert and Delete Cells, insert-cells-*.xlsx
@@ -142,7 +142,7 @@ pwsh tools/oracle/windows/series.ps1                      # what Fill > Series w
 python tools/oracle/windows/scrub.py --name "Your Name" --user-id ID *.xlsx  # before committing
 ```
 
-**make-excel-files** writes `crates/zcel_io/tests/fixtures/excel-oracle/`:
+**make-excel-files** writes `crates/axcel_io/tests/fixtures/excel-oracle/`:
 `groupby.xlsx` (GROUPBY and PIVOTBY formulas, one per sheet, listed on the
 `Formulas` sheet), `pivot-*.xlsx` (the corpus pivot table in 32
 layouts, refreshed by Excel: the three forms with their subtotal,
@@ -161,31 +161,31 @@ without Japanese among its editing languages, so the script puts them
 into Excel's file and has Excel save it again). **make-bonds** writes `bonds.xlsx` there: ODDFPRICE, ODDFYIELD,
 ODDLPRICE and ODDLYIELD over a grid of dates on every frequency and
 basis (the `Bonds` sheet) and the formulas in `bond-cases.txt` (the
-`Edges` sheet), which `tests/excel_oracle.rs` compares with zcel.
+`Edges` sheet), which `tests/excel_oracle.rs` compares with axcel.
 **make-function-cases** has Excel compute each formula of
 `function-cases/<family>.txt` (blocks of cells and formulas; the format
 is at the top of the script) and writes the file again with Excel's
-results into `crates/zcel_core/src/formula/eval/tests/oracle/`, where
-the tests of `eval/tests/oracle.rs` compare zcel with them: numbers as
+results into `crates/axcel_core/src/formula/eval/tests/oracle/`, where
+the tests of `eval/tests/oracle.rs` compare axcel with them: numbers as
 the doubles Excel holds, not as cells show them, and spilled results
-cell by cell. A formula Excel refuses is recorded as refused, and zcel
+cell by cell. A formula Excel refuses is recorded as refused, and axcel
 must refuse it too.
 **make-entry-cases** types each entry of `entry-cases/<family>.txt` into
-Excel and writes what it became into `crates/zcel_core/src/entry/oracle/`:
+Excel and writes what it became into `crates/axcel_core/src/entry/oracle/`:
 the value, the number format, the formula bar's text, what VALUE,
 DATEVALUE, TIMEVALUE, NUMBERVALUE and `+0` make of the same text, and
-what it is as a field of a CSV file. `entry/tests.rs` compares zcel with
-them, and `cargo test -p zcel_core entry_corpus_report -- --ignored
+what it is as a field of a CSV file. `entry/tests.rs` compares axcel with
+them, and `cargo test -p axcel_core entry_corpus_report -- --ignored
 --nocapture` prints the agreement by family and every difference.
 **make-general-cases** writes `general.txt` there, numbers as text in
 each place Excel writes them; the repository keeps every fourth of the
 7,067 it makes.
 **formula-local** needs an Excel whose UI language is the one to check
 (and Windows' regional format of the same country, for the separators);
-it writes every function zcel knows and the cases in
+it writes every function axcel knows and the cases in
 `formula-local-cases.txt` through `Formula2` and reads them back through
-`Formula2Local`, and `ZCEL_FORMULA_LOCAL=de-DE.tsv cargo test -p
-zcel_core --lib matches_a_localised_excel -- --ignored` compares zcel's
+`Formula2Local`, and `AXCEL_FORMULA_LOCAL=de-DE.tsv cargo test -p
+axcel_core --lib matches_a_localised_excel -- --ignored` compares axcel's
 formula language with them. It stops on an English Excel unless given
 `-AllowEnglish`. **make-protection** writes `protection.xlsx` there: editable ranges under
 passwords of their own and none, and a sheet on which only unlocked cells
@@ -198,12 +198,12 @@ would, and prints the rows Excel hid. **make-default-fonts** writes `default-fon
 bold, a Calibri 11 and a 14-point cell, and prints the row height and
 column widths Excel gives the font on the screen it runs on.
 **make-new-book-theme** writes `theme-office-2013.xlsx` there: a new book
-given the Office 2013 - 2022 theme (the one zcel writes a new book in),
+given the Office 2013 - 2022 theme (the one axcel writes a new book in),
 and prints the Normal font and first accent of Excel's own new book and
 of that one. **make-chart-styles** drives a visible Excel's Chart Styles
 gallery (Chart Design tab, UI Automation) and writes
-`crates/zcel_io/src/package/chart_parts/chart-styles.xlsx`, a chart of
-each kind zcel makes in each style of its gallery, which zcel builds in,
+`crates/axcel_io/src/package/chart_parts/chart-styles.xlsx`, a chart of
+each kind axcel makes in each style of its gallery, which axcel builds in,
 and `chart-styles-gallery-src.xlsx` and `chart-styles-gallery.xlsx` in
 the fixtures: a chart with colours set by hand before and after Style 5.
 **make-insert-cells** writes `insert-cells-*.xlsx`
@@ -213,20 +213,20 @@ them, after each of Excel's Insert Cells (Shift Down, Right) and Delete
 Cells (Shift Up, Left), and tables Excel deleted rows and a column from
 and added columns to that way; the app's
 `inserting_and_deleting_cells_moves_what_follows_them_as_excel_does`
-compares zcel's edits with them.
+compares axcel's edits with them.
 **make-pivot-formats** writes `formatted-pivot*.xlsx` there: the corpus
 pivot table formatted three ways (formats on items, values, totals and
 the corner and conditional formats of each scope; two value fields,
 sorted fields and a pivot chart; field headings, a subtotal's label and
 captions of its own), each after Excel moved its fields in some way;
-`tests/pivot_formats.rs` makes the same moves in zcel and compares.
+`tests/pivot_formats.rs` makes the same moves in axcel and compares.
 **make-pivot-fields** writes `pivot-filter-multi*.xlsx`,
 `pivot-show-*.xlsx` (each of Excel's twenty "Show Values As" cases),
 `pivot-group-*.xlsx` (dates by months, quarters and years and by runs of
 days, numbers in ranges, items grouped by hand, in tables Excel made over
 the corpus data with a column of dates) and `pivot-calc-*.xlsx`
 (calculated fields and a calculated item) there; `pivot_layouts_match_excel`
-refreshes each again in zcel and compares every cell.
+refreshes each again in axcel and compares every cell.
 **make-pivot-hand-groups** writes `pivot-hand-*.xlsx` there: one table of
 sales by city taken through what Group Selection and Ungroup do to the
 labels selected (`Range.Group` and `Range.Ungroup` on a union of label
@@ -236,7 +236,7 @@ last one ungrouped, an item of a group grouped with one outside it,
 groups grouped again in a field above, groups across the top and of an
 inner field, and dates and numbers grouped from a start typed into the
 Grouping dialog. `groups_made_by_hand_are_saved_as_excel_saves_them`
-makes each state in zcel from the one before and compares what is saved.
+makes each state in axcel from the one before and compares what is saved.
 A range handed back from a PowerShell function or an `if` used as a value
 comes back cell by cell, and `Group` on each single cell is "Cannot group
 that selection."; the script says where it guards against that.
@@ -250,21 +250,21 @@ their characters through `Characters(start, length)`, and prints each
 B's runs as Excel reads them.
 **protection-keys** opens it in a visible Excel and types
 at it, reporting where each key moves the active cell and when Excel asks
-for a range's password; `-File` and `-Shift 2` run it on zcel's
-`protection-moved.xlsx`, whose ranges zcel moved two rows down. Excel stamps the account it runs under into these files (display
+for a range's password; `-File` and `-Shift 2` run it on axcel's
+`protection-moved.xlsx`, whose ranges axcel moved two rows down. Excel stamps the account it runs under into these files (display
 name, Microsoft account id in `xl/persons/person.xml`, the folder saved
 in), so run `scrub.py` on them before committing; the committed ones say
-"Excel User". `tests/excel_oracle.rs` compares zcel with the first two in every
-test run. Its ignored test writes zcel's own files for Excel to open:
+"Excel User". `tests/excel_oracle.rs` compares axcel with the first two in every
+test run. Its ignored test writes axcel's own files for Excel to open:
 
 ```
-$env:ZCEL_ORACLE_DIR = "$env:TEMP\oracle"
-cargo test -p zcel_io --test excel_oracle -- --ignored
-pwsh tools/oracle/windows/open-check.ps1 (Get-ChildItem $env:TEMP\oracle\zcel\*.xlsx)
-pwsh tools/oracle/windows/dump-content.ps1 (Get-ChildItem $env:TEMP\oracle\zcel\*.xlsx)
+$env:AXCEL_ORACLE_DIR = "$env:TEMP\oracle"
+cargo test -p axcel_io --test excel_oracle -- --ignored
+pwsh tools/oracle/windows/open-check.ps1 (Get-ChildItem $env:TEMP\oracle\axcel\*.xlsx)
+pwsh tools/oracle/windows/dump-content.ps1 (Get-ChildItem $env:TEMP\oracle\axcel\*.xlsx)
 ```
 
-Beside each `pivot-*.xlsx` it writes `pivot-*.txt`, the grid zcel shows
+Beside each `pivot-*.xlsx` it writes `pivot-*.txt`, the grid axcel shows
 (filters included), in the form dump-content prints the grid Excel shows
 once it has refreshed the table on opening, so the two can be compared
 line for line.
@@ -276,14 +276,14 @@ default 60) bounds each open; a file that takes longer is a `TIMEOUT`.
 **resave-check** is the open check end to end, and what
 `.forgejo/workflows/excel-oracle.yml` runs on the w11 runner: nightly, by
 hand, and on pull requests labelled `excel-oracle`. It resaves every file
-in `corpus/` and `excel-oracle/` through zcel's `resave` example with no
+in `corpus/` and `excel-oracle/` through axcel's `resave` example with no
 edits, runs `write_files_for_excel`, and has `open-check` open the lot.
-Into `-Out` (default `$env:TEMP\zcel-oracle`) it writes the files,
+Into `-Out` (default `$env:TEMP\axcel-oracle`) it writes the files,
 `summary.txt` with the verdict on each, and `failed/` with copies of the
 files that did not open; the job keeps those two as its artefact. It also
 cuts a resaved sheet in half and checks that Excel refuses that file: if
 the canary ever opens, the check has stopped seeing repairs, and it fails.
-The script exits 1 if any file zcel wrote fails or the canary opens.
+The script exits 1 if any file axcel wrote fails or the canary opens.
 
 The runner can drive Excel because it is not a service: the "Forgejo
 Runner" scheduled task starts it at logon, as the logged-on user and in

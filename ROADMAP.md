@@ -1,13 +1,13 @@
-# zcel roadmap
+# axcel roadmap
 
-zcel aims to be a spreadsheet that feels instant and that people can trust
+axcel aims to be a spreadsheet that feels instant and that people can trust
 with their existing Excel files. This document turns that aim into ordered
 milestones. It was assembled on 2026-11-08 from a code survey of all three
 crates (engine, file formats, app) plus the project infrastructure. It is a
 living plan: edit it as work lands or priorities change.
 
 On 2026-12-14 the aim was restated as the one the project started with:
-zcel is a functional clone of Excel. It opens Excel's files, computes
+axcel is a functional clone of Excel. It opens Excel's files, computes
 what Excel computes, and looks and behaves like Excel 365 for Windows,
 whose interface follows Microsoft's Fluent design. The data-platform
 proposal of 2026-12-02 (datasets, DuckDB, a self-hosted lakehouse) is
@@ -22,18 +22,18 @@ File references point at the code the item touches.
 ## Guiding principles
 
 1. **Never lose what the user did not touch.** Opening a file and saving it
-   must not drop formulas, VBA, charts, comments or anything else zcel does not
+   must not drop formulas, VBA, charts, comments or anything else axcel does not
    yet understand. Fidelity before features.
 2. **Excel is the oracle.** Where Excel's behaviour is observable, we test
    against Excel itself rather than against our reading of its documentation.
 3. **Fast by default.** Nothing in the per-frame path may scale with the number
    of cells in the sheet. Nothing on the UI thread may scale with file size.
-4. **One engine, many fronts.** `zcel_core` stays free of GPUI so it can be
+4. **One engine, many fronts.** `axcel_core` stays free of GPUI so it can be
    tested, benchmarked and reused. `GridState` stays free of GPUI for the same
    reason.
-5. **Excel is the scope.** zcel does what Excel does, where Excel does it.
+5. **Excel is the scope.** axcel does what Excel does, where Excel does it.
    A feature Excel does not have (a database behind the workbook, SQL
-   beside formulas, a file format of zcel's own) is out of scope, however
+   beside formulas, a file format of axcel's own) is out of scope, however
    useful. This keeps the work finite and the promise simple: what you
    know from Excel works here.
 6. **Look like Excel 365 for Windows.** The interface follows Fluent 2 as
@@ -105,7 +105,7 @@ protect users' data and how much later work depends on them.
 
 Exit: opening any of our fixture files and saving them yields a file Excel
 opens without repair, with every formula, part and setting still present, and
-the test suite compares zcel's results against values computed by Excel.
+the test suite compares axcel's results against values computed by Excel.
 
 **Fix first** (bugs found during the survey; all fixed on 2026-11-08):
 
@@ -120,14 +120,14 @@ the test suite compares zcel's results against values computed by Excel.
   formulas left `_xlws.` behind.
 - Cached error values calamine does not know (`#SPILL!`, `#CALC!`) made a
   sheet, and so the whole file, fail to load. Such a sheet's cells are now
-  read from the sheet part directly (`zcel_io/src/cells.rs`).
+  read from the sheet part directly (`axcel_io/src/cells.rs`).
 - Hidden and very-hidden sheets became visible. They now stay hidden in
   the model, the file and the tab bar.
 - The filter dropdown ignored the find bar, rule bar and frozen rows.
 
 **Stop losing formulas:**
 
-- **M** ~~Keep formulas zcel cannot parse.~~ Done 2026-11-08. A formula the
+- **M** ~~Keep formulas axcel cannot parse.~~ Done 2026-11-08. A formula the
   parser rejects (`A:A`, `Sheet1:Sheet3!A1`, `Table1[Col]`, `@`, union,
   intersection) is loaded as a kept formula (`KeptFormula`, reached through
   `Book::kept_formula`): the cell shows the file's cached value, other
@@ -139,11 +139,11 @@ the test suite compares zcel's results against values computed by Excel.
   sheet, inserting or deleting rows and columns, and the fill handle do not
   rewrite references inside kept text, and copying a kept cell pastes its
   text as text.
-- **M** ~~A load report.~~ Done 2026-11-08. `zcel_io::load` returns the
+- **M** ~~A load report.~~ Done 2026-11-08. `axcel_io::load` returns the
   book with a `LoadReport`: content the book does not model (charts,
   pictures, shapes, notes and comments, tables, pivot tables, hyperlinks,
   sparklines, external links, embedded objects, form controls, rich text,
-  print settings, protection; `zcel_io/src/survey.rs`), what the readers
+  print settings, protection; `axcel_io/src/survey.rs`), what the readers
   left out (conditional formatting rules, validation rules, defined names,
   merges, filter conditions), kept formulas, renamed sheets and unreadable
   parts. The status bar shows its summary once per open. `just load-report
@@ -159,9 +159,9 @@ the test suite compares zcel's results against values computed by Excel.
   ranges through the specifier form; `value2` for serials; error cells
   read back as text through `stringValue`; dialogs found through System
   Events).
-- **M** ~~Cached-value comparison.~~ Done 2026-11-08. `zcel_io::compare_cached`
+- **M** ~~Cached-value comparison.~~ Done 2026-11-08. `axcel_io::compare_cached`
   loads a file and diffs every cell against the value saved in it
-  (`zcel_io/src/compare.rs`); `just compare` prints the mismatches and the
+  (`axcel_io/src/compare.rs`); `just compare` prints the mismatches and the
   corpus test fails on any that is not on its known list (empty today, 577
   cells and 96 formulas compared). Found and fixed on the way: dates were
   loaded through text and lost fractions of a second and the 1900 leap
@@ -170,8 +170,8 @@ the test suite compares zcel's results against values computed by Excel.
   with the real kind in value metadata (`vm`), which is not read yet, so a
   kept formula with one of those shows `#VALUE!`.
 - **M** ~~A fixture corpus~~ Done 2026-11-08, under
-  `crates/zcel_io/tests/fixtures/corpus/`: 19 files seeded by
-  `crates/zcel_io/examples/make_fixtures.rs` and saved by Excel for Mac
+  `crates/axcel_io/tests/fixtures/corpus/`: 19 files seeded by
+  `crates/axcel_io/examples/make_fixtures.rs` and saved by Excel for Mac
   16.114 through the oracle (`just fixtures` regenerates them): values and
   errors, formulas over 50 functions, styles with wrap, rotation, row
   heights and hidden lines, merges, CF (2007 and x14), validation, names,
@@ -197,7 +197,7 @@ the test suite compares zcel's results against values computed by Excel.
 
 ### M1. Look right: rows, text and the grid
 
-Exit: a typical report workbook saved by Excel renders in zcel with the same
+Exit: a typical report workbook saved by Excel renders in axcel with the same
 row heights, wrapping, hidden rows and columns, fonts and overflow as in Excel.
 
 - **L** ~~Row heights.~~ Done 2026-11-09. `Book` keeps per-row heights in
@@ -252,7 +252,7 @@ row heights, wrapping, hidden rows and columns, fonts and overflow as in Excel.
   in the window font; a Font dialog and a font name box are not there.
   Update 2026-11-15: the default font is kept and drawn (0.3-A).
 - **S** ~~Text overflow for right- and centre-aligned cells (leftward and both
-  ways).~~ Done 2026-11-09. `spill_span` in `zcel/src/workbook.rs` picks
+  ways).~~ Done 2026-11-09. `spill_span` in `axcel/src/workbook.rs` picks
   the run of free cells text runs over: right-aligned text runs left,
   centred text runs both ways by the same amount and stays centred on
   its cell, so a blocked side clips it there, as Excel does (checked on
@@ -274,18 +274,18 @@ row heights, wrapping, hidden rows and columns, fonts and overflow as in Excel.
   `sheetView`.~~ Done 2026-11-09. Both are per-sheet settings in `Book`
   (`show_gridlines`, `show_formulas`), read from the first `sheetView`'s
   `showGridLines` and `showFormulas` and written back (the writer has no
-  Show Formulas setting, so `zcel_io` patches the attribute into the
+  Show Formulas setting, so `axcel_io` patches the attribute into the
   sheet part the way it patches `date1904`; Excel 16.114 opens the
   result without complaint). View > Gridlines and View > Show Formulas
   (Ctrl+`) toggle them, marking the document changed like freezing
   does. Without gridlines the cells' lines are transparent; with Show
   Formulas every cell shows what was typed, as left-aligned text with
   no number format, dates as serials. Excel also widens columns in
-  that mode, which zcel does not.
+  that mode, which axcel does not.
 - **S** ~~Remaining built-in number format ids (5-8, 41-44, 47 and the locale
   ids) and the `@` text format on read.~~ Done 2026-11-09. Every id up to
   81 was run through Excel 16.114 (US English) with the oracle and
-  `builtin_format` in `zcel_io/src/layout.rs` now maps what it showed:
+  `builtin_format` in `axcel_io/src/layout.rs` now maps what it showed:
   the currency and accounting ids, `mm:ss.0` (the core formats
   fractions of a second now), the locale-dependent ids 27-36, 50-58 and
   59-81 as the plain dates, times and numbers English Excel shows for
@@ -324,9 +324,9 @@ row heights, wrapping, hidden rows and columns, fonts and overflow as in Excel.
 ### M2. Keep everything: package fidelity
 
 Exit: load, save, load of any file in the corpus produces the same model, and
-a part-level diff of the two packages shows only the parts zcel edited.
+a part-level diff of the two packages shows only the parts axcel edited.
 
-- **L** ~~Package pass-through.~~ Done 2026-11-09. `zcel_io/src/package.rs`
+- **L** ~~Package pass-through.~~ Done 2026-11-09. `axcel_io/src/package.rs`
   takes the package rust_xlsxwriter still writes from scratch and merges it
   into the original: shared strings, styles and cell metadata are replaced;
   the workbook and each worksheet are merged element by element (the
@@ -356,7 +356,7 @@ a part-level diff of the two packages shows only the parts zcel edited.
   command, HYPERLINK function.~~ Done 2026-11-09. `Book` keeps a
   `Hyperlink` (a `LinkTarget::Url` outside the workbook or a
   `LinkTarget::Location` in it, plus a tooltip) per block of cells
-  (`zcel_core/src/book/links.rs`); blocks never overlap, move with rows
+  (`axcel_core/src/book/links.rs`); blocks never overlap, move with rows
   and columns, follow sheet renames and are undoable. `HYPERLINK(link,
   [friendly])` evaluates to its friendly name and `Book::link_target`
   reads the link off the formula. Files: `<hyperlinks>` and the sheet's
@@ -434,7 +434,7 @@ a part-level diff of the two packages shows only the parts zcel edited.
   data bars to their 2007 rule by id and reads x14-only rules (icon sets,
   rules with `xm:f` formulas and inline `x14:dxf` formats, so rules that
   refer to other sheets load). The writer emits the x14 form through the
-  writer's extension hooks. Rules of kinds zcel does not know are kept as
+  writer's extension hooks. Rules of kinds axcel does not know are kept as
   `Rule::Foreign` (2007) or `Rule::ForeignX14` with their format and
   written back as they were; the load report no longer counts them.
   Negative bars take the negative colour; the axis itself is not drawn
@@ -455,7 +455,7 @@ a part-level diff of the two packages shows only the parts zcel edited.
 - **S** ~~Defined names: keep `hidden` and `comment`, keep the `_xlnm` built-ins,
   keep external names as opaque strings.~~ Done 2026-11-09. `DefinedName`
   carries `hidden` and `comment`, read from the file and written back
-  through `package::with_name_details`; a definition zcel cannot parse
+  through `package::with_name_details`; a definition axcel cannot parse
   (another workbook, an unknown function) is kept by
   `Book::define_opaque_name` as text that stands for `#REF!` and is saved
   as it was; the `_xlnm` built-ins other than the filter range come
@@ -504,7 +504,7 @@ a part-level diff of the two packages shows only the parts zcel edited.
 
 ### M3. Feel native: editing and the app shell
 
-Exit: a user who knows Excel can do a day's work in zcel without reaching for
+Exit: a user who knows Excel can do a day's work in axcel without reaching for
 the menu bar for anything they would normally do with the keyboard, mouse or
 clipboard, on all three platforms.
 
@@ -513,8 +513,8 @@ clipboard, on all three platforms.
 - **M** ~~In-window menu bar for Linux and Windows. GPUI stores `set_menus` but
   never draws them there, so number formats, colours, merges, CF, validation,
   freeze panes and sort are unreachable on those platforms. Add `ctrl-q`.~~
-  Done 2026-11-09 (`zcel/src/workbook/menu.rs`). Off macOS (or with
-  `ZCEL_MENU_BAR` set, to see it there) a bar above the formula bar draws
+  Done 2026-11-09 (`axcel/src/workbook/menu.rs`). Off macOS (or with
+  `AXCEL_MENU_BAR` set, to see it there) a bar above the formula bar draws
   the same `Menu` definitions the system bar uses; a click opens a popup,
   sliding along the bar switches menus, submenus open on hover, items show
   their shortcuts, and Escape or a click elsewhere closes. No keyboard
@@ -528,7 +528,7 @@ clipboard, on all three platforms.
   keyboard. Format Cells… joins when its dialog lands.
 - **M** ~~A compact toolbar: font, size, bold/italic/underline, alignment, wrap,
   merge, number format, fill and font colour, borders, decimal buttons.~~
-  Done 2026-11-09 (`zcel/src/workbook/toolbar.rs`). Above the formula bar:
+  Done 2026-11-09 (`axcel/src/workbook/toolbar.rs`). Above the formula bar:
   font and size dropdowns, B/I/U/S, font and fill colour swatches,
   borders, alignment, wrap, Merge, a number format dropdown and the
   decimal buttons, each showing the active cell's state; dropdowns open
@@ -546,15 +546,15 @@ clipboard, on all three platforms.
 
 - **M** ~~Rich clipboard: write TSV, HTML and an internal format carrying inputs,
   styles, number formats, merges and validation; read HTML and the internal
-  format from other zcel windows. The internal clipboard drops styles today.~~
-  Done 2026-11-09 (`zcel/src/state/clipboard.rs`). A copy keeps inputs,
+  format from other axcel windows. The internal clipboard drops styles today.~~
+  Done 2026-11-09 (`axcel/src/state/clipboard.rs`). A copy keeps inputs,
   computed values, styles, number formats, column widths, merges and
   validation; pasting lays styles and formats down a run of alike cells at
   a time. The copy is shared with the app's other windows through a GPUI
   global, and its id rides on the system clipboard as metadata, so a paste
   in another window gets the whole copy as long as the clipboard still
   holds its text. Gaps: GPUI's clipboard carries text and images only, so
-  no HTML is written or read, and a second zcel process gets text only.
+  no HTML is written or read, and a second axcel process gets text only.
 - **M** ~~Paste Special: values, formulas, formats, transpose, skip blanks,
   add/subtract/multiply/divide, column widths.~~ Done 2026-11-09. Edit >
   Paste Special… (Cmd+Ctrl+V) opens a dialog with All, Formulas, Values,
@@ -565,7 +565,7 @@ clipboard, on all three platforms.
   are not transposed.
 - **M** ~~Cut should move references. Formulas elsewhere that pointed at the cut
   cells must follow them.~~ Done 2026-11-09.
-  `zcel_core::formula::move_references` rewrites every formula in the book
+  `axcel_core::formula::move_references` rewrites every formula in the book
   whose references lie wholly inside the cut range, across sheets with the
   right prefixes; a moved formula follows its moved neighbours and keeps
   naming its old sheet for cells that stayed. Formulas pointing at cells
@@ -579,7 +579,7 @@ clipboard, on all three platforms.
   toggle copy vs series; weekday and month-name series; custom lists.~~ Done
   2026-11-09. A double-click fills down as far as the data in the column
   beside the selection (left first, else right); Ctrl at press or release
-  copies instead of continuing the series. `zcel_core::fill` steps words
+  copies instead of continuing the series. `axcel_core::fill` steps words
   through lists (`Mon`, `January`, keeping the typed case, with the step
   between the first two), with the days and months built in and
   `GridState::set_custom_lists` for others; there is no UI to edit the
@@ -587,7 +587,7 @@ clipboard, on all three platforms.
 - **S** ~~Ctrl+Enter to fill the selection; Ctrl+; and Ctrl+Shift+; for date and
   time; Shift+Space and Ctrl+Space; Ctrl+End, Ctrl+Shift+Home/End,
   Shift+PageUp/Down; Ctrl+Shift+1..6 number formats; Ctrl+1 Format Cells.~~
-  Done 2026-11-09 (`zcel/src/state/shortcuts.rs`). Ctrl+Enter writes the
+  Done 2026-11-09 (`axcel/src/state/shortcuts.rs`). Ctrl+Enter writes the
   entry to every selected cell, shifting relative references from the
   active cell, and keeps the selection; Ctrl+; types today's date as
   `yyyy-mm-dd` and Ctrl+Shift+; the time as `h:mm AM/PM`, at the caret;
@@ -625,7 +625,7 @@ clipboard, on all three platforms.
   the cell and grows right and down past it; the formula bar grows to five
   lines and shows × and ✓ while editing. All text fields (name box, tab
   rename, find, link, note, validation and rule bars) share one
-  implementation in `zcel/src/workbook/text_input.rs`.
+  implementation in `axcel/src/workbook/text_input.rs`.
 - **M** ~~IME and dead-key input through GPUI's `InputHandler`. CJK input is
   likely broken today.~~ Done 2026-11-09. `Workbook` implements
   `EntityInputHandler` and registers it from the grid and from the focused
@@ -635,7 +635,7 @@ clipboard, on all three platforms.
   entry through the same path (the per-field key-down handlers are gone).
 - **M** ~~Colour-coded reference highlighting while editing a formula, and
   pointing at ranges on other sheets without committing the edit.~~ Done
-  2026-11-09. `zcel_core::formula::reference_spans` finds the references
+  2026-11-09. `axcel_core::formula::reference_spans` finds the references
   of the text typed so far (cut at the first fault); each is coloured in
   the cell and formula bar and outlined on its sheet in the same colour.
   A formula entry stays open when the sheet changes (tab click or
@@ -646,7 +646,7 @@ clipboard, on all three platforms.
   2026-11-09. Typing a name where a function may go lists the functions it
   starts under the cell; Up/Down move, Tab or a click takes one as
   `NAME(`. Inside a call a hint shows its signature with the current
-  argument bold (`signature` in `zcel_core/src/formula/editing.rs`, with
+  argument bold (`signature` in `axcel_core/src/formula/editing.rs`, with
   hand-written names for the common functions and `value1, …` for the
   rest).
 - **S** ~~F4 cycles absolute and relative references.~~ Done 2026-11-09:
@@ -664,7 +664,7 @@ clipboard, on all three platforms.
 - **M** ~~Format Cells dialog with a custom number format code field and a
   preview, full colour picker, per-side border styles and colours, vertical
   alignment, protection flags.~~ Done 2026-11-09
-  (`zcel/src/workbook/format_cells.rs`, Cmd/Ctrl+1, Format menu and the
+  (`axcel/src/workbook/format_cells.rs`, Cmd/Ctrl+1, Format menu and the
   cell menu). Tabs: Number (categories, a code field and a live sample
   from the active cell), Alignment (horizontal, vertical, indent, wrap,
   shrink), Font (family, size, style, underline, colour), Border (sides,
@@ -675,7 +675,7 @@ clipboard, on all three platforms.
   across the selection, as one undo step. No diagonal borders or fill
   patterns in the dialog yet.
 - **M** ~~Name Manager (list, edit, delete, scope) and a dropdown of names on the
-  name box.~~ Done 2026-11-09 (`zcel/src/workbook/names.rs`). Edit > Name
+  name box.~~ Done 2026-11-09 (`axcel/src/workbook/names.rs`). Edit > Name
   Manager… (Ctrl+F3) lists every visible name with what it refers to and
   its scope; New defines one for the selection, Edit changes name, scope
   (workbook or a sheet) or definition as one undo step, Delete removes it.
@@ -688,7 +688,7 @@ clipboard, on all three platforms.
   the column mostly holds) offers comparisons, Between, Top 10, Above and
   Below Average, Begins With, Ends With, Contains and the relative date
   periods, with a pane to type one or two conditions joined by And or Or;
-  Alt+Down on a heading opens the menu. Sort dialog done 2026-11-09 (`zcel/src/workbook/sort.rs`, Data > Sort…):
+  Alt+Down on a heading opens the menu. Sort dialog done 2026-11-09 (`axcel/src/workbook/sort.rs`, Data > Sort…):
   up to five levels, each a column by values or by one of the fill colours
   found in it, ascending or descending; "My data has headers" preset from
   the data's first row; case sensitive puts `a` before `A`. `SortKey` grew
@@ -726,8 +726,8 @@ clipboard, on all three platforms.
   exposes neither a proxy icon nor file-type filters for its open dialog,
   so those wait on GPUI.
 - **M** ~~Autosave to a recovery location and restore after a crash.~~ Done
-  2026-11-09 (`zcel/src/workbook/recovery.rs`). A window with unsaved
-  changes writes them every minute (`ZCEL_AUTOSAVE_SECS` overrides) to an
+  2026-11-09 (`axcel/src/workbook/recovery.rs`). A window with unsaved
+  changes writes them every minute (`AXCEL_AUTOSAVE_SECS` overrides) to an
   `.xlsx` copy under the configuration directory's `recovery` folder, with
   a sidecar naming the file; a save or a close removes the copy. Copies a
   crash left behind open at the next launch as unsaved changes to their
@@ -744,14 +744,14 @@ clipboard, on all three platforms.
   Tab Color submenu, each an undo step (`Book::duplicate_sheet` copies
   cells, formatting and settings).
 - **S** ~~Status bar Average, Min, Max, Numerical Count with a picker.~~ Done
-  2026-11-09 (`zcel/src/workbook/status.rs`). Average, Count and Sum show
+  2026-11-09 (`axcel/src/workbook/status.rs`). Average, Count and Sum show
   by default; a click on them opens a picker ticking any of Average,
   Count, Numerical Count, Min, Max and Sum (per window).
 - **M** ~~Dark mode following `window_appearance`, with theme tokens instead of
-  the hard-coded colours.~~ Done 2026-11-09. `zcel/src/workbook/theme.rs`
+  the hard-coded colours.~~ Done 2026-11-09. `axcel/src/workbook/theme.rs`
   holds a light and a dark `Theme` of named tokens; `colors::*` read the
   one set at the start of each frame from the window's appearance (or
-  `ZCEL_APPEARANCE=light|dark`), and the window redraws when the system
+  `AXCEL_APPEARANCE=light|dark`), and the window redraws when the system
   switches. The grid darkens too; cells keep the fills and font colours
   their file gives them, with automatic text picked dark or light to
   read on a fill.
@@ -791,7 +791,7 @@ lost; see M0):
   unreachable), and show CSE arrays as `{=...}` with fixed ranges. A plain
   (non-dynamic) formula calling an array function, such as `=SEQUENCE(3)`
   written without the dynamic marker, gives `#VALUE!` in Excel and spills
-  in zcel today.~~ Done 2026-11-09. `@x` parses to SINGLE and round-trips
+  in axcel today.~~ Done 2026-11-09. `@x` parses to SINGLE and round-trips
   as `_xlfn.SINGLE(x)`. A formula loaded without the dynamic marker is
   rewritten with `@` where Excel's own rules apply implicit intersection
   (`formula/legacy.rs`, checked case by case against Excel's `formula2`:
@@ -807,16 +807,16 @@ lost; see M0):
   round-trip without gaining `@`.
 - **S** ~~Read value metadata (`vm`, `xl/metadata.xml`, `richData`) so a
   cached `#VALUE!` standing in for `#SPILL!`, `#CALC!` or a newer error
-  shows as the error it is.~~ Done 2026-11-09 (`zcel_io/src/metadata.rs`):
+  shows as the error it is.~~ Done 2026-11-09 (`axcel_io/src/metadata.rs`):
   kept formulas and the cached-value comparison see the real error.
 - **L** ~~External workbook references kept as opaque text with cached values.~~
   Done 2026-11-09, further than kept text: `[1]Sheet1!A1` and
   `'[Budget.xlsx]Sheet1'!A1:B2` parse (`Expr::External`), the
   `externalLink*.xml` caches are read into `Book::external_books`, and
   formulas read the cached cells (`#REF!` for a book or sheet the file
-  could not refresh); files number the books and zcel shows their names.
+  could not refresh); files number the books and axcel shows their names.
   The link parts pass through a save; a reference to a book the file has
-  no link part for is written as typed and cannot be made from zcel yet.
+  no link part for is written as typed and cannot be made from axcel yet.
   `external.xlsx` (typed by Excel) checks it.
 - **L** ~~Tables and structured references `Table1[Col]`, `[@Col]`, including
   the table model, header row, totals row, banding and the `table*.xml` parts.~~
@@ -987,7 +987,7 @@ lost; see M0):
   periods measured by their own days on every basis, a whole extra
   period before a month-end first coupon, and #NUM! for a first coupon
   off maturity's schedule. `excel-oracle/bonds.xlsx` holds 1,928 results
-  Excel computed, and zcel matches all of them. Gap: ODDFYIELD for a
+  Excel computed, and axcel matches all of them. Gap: ODDFYIELD for a
   negative yield returns the exact root where Excel's iteration does not.
 - **M** ~~Engineering: DEC2BIN family, BIT*, DELTA, GESTEP, ERF, ERFC, CONVERT,
   COMPLEX and IM*.~~ Done 2026-11-09 (`eval/engineering.rs`): ERF to
@@ -1009,7 +1009,7 @@ lost; see M0):
   is the formula's own cell, where Excel means the last changed one.
   `functions6.xlsx` (60 formulas) checks the batch.
 
-**Number formats** (`zcel_core/src/format.rs`):
+**Number formats** (`axcel_core/src/format.rs`):
 
 - **M** ~~Fractions `# ?/?`, `# ??/16`.~~ Done 2026-11-09: denominators
   by placeholder count (the last continued-fraction convergent that
@@ -1049,7 +1049,7 @@ lost; see M0):
   Completion and argument hints show the localised names. Formulas >
   Formula Language chooses the language, which otherwise follows the
   system's (`settings.txt` in the config directory;
-  `ZCEL_FORMULA_LOCALE` overrides at startup, until a menu pick). Gaps:
+  `AXCEL_FORMULA_LOCALE` overrides at startup, until a menu pick). Gaps:
   function names in the other twelve languages stay English; dialogs (names, conditional formats,
   validation) take invariant formulas; plain numbers typed into cells
   keep a decimal point; error spellings and array separators outside
@@ -1064,7 +1064,7 @@ seconds, scrolls at the display refresh rate, and recalculates a single edit
 in under 16 ms, with benchmarks in CI guarding against regression.
 
 Met 2026-11-09, measured on the development Mac (Apple Silicon, 144 Hz
-display) with `just perf-check`, `just bench` and `ZCEL_FRAME_STATS=1`:
+display) with `just perf-check`, `just bench` and `AXCEL_FRAME_STATS=1`:
 
 | | before M5 | after |
 | --- | --- | --- |
@@ -1087,7 +1087,7 @@ and .xls and .ods still go through calamine's dense grid.
 - **S** ~~Criterion or divan benchmarks for load, save, full recalculation,
   single-edit recalculation, spill, lookup over 100k rows, and render-model
   construction; `just bench`; a regression check in CI.~~ Done 2026-11-09
-  with divan: `crates/zcel_io/benches/engine.rs` (the engine and the file
+  with divan: `crates/axcel_io/benches/engine.rs` (the engine and the file
   readers) and `grid.rs` (the app's `GridState`, compiled in by path since
   the app crate is a binary), both over the workbook the exit criterion
   names, built by `benches/workload.rs`. `just perf-check` runs
@@ -1102,7 +1102,7 @@ and .xls and .ods still go through calamine's dense grid.
 - **M** ~~Status bar aggregates computed incrementally or lazily rather than by
   scanning every occupied cell per frame.~~ Done 2026-11-09: the sums are
   worked out once per selection and state of the sheet
-  (`zcel/src/state/stats.rs`) instead of on every frame; a selection of
+  (`axcel/src/state/stats.rs`) instead of on every frame; a selection of
   more than 20,000 cells (whole columns, a long drag) is summed once it has
   stayed the same for 120 ms, so dragging never adds up a column per mouse
   move.
@@ -1129,8 +1129,8 @@ and .xls and .ods still go through calamine's dense grid.
   formatting cache) on every mouse move during a column resize.~~ Done
   2026-11-09: the steps of a drag bump a separate resize counter that only
   the wrapped-row fit looks at; the finished drag is the one change.
-  `ZCEL_FRAME_STATS=1` makes the app scroll a row per frame and print how
-  long frames take (`zcel/src/workbook/frames.rs`).
+  `AXCEL_FRAME_STATS=1` makes the app scroll a row per frame and print how
+  long frames take (`axcel/src/workbook/frames.rs`).
 - **S** ~~Fitting rows to wrapped text read every cell of the sheet and its
   style after every edit (found while measuring: 22 ms per edit on the
   million-cell workbook).~~ Done 2026-11-09: `Book::tall_style_ranges`
@@ -1182,7 +1182,7 @@ and .xls and .ods still go through calamine's dense grid.
   functions.
 - **M** Shared formula representation to cut per-cell `Expr` memory; share
   parsed defined names. Done 2026-11-09 as far as measuring pointed
-  (`cargo run --release -p zcel_io --example heap_probe` prints what a
+  (`cargo run --release -p axcel_io --example heap_probe` prints what a
   cell of each kind costs), short of sharing one tree between formulas:
   - a number format's parsed form is shared between its clones and each
     code is parsed once (a date cell: 743 to 123 bytes);
@@ -1204,9 +1204,9 @@ and .xls and .ods still go through calamine's dense grid.
 - **M** ~~Streaming xlsx read: parse the zip once (it is opened six times
   today), stream sheet XML rather than reading it into a `String`, and avoid
   calamine's dense bounding-box range for sparse sheets, which can allocate
-  billions of slots.~~ Done 2026-11-09. `zcel_io/src/archive.rs` reads
+  billions of slots.~~ Done 2026-11-09. `axcel_io/src/archive.rs` reads
   the file once and inflates each part at most once; every reader takes
-  that archive instead of a path. `cells.rs` is zcel's own streaming
+  that archive instead of a path. `cells.rs` is axcel's own streaming
   reader for .xlsx and .xlsm, following calamine's rules case by case
   (shared formulas, cells without `r`, inline and rich strings, dates by
   style) and going straight from XML events to the book through
@@ -1237,12 +1237,12 @@ and .xls and .ods still go through calamine's dense grid.
   results stored one by one in the batch's order, so the outcome does
   not depend on how the threads ran. A formula that turns out to read
   another of its batch (OFFSET, INDIRECT) runs again once that one is
-  stored. `ZCEL_CALC_THREADS=1` turns the threads off. Full
+  stored. `AXCEL_CALC_THREADS=1` turns the threads off. Full
   recalculation of the million-cell workbook went from 67 ms to 30 ms;
   what is left is building the order and the chains, which are serial.
 - **M** ~~Render path: cache shaped text per cell and revision; consider a
   canvas-style paint for the grid body instead of one element per cell.~~
-  Done 2026-11-09 with the canvas (`zcel/src/workbook/plain.rs`): a cell
+  Done 2026-11-09 with the canvas (`axcel/src/workbook/plain.rs`): a cell
   that is one line of text with nothing laid over it is painted straight
   onto a canvas under the rows, placed to the device pixel where its
   element drew it (screenshots of the two are identical), and a run of
@@ -1252,7 +1252,7 @@ and .xls and .ods still go through calamine's dense grid.
   million-cell workbook in a window filling a 1920 by 1080 screen (about
   830 cells) took 9.8 ms a frame with an element per cell, missing a
   144 Hz display's 6.9 ms, and holds 6.95 ms, every refresh, with the
-  canvas. Shaped text is not cached by zcel: GPUI's line cache already
+  canvas. Shaped text is not cached by axcel: GPUI's line cache already
   carries it from frame to frame.
 
 ### M6. Beyond the grid: tables, charts, print
@@ -1260,11 +1260,11 @@ and .xls and .ods still go through calamine's dense grid.
 Exit: a workbook with tables, charts, images and print settings round-trips
 unchanged, tables and charts render, and the user can print or export a PDF.
 
-Met on 2026-11-09: `zcel_io/tests/m6_exit.rs` holds the round trip
+Met on 2026-11-09: `axcel_io/tests/m6_exit.rs` holds the round trip
 (tables, charts, images, pivot tables and print settings come back
 unchanged, their parts byte for byte) and the PDF export of every
 sheet; tables and charts are drawn in the window and on the printed
-page; every corpus file saved through zcel opens in Excel 16.114
+page; every corpus file saved through axcel opens in Excel 16.114
 without repair. Not tried: the Print button reaching a real printer.
 The one item left open is the accessibility tree, which waits on GPUI.
 
@@ -1272,7 +1272,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   structured references (the parser half is in M4).~~ Done 2026-11-09.
   Drawing: the 60 built-in table styles (Light 1 to 21, Medium 1 to 28,
   Dark 1 to 11) are generated from ECMA-376's `presetTableStyles.xml`
-  into `zcel_core/src/book/table_presets.rs` by
+  into `axcel_core/src/book/table_presets.rs` by
   `tools/table_styles/generate.py` and resolved against the file's
   theme; a file's own table styles are read from `styles.xml`.
   `book/table_styles.rs` gives each cell its style's elements in
@@ -1298,9 +1298,9 @@ The one item left open is the accessibility tree, which waits on GPUI.
   column fills it; typing in a header cell renames the column and
   every formula that reads it; inserted and deleted columns join and
   leave the table; each command is one undo step. Files: table parts
-  are written from the book (`zcel_io/src/package/tables.rs`): an
+  are written from the book (`axcel_io/src/package/tables.rs`): an
   unchanged table keeps its part byte for byte, a changed one keeps
-  what zcel does not model in it (format ids, `xr:uid`s, query-table
+  what axcel does not model in it (format ids, `xr:uid`s, query-table
   attributes, extensions), a removed one loses its part,
   relationships and content type, a new one gets a fresh part, and
   tables follow row and column edits into the file. Excel opens the
@@ -1316,13 +1316,13 @@ The one item left open is the accessibility tree, which waits on GPUI.
   very large styled table was not measured.
 - **L** ~~Images in drawings: render anchored pictures, insert, move, resize.~~
   Done 2026-11-09. `Book` keeps each sheet's drawings back to front
-  (`zcel_core/src/book/drawings.rs`): an anchor (two cells, one cell or
+  (`axcel_core/src/book/drawings.rs`): an anchor (two cells, one cell or
   absolute, in EMU, with what it does when cells move), a name,
   alternative text and a kind, which is a picture holding its image
   bytes or, for charts, shapes and the rest, just what the element is.
   Anchors follow inserted and deleted rows and columns, a copied sheet
   takes its pictures along, and every change is undoable. Files:
-  `zcel_io/src/package/drawings.rs` reads each sheet's drawing part and
+  `axcel_io/src/package/drawings.rs` reads each sheet's drawing part and
   the images it embeds (one image part is held once), and each drawing
   keeps the anchor element it was read from, so a save writes untouched
   ones back byte for byte, rewrites only the corners of one that moved
@@ -1337,7 +1337,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   Delete removes it, a right-click offers Bring to Front, Send to Back
   and Delete; Edit > Picture… and dropping an image file on the window
   insert one at the active cell. PNG, JPEG, GIF, BMP, TIFF, WebP and SVG
-  are drawn; anything zcel keeps but cannot draw (EMF and WMF pictures,
+  are drawn; anything axcel keeps but cannot draw (EMF and WMF pictures,
   shapes, and charts until the next item) shows as a dashed outline with
   its name and can still be moved or deleted. Excel opens files with
   moved, deleted and inserted pictures without repair and keeps them
@@ -1347,13 +1347,13 @@ The one item left open is the accessibility tree, which waits on GPUI.
   its natural size, not the size it was shown at; charts and shapes
   cannot be copied; no cropping, rotation, effects or alternative-text editing; marker
   offsets are scaled to the cell, so a picture sized in pixels covers
-  fewer cells than in Excel where zcel's columns are wider; a copied
+  fewer cells than in Excel where axcel's columns are wider; a copied
   sheet leaves charts and shapes behind; linked (not embedded) pictures
   are reported, not shown.
 - **L** ~~Charts: render the common chart types (column, bar, line, pie,
   scatter, area) from `chart*.xml`; editing after rendering is stable.~~
   Done 2026-11-09. A drawing whose frame holds a chart is read into a
-  `Chart` (`zcel_core/src/chart.rs`, read by `zcel_io/src/charts.rs`):
+  `Chart` (`axcel_core/src/chart.rs`, read by `axcel_io/src/charts.rs`):
   its plots and their series (name, categories, values, colours, line
   width, markers, single-point fills), title, legend position and the
   two axes (title, limits, major unit, gridlines, number format,
@@ -1361,7 +1361,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   the series from the cells as they are now (ranges, unions and defined
   names; hidden rows and columns left out when the chart says so) and
   falls back on the values the file cached where a formula names
-  something zcel cannot read. `chart::layout` turns chart and data into
+  something axcel cannot read. `chart::layout` turns chart and data into
   plain marks (rectangles, lines, polygons, text) with no GPUI in it,
   so a printed page can draw the same thing: clustered, stacked and
   percent columns and bars, lines with markers and gaps, areas, pies
@@ -1372,7 +1372,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   moved, resized, reordered and deleted as a picture is. The ranges a
   chart reads follow inserted and deleted rows and columns and renamed
   sheets, with undo, and a save writes the moved ranges into the chart
-  part (every `c:f` in it, the ones zcel makes no use of included) and
+  part (every `c:f` in it, the ones axcel makes no use of included) and
   leaves an untouched part byte for byte. Checked against nine kinds of
   chart saved by Excel, and Excel opens the files with moved ranges
   without repair. Gaps: data labels, trendlines, error bars, secondary axes,
@@ -1408,7 +1408,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   ranges with the mouse. A new chart edited between two saves left its
   first part behind in the file; fixed 2026-11-14 (0.2-A).
 - **M** ~~Sparklines (x14).~~ Done 2026-11-09. `Book` keeps each sheet's
-  sparkline groups (`zcel_core/src/book/sparklines.rs`): kind (line,
+  sparkline groups (`axcel_core/src/book/sparklines.rs`): kind (line,
   column, win/loss), the eight colours with their theme and tint, line
   weight, which points are picked out (markers, high, low, first, last,
   negative), the axis line, hidden cells, right to left, what an empty
@@ -1418,7 +1418,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   the sheet's. Cells and ranges follow inserted and deleted rows and
   columns and renamed sheets, with undo. Files: the
   `x14:sparklineGroups` extension is read and now written by the book
-  (`zcel_io/src/package/sparklines.rs`), in a loaded file beside the
+  (`axcel_io/src/package/sparklines.rs`), in a loaded file beside the
   extensions it keeps and in a new one. In the window each sparkline is
   painted in its cell (a merged cell whole) from the numbers as they
   are, laid out again only when the book changes; Edit > Sparklines
@@ -1432,7 +1432,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   sheet they were copied from.
 - **L** ~~Pivot tables: preserve first (M2), then render the cached result,
   then refresh, then edit.~~ Done 2026-11-09 for the compact layout.
-  `Book` keeps each pivot table (`zcel_core/src/book/pivots.rs`): the
+  `Book` keeps each pivot table (`axcel_core/src/book/pivots.rs`): the
   cells it fills, where its records come from (a range, a defined name
   or a table), its fields with their items in the table's order and the
   hidden ones, which fields are rows, columns, filters and values (with
@@ -1456,14 +1456,14 @@ The one item left open is the accessibility tree, which waits on GPUI.
   new items after the ones the table had, the table growing and
   shrinking and refusing to grow over cells that hold something. On
   `corpus/pivot.xlsx`, a table Excel itself refreshed and saved, a
-  refresh in zcel gives Excel's cells exactly, and files zcel changed
+  refresh in axcel gives Excel's cells exactly, and files axcel changed
   (data edited and refreshed, rows and columns exchanged, a new table)
-  come back from Excel's own refresh with the cells zcel worked out.
-  Files (`zcel_io/src/package/pivots.rs`): an untouched table keeps its
-  parts byte for byte; one zcel refreshed or moved has its location
+  come back from Excel's own refresh with the cells axcel worked out.
+  Files (`axcel_io/src/package/pivots.rs`): an untouched table keeps its
+  parts byte for byte; one axcel refreshed or moved has its location
   and source rewritten in place and its cache marked `refreshOnLoad`,
   so Excel rebuilds its records rather than trust ones that are
-  behind; one whose fields were rearranged, or that was made in zcel,
+  behind; one whose fields were rearranged, or that was made in axcel,
   is written as a definition with just the layout, which Excel fills
   in on opening; a removed table loses its parts and a cache nothing
   else reads; a book never saved before gets them too. Excel opens
@@ -1483,7 +1483,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   item only in the file (the dialog places filter fields, it does not
   pick their item); no sorting or filtering of items from the table,
   no drill-down, no slicers or pivot charts; a rearranged table's definition loses what
-  zcel does not model in it (number formats per field, custom
+  axcel does not model in it (number formats per field, custom
   captions) until Excel rebuilds it; refreshing does not happen on its
   own when the data changes. Any step that writes into a pivot table's
   cells (typing, clearing, filling, pasting) is refused whole, at the
@@ -1505,14 +1505,14 @@ The one item left open is the accessibility tree, which waits on GPUI.
   refused a refresh; no per-field layout dialog.
 - **L** ~~Page setup dialog, print preview, print and PDF export with page
   breaks, headers and footers, print area and titles, scaling.~~ Done
-  2026-11-09. `zcel_core::print` holds each sheet's `PageSetup`: paper,
+  2026-11-09. `axcel_core::print` holds each sheet's `PageSetup`: paper,
   orientation, scale or fit to pages, margins, centring, gridlines,
   headings, page order, black and white, draft, how errors print,
   headers and footers (their `&L/&C/&R` strings with `&P &N &D &T &F &Z
   &A` and the bold, italic, underline, font, size and colour codes,
   first-page and even-page variants kept), print areas, title rows and
   columns and manual breaks; it follows inserted and deleted rows and
-  columns and is copied with the sheet. `zcel_io/src/print.rs` reads
+  columns and is copied with the sheet. `axcel_io/src/print.rs` reads
   and writes `printOptions`, `pageMargins`, `pageSetup`,
   `headerFooter`, the breaks, `fitToPage` and the `_xlnm.Print_Area`
   and `Print_Titles` names (which now follow sheet renames), keeping
@@ -1522,7 +1522,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   GPUI in them: pages of fills, lines and text in points, with fonts,
   alignment, wrap, shrink, text running over empty neighbours, merges,
   number formats as displayed, conditional formats, borders,
-  gridlines, headings, headers and footers. `zcel_io/src/pdf.rs` is a
+  gridlines, headings, headers and footers. `axcel_io/src/pdf.rs` is a
   PDF writer of our own that embeds TrueType subsets of the system's
   fonts with ToUnicode maps, so any script prints where an installed
   font covers it. In the window: File > Page Setup… (Page, Margins,
@@ -1533,7 +1533,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   command on Windows. Checked against Excel: `oracle pages` (new)
   reports Excel's breaks, and on eight test sheets (titles, scaled
   landscape, manual breaks, fit to pages, a print area with hidden
-  lines) every break matched once zcel measured as Excel for Mac does;
+  lines) every break matched once axcel measured as Excel for Mac does;
   Excel opens the saved files without repair and reads every setting
   back. Settled with Excel on the way: with no print area printing
   starts at A1; manual breaks are ignored only along an axis fitted to
@@ -1569,7 +1569,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   panes one above the other share columns; the pane last clicked is
   the active one, which the keyboard scrolls, and the wheel scrolls
   the pane under the pointer. Freeze Panes on a split view freezes at
-  the bars. `zcel/src/state/split.rs` leaves the rest of the state as
+  the bars. `axcel/src/state/split.rs` leaves the rest of the state as
   it was: entering a pane files away the scroll of the one left and
   takes up the new pane's origin and viewport, and the window
   (`workbook/split.rs`) draws each pane as a whole grid clipped to its
@@ -1579,7 +1579,7 @@ The one item left open is the accessibility tree, which waits on GPUI.
   and `ySplit` in twentieths of a point, `topLeftCell`, `activePane`
   and a selection per pane); the bars land after the same rows and
   columns as in Excel, which opens the saved files without repair and
-  reports the split where zcel put it. Windows: Window > New Window
+  reports the split where axcel put it. Windows: Window > New Window
   opens another window on the same book with its own sheet,
   selection, scroll, split and zoom; an edit, an undo or a save in one
   shows in the others at once; titles read `name:1`, `name:2`; closing
@@ -1594,21 +1594,21 @@ The one item left open is the accessibility tree, which waits on GPUI.
   dragging a drawing past a split bar was not checked; with two
   windows open a reload after an outside change replaces the book in
   both. Settled with Excel: a split stays where it is when rows or
-  columns are inserted, so zcel leaves it too, and undo has no panes
+  columns are inserted, so axcel leaves it too, and undo has no panes
   to put back. Quit with several windows on an unsaved book was run on
   screen and fixed: it asks once, Cancel keeps every window, and Quit
   now runs deferred so the key window is not skipped.
 - **M** ~~Rich text runs in cells (read, render, write; editing later).~~
-  Done 2026-11-09. `zcel_core::rich` has `RichText` (runs, with
+  Done 2026-11-09. `axcel_core::rich` has `RichText` (runs, with
   phonetic guides kept as raw XML) and `RunFont` (font name, size,
   bold, italic, single and double underline with the accounting kinds
   kept as written, strike, colour by theme and tint or by rgb,
-  superscript and subscript; what zcel does not model in a run's
+  superscript and subscript; what axcel does not model in a run's
   properties is kept as written). Cells hold `Content::Rich`, undo
   uses `CellInput::Rich`, and `Book::rich_text` reads them. Shared and
   inline strings are read with their runs, and written by replacing a
   placeholder `<si>` with the runs in Excel's `rPr` order
-  (`zcel_io/src/rich.rs`); Excel's runs come back byte for byte. The
+  (`axcel_io/src/rich.rs`); Excel's runs come back byte for byte. The
   grid draws each run in its own font, size and colour on one
   baseline, raised and lowered runs smaller (`workbook/rich.rs`);
   wrapped cells are one paragraph of styled runs; print layout,
@@ -1623,14 +1623,14 @@ The one item left open is the accessibility tree, which waits on GPUI.
   in Excel for want of a fixture.
 - **M** ~~Sheet and workbook protection enforced in the UI; encrypted files
   rejected with a clear message.~~ Done 2026-11-09. Model
-  (`zcel_core/src/book/protection.rs`): `SheetProtection` with every
+  (`axcel_core/src/book/protection.rs`): `SheetProtection` with every
   allowed-action flag and a password, `ProtectedRange` for the ranges
   users may edit, `WorkbookProtection` for structure and windows, and
   `PasswordHash` for the legacy 16-bit hash and the salted, spun
   SHA-512/384/256 and MD5 ones (new passwords get SHA-512 with 100,000
   spins). `sheetProtection`, `protectedRanges` and `workbookProtection`
   are read and written by the book with hashes kept as written
-  (`zcel_io/src/protection.rs`). Enforcement goes through one choke
+  (`axcel_io/src/protection.rs`). Enforcement goes through one choke
   point, `GridState::push_change` (`state/protection.rs`): a step is
   put back at once and refused, with a message in the status bar,
   when on a protected sheet it writes a locked cell, formats, merges,
@@ -1645,11 +1645,11 @@ The one item left open is the accessibility tree, which waits on GPUI.
   clicks and arrows. Commands in the Sheet menu: Protect Sheet…
   (password typed twice, the allowances as checkboxes), Unprotect
   Sheet…, Protect Workbook…, Unprotect Workbook…. Checked with Excel:
-  zcel verifies Excel's SHA-512 hashes, Excel accepts the hash zcel
+  axcel verifies Excel's SHA-512 hashes, Excel accepts the hash axcel
   writes (a wrong password leaves the sheet protected, the right one
   unprotects it), and the 16-bit hash matches openpyxl's. Encrypted
   files: an OLE file holding `EncryptedPackage` is refused as a
-  password-protected workbook zcel cannot open yet, apart from an
+  password-protected workbook axcel cannot open yet, apart from an
   `.xls` under an `.xlsx` name and from a damaged file; the fixture
   was encrypted with msoffcrypto-tool and Excel asks for its password.
   Gaps: ranges with a password of their own cannot be unlocked (they
@@ -1679,14 +1679,14 @@ The one item left open is the accessibility tree, which waits on GPUI.
 ### M7. Ship it: packaging, releases, documentation
 
 Exit: a user on macOS, Linux or Windows can download a signed build, double-
-click an `.xlsx` to open it in zcel, and read what zcel does and does not
+click an `.xlsx` to open it in axcel, and read what axcel does and does not
 support.
 
 - **M** ~~macOS `.app` bundle with Info.plist, icon, file type associations and
   `on_open_urls`;~~ Done 2026-11-10: `just bundle` (`tools/bundle/macos.sh`,
-  stock macOS tools only) builds `target/release/bundle/zcel.app`, optionally
-  a zip or dmg, signed ad-hoc unless `ZCEL_CODESIGN_IDENTITY` names an
-  identity. Bundle id `org.zcel.zcel`; document types at rank Alternate,
+  stock macOS tools only) builds `target/release/bundle/axcel.app`, optionally
+  a zip or dmg, signed ad-hoc unless `AXCEL_CODESIGN_IDENTITY` names an
+  identity. Bundle id `io.github.rahadulx1.axcel`; document types at rank Alternate,
   Editor for xlsx, xlsm, csv and tsv, Viewer for xls, xlsb and ods. Files a
   launch is asked to open now replace the empty Untitled window. The icon is
   a placeholder drawn by `tools/bundle/make_icon.py`. Gaps: Finder's Open
@@ -1695,32 +1695,32 @@ support.
 - **M** ~~Linux: `.desktop` file, icon, MIME association, AppImage or Flatpak,
   and a Nix package derivation (the `shell.nix` is a dev shell only).~~ Done
   2026-11-13: `just appimage` (`tools/bundle/linux.sh`) builds
-  `zcel-<version>-linux-x86_64.AppImage`; the release tarball gains an
-  `install.sh` that puts zcel, its desktop entry, hicolor icons and
+  `axcel-<version>-linux-x86_64.AppImage`; the release tarball gains an
+  `install.sh` that puts axcel, its desktop entry, hicolor icons and
   AppStream metadata under `~/.local` or any `--prefix` (`--uninstall`
-  removes them), listing zcel under "Open With" for every format it reads
+  removes them), listing axcel under "Open With" for every format it reads
   without becoming the default; `nix/package.nix` (through `default.nix`)
   installs the same files, laid out by `tools/bundle/linux_share.sh` for
-  all three. Windows carry the app id `org.zcel.zcel` so Wayland and X11
+  all three. Windows carry the app id `io.github.rahadulx1.axcel` so Wayland and X11
   match them to the desktop entry. The release workflow builds the
   AppImage next to the tarball, and a path-filtered Nix workflow runs
   `nix-build`. Tested on a minimal Ubuntu 24.04, which needs
   `libxkbcommon-x11-0` at run time (now in the README). Gaps: no Flatpak,
   no aarch64 build, and the AppImage is unsigned.
 - **M** ~~Windows: icon and resources, an installer (MSI or Inno).~~ Done
-  2026-11-12: `crates/zcel/build.rs` embeds `assets/icon/zcel.ico` (made
+  2026-11-12: `crates/axcel/build.rs` embeds `assets/icon/axcel.ico` (made
   from the placeholder PNG by `tools/bundle/make_ico.py`) and version
-  information in `zcel.exe` through `winresource`. `just installer`
-  (`tools/bundle/windows.sh`, `tools/bundle/zcel.iss`) builds
-  `zcel-<version>-windows-x86_64-setup.exe` with Inno Setup. It installs
+  information in `axcel.exe` through `winresource`. `just installer`
+  (`tools/bundle/windows.sh`, `tools/bundle/axcel.iss`) builds
+  `axcel-<version>-windows-x86_64-setup.exe` with Inno Setup. It installs
   per-user by default (an all-users install is offered), adds a Start menu
-  entry and an optional desktop icon, and registers a `zcel.Workbook`
-  ProgID listed under each format's `OpenWithProgids`, so zcel appears in
+  entry and an optional desktop icon, and registers a `axcel.Workbook`
+  ProgID listed under each format's `OpenWithProgids`, so axcel appears in
   "Open with" without becoming the default, matching the macOS rank
   Alternate. Uninstalling removes all of it. The release workflow attaches
   the installer next to the zip. Tested by hand on Windows 11: silent
   install, open through the association, uninstall. Gaps: every file
-  opens its own zcel process (no single-instance hand-off), no arm64
+  opens its own axcel process (no single-instance hand-off), no arm64
   build, and no MSI for managed deployment.
   **M** SmartScreen signing when a certificate exists.
 - **M** ~~Release workflow: tag-driven builds for all three platforms with
@@ -1728,7 +1728,7 @@ support.
   a CHANGELOG, a semver policy.~~ Done 2026-11-10: a custom workflow
   (`.github/workflows/release.yml`; cargo-dist would have duplicated the
   bundle script). A `vX.Y.Z` tag must match the workspace version; it
-  builds a universal macOS `zcel.app` (zip and dmg, via the new
+  builds a universal macOS `axcel.app` (zip and dmg, via the new
   `macos.sh --universal`, which joins both slices with lipo), a Linux
   x86_64 tarball on ubuntu-22.04 for an older glibc and a Windows x86_64
   zip (`tools/release/archive.sh`, `just archive`), then publishes a
@@ -1815,7 +1815,7 @@ principles: fidelity before features, Excel as the oracle. The entries
 above keep the history; the items here say what to do next and point back
 at the entry they come from. Drafted 2026-11-14.
 
-Exit for 0.2: every part zcel writes has been opened by Excel without
+Exit for 0.2: every part axcel writes has been opened by Excel without
 repair, no edit or copy silently drops content, and the 0.2-A and 0.2-B
 items are done. 0.2-C, 0.2-D and 0.2-E may slip to 0.3 without blocking the
 release.
@@ -1823,7 +1823,7 @@ release.
 ### 0.2-A. Trust what 0.1 writes
 
 Exit: each writer added during 0.1 has been checked by `tools/oracle`
-against Excel for Mac and Excel for Windows, and nothing zcel does loses
+against Excel for Mac and Excel for Windows, and nothing axcel does loses
 content that was in the file or on the sheet.
 
 Status 2026-11-14: Excel 365 for Windows (build 20527) opens all 26
@@ -1854,7 +1854,7 @@ with PR #6; the entries below that said otherwise were out of date.
   notes it owned; it now keeps the one `<legacyDrawingHF>` names
   (`package.rs`, `merge_sheet_rels`). Excel made `header-picture.xlsx`
   (a header picture beside a note); with the note changed or deleted,
-  Excel opens zcel's save cleanly and still shows the picture.
+  Excel opens axcel's save cleanly and still shows the picture.
   `header_pictures_outlive_the_notes_beside_them` and
   `header_pictures_survive_a_change_to_the_notes` keep it so.
 - **M** ~~Check the pivot layout grids against Excel (M6).~~ Done before
@@ -1874,7 +1874,7 @@ with PR #6; the entries below that said otherwise were out of date.
   Excel (`package/drawings.rs`, `Sources`). A deleted sheet's drawing and
   charts now leave the file with it (`package::drawing_parts`). Excel
   made `sheet-copy.xlsx` (two charts, one also reading another sheet, a
-  shape, a picture and sparklines); Excel opens zcel's copies (copied,
+  shape, a picture and sparklines); Excel opens axcel's copies (copied,
   copied twice, copied with the original deleted, saved twice) without
   repair and shows each copy's charts and shapes reading the copy.
   `a_copied_sheet_takes_its_charts_shapes_and_pictures_along` keeps it
@@ -1893,7 +1893,7 @@ with PR #6; the entries below that said otherwise were out of date.
   Formulas, Formats and Validation bring neither. A copied thread is a
   new thread with fresh ids. A cut moves them, and ranges anywhere
   reading cut cells follow; cut onto another sheet, Excel leaves the
-  sparklines where they were, reading the moved cells, and so does zcel.
+  sparklines where they were, reading the moved cells, and so does axcel.
   Fills (Ctrl+D/R and the handle) add sparklines to the source's group
   and leave notes where they are. Sorting moves notes with their rows;
   sparklines stay put and read the same cells, as in Excel. Insert and
@@ -1904,7 +1904,7 @@ with PR #6; the entries below that said otherwise were out of date.
   `fills_carry_sparklines_into_their_group_and_leave_notes_as_excel_does`
   and `notes_move_with_their_rows_and_sparklines_stay_as_in_excel` keep it
   so, through a save and a load. Left: Excel refuses to paste sparklines
-  transposed, where zcel pastes the cells and notes without them; a copy
+  transposed, where axcel pastes the cells and notes without them; a copy
   from another window brings notes but not sparklines.
 - **S** ~~Changing a chart's kind drops data labels, trendlines, error bars
   and secondary axes from the plot area (M6).~~ Done 2026-11-14. The
@@ -1915,19 +1915,19 @@ with PR #6; the entries below that said otherwise were out of date.
   the kind (`Chart.ChartType`) of the same chart: label positions the
   kind does not allow go, error bars along x go from all but scatter,
   `errDir` is named for all but bars, and a pie keeps only the labels.
-  Excel moves a secondary series onto the primary axis; zcel keeps a
+  Excel moves a secondary series onto the primary axis; axcel keeps a
   second plot of the new kind on the secondary axes instead (Excel's own
   combination charts do the same), so nothing is lost but on a pie.
   Edit Chart warns before a kind drops something (`Chart::type_warning`),
   and trying a kind in the dialog no longer loses anything unless OK is
   pressed. Excel made `chart-extras.xlsx` (a column chart with labels, a
   linear trendline, error bars read from cells, and a line on a secondary
-  axis); zcel's saves of it as each of the six kinds open cleanly in
+  axis); axcel's saves of it as each of the six kinds open cleanly in
   Excel 365 for Windows, which reports the labels, trendline, error bars
   and secondary axis on each (none of the last three on the pie)
   (`a_new_kind_keeps_labels_trendlines_error_bars_and_the_secondary_axis`,
   and two tests in `chart_parts.rs`). A kind change still rewrites the
-  primary axes from what zcel models, losing their formatting and an
+  primary axes from what axcel models, losing their formatting and an
   axis title read from a cell, and drops point formatting (`dPt`).
 - **S** ~~Compare what Convert to Range writes for structured references
   with Excel's (M6, tables).~~ Done 2026-11-14. Excel made
@@ -1937,12 +1937,12 @@ with PR #6; the entries below that said otherwise were out of date.
   differences, both fixed (`table_edit.rs`, `plan_unlist`): Excel names
   the table's sheet in every reference it writes, even on that sheet
   (`Data!$B2*Data!$C2`), and it rewrites defined names (`TotalQty` from
-  `Sales[Qty]` to `Data!$B$2:$B$5`), which zcel left reading a table that
+  `Sales[Qty]` to `Data!$B$2:$B$5`), which axcel left reading a table that
   was gone. Convert to Range now does both, and undoes them in one step.
   A legacy `INDEX` over a table column also read back with an `@` that
   Excel does not show (`formula/legacy.rs`). Excel refuses structured
   references in conditional formats and validation, so those read the
-  table through a name, which is rewritten. Excel opens zcel's
+  table through a name, which is rewritten. Excel opens axcel's
   converted file cleanly, with the same formulas and names as its own.
   `converting_to_a_range_writes_what_excel_writes` compares every formula
   and name. A name reading this row of a table (`Sales[@Qty]`) is left
@@ -1953,10 +1953,10 @@ with PR #6; the entries below that said otherwise were out of date.
   (`Range.Phonetics` is null), so `make-excel-files.ps1` has Excel write
   the cells, puts guides into its shared strings the way Excel writes
   them, and has Excel open and save the result as `phonetic.xlsx`: Excel
-  keeps them. zcel's save of it, with and without the source file, opens
-  cleanly in Excel, and Excel's own save of zcel's file still has every
+  keeps them. axcel's save of it, with and without the source file, opens
+  cleanly in Excel, and Excel's own save of axcel's file still has every
   guide, with its type and alignment. Fixed: the sheet's `<phoneticPr>`,
-  carried over from the source, named a font that zcel's stylesheet does
+  carried over from the source, named a font that axcel's stylesheet does
   not have; it now names the first, as the strings' guides do
   (`package.rs`). `phonetic_guides_survive_a_save` keeps it so. Gaps: the
   guides' own font (Excel's 6-point one) becomes the workbook's first,
@@ -1965,7 +1965,7 @@ with PR #6; the entries below that said otherwise were out of date.
   `.forgejo/workflows/excel-oracle.yml` runs
   `tools/oracle/windows/resave-check.ps1` on the w11 runner nightly, by
   hand, and on pull requests labelled `excel-oracle`: it resaves the
-  corpus and the excel-oracle files through zcel, runs
+  corpus and the excel-oracle files through axcel, runs
   `write_files_for_excel`, and opens all 75 results in Excel 365 for
   Windows, failing on a repair, an open error or a dialog and keeping the
   files that failed. The runner can drive Excel: the scheduled task starts
@@ -2004,14 +2004,14 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   lowest free `idx`, comes last and has its siblings' look in its own
   accent; a picked colour is a solid `srgbClr` (an accent a `schemeClr`);
   a line's colour and width go to its `ln`; bounds are `max`/`min` in
-  `scaling`, the format a `numFmt` with `sourceLinked="0"`. zcel does
+  `scaling`, the format a `numFmt` with `sourceLinked="0"`. axcel does
   the same. Excel made `chart-edited.xlsx` from `charts-src.xlsx` with
-  the same edits; zcel's edits of `charts-src.xlsx` read back as Excel's
+  the same edits; axcel's edits of `charts-src.xlsx` read back as Excel's
   do, with Excel's `idx`, `order` and colours in the parts. That save
-  (`chart-edits-as-excel.xlsx`), and a chart of zcel's given the same
+  (`chart-edits-as-excel.xlsx`), and a chart of axcel's given the same
   kinds of edit written whole and patched into an earlier save, open
   cleanly in Excel 365 for Windows, which reports the series, colours,
-  widths, markers, axis titles, bounds, unit and format zcel set
+  widths, markers, axis titles, bounds, unit and format axcel set
   (`chart_edits_match_excel`;
   `series_colours_and_axes_edited_in_place_and_saved_again_unchanged`;
   `series_are_added_and_removed_as_in_excel`,
@@ -2046,7 +2046,7 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   and trendlines, as Excel's do, and plots on the secondary axes get a
   scale of their own, labelled on the far side. Excel made
   `chart-draw.xlsx` (`make-chart-draw.ps1`: ten charts, and LINEST over
-  their data on a Fit sheet); zcel's fits match LINEST to six figures,
+  their data on a Fit sheet); axcel's fits match LINEST to six figures,
   its trendline labels read as Excel's own (`Trendline.DataLabel.Text`),
   and its drawing of each chart was set beside Excel's
   (`Chart.Export`): label places, error-bar reach and both axes' scales
@@ -2057,7 +2057,7 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   their slices; leader lines, label fonts and fills, labels and
   trendline labels placed by hand, error bars on percent-stacked plots
   and a secondary category axis are not drawn. Excel steps an
-  automatic axis by the chart's height (often by 5 where zcel steps by
+  automatic axis by the chart's height (often by 5 where axcel steps by
   10), which is older than this item.
 - **M** ~~Tables (M6): showing a header or totals row moves cells down, as
   in Excel, rather than being refused; pasting under a table grows it; Tab
@@ -2082,19 +2082,19 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   sparklines move by a cut and paste. The table's corner has a resize
   handle; with a totals row, the row moves to the new end, as Excel's
   Resize does. Each is one undo step (`state/tables.rs`). Excel made
-  `table-rows-src.xlsx` and its four edits; zcel's edits of it give the
+  `table-rows-src.xlsx` and its four edits; axcel's edits of it give the
   same cells, formulas, values, tables, names, rules and validation
   (`table_rows_move_the_cells_below_as_excel_moves_them`, with
   `showing_the_totals_row_moves_the_cells_under_it_down_as_in_excel`,
   `showing_the_header_row_moves_the_table_down_when_the_row_above_is_taken`,
   `pasting_under_a_table_grows_it`, `tab_from_the_last_cell_adds_a_row`,
   `the_resize_handle_resizes_the_table_in_one_step` and the tests in
-  `insert_cells.rs`), and Excel opens zcel's saves of the four edits and a
+  `insert_cells.rs`), and Excel opens axcel's saves of the four edits and a
   resize cleanly (`write_table_files_for_excel`, now run by
   `resave-check.ps1`). Left: Excel's paste replaces the conditional
-  formats where it lands, zcel's keeps them; Excel unmerges a merged cell
+  formats where it lands, axcel's keeps them; Excel unmerges a merged cell
   across the columns when the header row moves the table (with alerts
-  off), zcel refuses. (Charts, hyperlinks, split validation and Insert
+  off), axcel refuses. (Charts, hyperlinks, split validation and Insert
   and Delete Cells from the menu followed in 0.3-A.)
 - **M** ~~Notes and threaded comments (M2): multi-line editing in the bar,
   editing any of your own replies, writing mentions, keeping note boxes
@@ -2106,12 +2106,12 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   through the others you wrote, the card marking the one being edited;
   Excel writes no mark of an edit (a reply edited through its object
   model keeps its `id` and `dT`, and `CT_ThreadedComment` has no such
-  attribute), so zcel writes none either. Typing `@` in a comment offers
+  attribute), so axcel writes none either. Typing `@` in a comment offers
   the workbook's people by name or word; Tab or a click takes one, and the
   posted comment has a `<mention>` (UTF-16 `startIndex` and `length`) for
   each `@Name` picked, naming a `PeoplePicker` person as Excel does:
-  Excel resaving zcel's file rewrote a mention of a local person to a
-  new `PeoplePicker` one, and keeps zcel's now unchanged. Mentions are
+  Excel resaving axcel's file rewrote a mention of a local person to a
+  new `PeoplePicker` one, and keeps axcel's now unchanged. Mentions are
   modelled (`CommentMeta::mentions`) and follow their names when a
   comment is edited, instead of being dropped. A note keeps its VML
   anchor and `x:Visible` (`NoteBox`): its box is drawn across the cells
@@ -2132,7 +2132,7 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   `a_mention_is_offered_while_typed_and_written_when_posted`,
   `any_of_your_own_replies_can_be_edited`,
   `a_placed_note_box_is_drawn_where_the_file_put_it_and_kept`). Left:
-  boxes cannot be moved or resized in zcel, and the VML `style` beside
+  boxes cannot be moved or resized in axcel, and the VML `style` beside
   the anchor still gives the default place (Excel ignores it); only
   people already in the workbook can be mentioned; Excel's "Edited"
   label was not checked in its window, only what the file holds; Excel
@@ -2175,10 +2175,10 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   `ranges_move_with_lines_as_excels_do`,
   `a_password_unlocks_every_range_it_opens_until_protected_again`,
   `excels_range_passwords_are_read_and_open_their_ranges`). The range
-  moves were read from Excel through COM. zcel's
+  moves were read from Excel through COM. axcel's
   `protection-moved.xlsx` (Excel's ranges moved two rows down, one
   rewritten under the legacy hash) opens cleanly in Excel 365, which
-  asks for and takes both passwords where zcel moved the ranges. Left:
+  asks for and takes both passwords where axcel moved the ranges. Left:
   no Allow Edit Ranges dialog; the mouse can drag a selection over
   locked cells where only unlocked ones may be selected; Page Up, Page
   Down and Ctrl+End do nothing there; Format Cells can still flip the
@@ -2208,7 +2208,7 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   a filter set to an item, and four tables whose fields Field Settings
   set one by one), and `pivot_layouts_match_excel` refreshes all 28 and
   compares every cell, the filters above them, and what each line and
-  column is. What zcel writes for each is what Excel wrote: the fields
+  column is. What axcel writes for each is what Excel wrote: the fields
   on each axis, `dataOnRows`, `dataPosition`, the `rowItems` and
   `colItems` with their `i` for the value field, each field's attributes
   (`showAll` among them) and the filter's `pageField item` with the
@@ -2217,11 +2217,11 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   item is written into the file's own definition when it alone changed,
   and its value is added to the cache's shared items when the cache
   lacks it. Excel 365 for Windows opens without repair the eleven files
-  of the new kinds zcel writes (values down the rows and across the top
+  of the new kinds axcel writes (values down the rows and across the top
   written afresh, three column fields, filters set and cleared in
-  Excel's definition and in a table made in zcel, fields laid out from
+  Excel's definition and in a table made in axcel, fields laid out from
   Field Settings), and once it has refreshed them on opening shows the
-  grids zcel worked out, line for line (`dump-content.ps1` now prints
+  grids axcel worked out, line for line (`dump-content.ps1` now prints
   pivot tables). Tests:
   `values_down_the_rows_are_a_level_with_totals_for_each`,
   `values_across_the_top_go_under_or_over_the_column_fields`,
@@ -2248,16 +2248,16 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   without, each value has a slot of its own, a point in the middle of it
   (Excel's line never ran edge to edge), columns seven tenths of a slot.
   First and last stay the first and last values right to left, as in
-  Excel, where zcel had swapped them. The date range now follows row,
+  Excel, where axcel had swapped them. The date range now follows row,
   column, cut and sheet name edits. Excel made `sparkline-dates.xlsx`;
   its pictures of those cells (`Range.CopyPicture`) placed every column
-  and line end within 1.5 pixels of zcel's layout
+  and line end within 1.5 pixels of axcel's layout
   (`sparklines_are_spaced_by_date_as_excel_spaces_them`,
-  `a_date_axis_spaces_points_by_date_as_excel_does`). Excel opens zcel's
+  `a_date_axis_spaces_points_by_date_as_excel_does`). Excel opens axcel's
   `sparkline-options*.xlsx` cleanly and `dump-content.ps1` (now listing
-  sparkline groups) reads back every option zcel set. That check found
-  that Excel ignored every sparkline zcel had ever written: Excel matches
-  the extension's `uri` letter for letter, and zcel wrote `4FD2` for
+  sparkline groups) reads back every option axcel set. That check found
+  that Excel ignored every sparkline axcel had ever written: Excel matches
+  the extension's `uri` letter for letter, and axcel wrote `4FD2` for
   Excel's `4fd2`. Left: a style gallery, Group and Ungroup, editing a
   group's ranges and cells, theme colours in the palette.
 - **S** ~~AutoFilter conditions set from the menu, not only lists (M2).~~
@@ -2268,7 +2268,7 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   a typed number as the number, as Excel writes them), Next and Last
   Quarter, Next Year and Excel's All Dates in the Period (each quarter
   and month), in a list that scrolls. Excel made `filters.xlsx`, 26
-  sheets each filtered by one condition through its automation; zcel
+  sheets each filtered by one condition through its automation; axcel
   filtering them again hid other rows than Excel on several, all fixed:
   a number condition no longer matches text (text "10" passes `<>10`,
   fails `>=1`), a text condition or wildcard no longer matches a number,
@@ -2282,15 +2282,15 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   `<filterColumn>` Excel wrote, byte for byte
   (`autofilter_conditions_hide_the_rows_excel_hides_and_are_written_as_excel_writes_them`,
   `numbers_meet_numbers_and_text_meets_text_as_in_excel`,
-  `periods_run_as_excel_writes_them`); Excel opens zcel's
+  `periods_run_as_excel_writes_them`); Excel opens axcel's
   `filters-new.xlsx` cleanly and `dump-content.ps1` (now listing filter
-  conditions) reads back each operator and criterion zcel set. Left: a
+  conditions) reads back each operator and criterion axcel set. Left: a
   Custom Filter dialog, colour and icon filters from the menu, and the
   relative periods checked against the rows Excel hides (their dates
   move with today).
 - **S** ~~Rich text (M6): runs in wrapped cells change size, super and
   subscripts are raised, a larger run makes the row taller.~~ Done
-  2026-11-15. Wrapped rich text is broken into lines by zcel
+  2026-11-15. Wrapped rich text is broken into lines by axcel
   (`workbook/rich.rs`, `lay_out`) rather than by GPUI's paragraph, whose
   runs cannot change size: each run is measured in its own size, a word
   across runs (`H2O`) stays whole, and each line is as tall as its
@@ -2306,17 +2306,17 @@ the common cases, and the gaps left are listed in `docs/limitations.md`.
   with GPUI's line spacing, wider than it was measured, so its first
   line was cut off. Both now follow Excel. Excel made `rich-runs.xlsx`
   and fitted its rows (`Rows.AutoFit`, read back as `RowHeight`): runs
-  of 16, 18 and 20 points, scripts at 11 and 18, and wrapped runs. zcel
+  of 16, 18 and 20 points, scripts at 11 and 18, and wrapped runs. axcel
   showing it on the same screen, measured from a screenshot, fitted 27,
   17.5, 17.5, 24.5, 22, 60, 69.5, 72 and 32.5 points where Excel fitted
   26, 16.5, 16.5, 23.5, 21, 58, 67, 69.5 and 32
   (`one_line_rows_grow_with_their_runs_as_excels_do`,
   `a_larger_run_makes_its_line_taller_and_takes_more_room`,
   `scripts_are_smaller_and_their_line_a_little_taller`,
-  `rich_text_with_larger_or_raised_runs_fits_its_row`). Left: zcel's
+  `rich_text_with_larger_or_raised_runs_fits_its_row`). Left: axcel's
   lines run about 4% taller than Excel's, wrapped runs break where
-  zcel's fonts end a line, and Excel's AutoFit sometimes counts a line
-  more than it draws, which zcel does not copy.
+  axcel's fonts end a line, and Excel's AutoFit sometimes counts a line
+  more than it draws, which axcel does not copy.
 
 ### 0.2-C. Engine and performance
 
@@ -2342,7 +2342,7 @@ would do.
   again), sorting, line edits (rewritten formulas share again), undo and
   sheet renames keep copies sharing; typing over one copy leaves the rest.
   Saving writes a run of copies down a column as Excel's `t="shared"`
-  formula (`zcel_io/src/shared_formulas.rs`), except one naming a sheet:
+  formula (`axcel_io/src/shared_formulas.rs`), except one naming a sheet:
   Excel 365 refuses to open a file whose shared formula reads another sheet
   or names its own (the open check caught it). Bytes per formula in a filled
   column of 100,000, counted by allocator (the target was at most 200):
@@ -2365,7 +2365,7 @@ would do.
   (filled columns with a row inserted and a copy retyped) and the re-saved
   corpus, whose `functions6.xlsx` holds Excel's shared formulas, without
   repair, and reads back the formulas written shared over whole columns and
-  rows, mixed references, text and volatile functions as zcel wrote them.
+  rows, mixed references, text and volatile functions as axcel wrote them.
   Known gaps: formulas using defined names, LET or LAMBDA, table references
   or runs of sheets do not share; a copy's tree is made afresh each time it
   is evaluated and its text each time it is asked for (Find in formulas,
@@ -2395,7 +2395,7 @@ would do.
   asked 43 more formulas (`groupby.xlsx`, now 84, 0 mismatches): 21
   of numeric functions and LAMBDAs over values with empty cells, one
   group all empty, already matched; headers did not. Detected
-  headers are never shown (zcel showed them for several fields); several
+  headers are never shown (axcel showed them for several fields); several
   column fields' names share one cell, joined by ", "; the names go over
   the first group's first value column, past totals put first; and made
   up names are "Column Field n", not "Col Field n". Left: each call
@@ -2476,7 +2476,7 @@ would do.
   - `tools/oracle/windows/formula-local.ps1` has a localised Excel write
     every function and the cases in `formula-local-cases.txt` through
     `Formula2Local`, and the ignored test `matches_a_localised_excel`
-    compares zcel with its output. Run here on the English Excel 365
+    compares axcel with its output. Run here on the English Excel 365
     (build 20527) it passes; this machine has no German or French
     language pack (Office UI, help and editing languages are en-US only),
     so the German and French check is still to be run where one is
@@ -2488,7 +2488,7 @@ would do.
     English names as Excel does; all are in Formulas > Formula Language
     and the system-language detection. What was done now:
     - Turkish, the one language whose Excel localises function names
-      that zcel lacked, is added (`FormulaLocale::TrTr`, `tr-TR`, menu
+      that axcel lacked, is added (`FormulaLocale::TrTr`, `tr-TR`, menu
       and detection): 409 names from LibreOffice's translations and all
       472 of Microsoft's Turkish articles, Microsoft's taken where they
       differ (`KAÇINCI`, `FİLTRE`, `YADA` for OR, `S_SAYI_ÜRET`; Turkish
@@ -2504,7 +2504,7 @@ would do.
       functions have Czech names instead of 115.
     - German, French, Spanish, Italian, Dutch and both Portuguese:
       Microsoft's ERROR.TYPE and spill articles were read; the error
-      values zcel had match them, and `#SPILL!` and `#GETTING_DATA` (and
+      values axcel had match them, and `#SPILL!` and `#GETTING_DATA` (and
       Dutch `#CALC!`) are now localised; Brazil has its own table
       (`#DESPEJAR!`, `#GETTING_DATA` in English).
     - `tools/formula_names/generate.py` writes
@@ -2536,7 +2536,7 @@ would do.
     Excel itself: Excel's `FormulaLocal` gives only the installed
     language, and this Excel has English alone. Microsoft's articles on
     array constants were read in every language: their two-dimensional
-    examples agree with zcel's separators for French, Spanish, Dutch,
+    examples agree with axcel's separators for French, Spanish, Dutch,
     both Portuguese, Swedish, Danish, Finnish, Polish, Czech and
     Hungarian, show English ones in German, Japanese and Chinese, and
     differ for Italian and Norwegian (`.` between rows) and Russian (`;`
@@ -2551,34 +2551,34 @@ would do.
   the rest of Microsoft's Swedish, Danish, Norwegian and Finnish
   reference, and all of it for the function names of the first seven
   languages; the array separators of Italian, Norwegian and Russian,
-  where Microsoft's examples and zcel disagree.
+  where Microsoft's examples and axcel disagree.
 
 ### 0.2-D. Platform and distribution
 
-Exit: the same build behaves the same way on every platform zcel ships
+Exit: the same build behaves the same way on every platform axcel ships
 for, and the release workflow builds every target without a hand step.
 
 - **M** ~~Windows single-instance hand-off (M7): a second launch passes its
-  files to the running zcel instead of starting a process of its own.~~
-  Done 2026-11-15 (`crates/zcel/src/single_instance.rs`). The first zcel
+  files to the running axcel instead of starting a process of its own.~~
+  Done 2026-11-15 (`crates/axcel/src/single_instance.rs`). The first axcel
   of a user's Windows session creates a named pipe as its only first
   instance, named after the user's SID, the session and whether it runs
   elevated, with a DACL that lets only that user open it; a later launch
   makes its arguments absolute against its own working directory, sends
-  them down the pipe, lets the running zcel take the foreground and exits
-  once it has an answer. The running zcel opens
+  them down the pipe, lets the running axcel take the foreground and exits
+  once it has an answer. The running axcel opens
   them as launch files: the first in an untouched Untitled window if it
   has one, the rest in new windows, the last brought to the front. Files
   sent while it is still starting count as its own launch files. A launch
   with no files brings forward an untouched window or opens a new one,
-  like starting zcel. The pipe goes with its process, so a crashed zcel
-  leaves nothing stale; a running zcel that does not answer within ten
+  like starting axcel. The pipe goes with its process, so a crashed axcel
+  leaves nothing stale; a running axcel that does not answer within ten
   seconds leaves the launch to open its files itself.
   Before sending, a launch reads the user of the pipe's owning process
   from its token and sends nothing unless it is its own user, so a pipe
   another user took first under the name gets no paths and the launch
-  runs a zcel of its own. Elevated and ordinary zcels keep apart.
-  `ZCEL_SINGLE_INSTANCE=0` opts a process out. Gaps: the refusal of
+  runs a axcel of its own. Elevated and ordinary axcels keep apart.
+  `AXCEL_SINGLE_INSTANCE=0` opts a process out. Gaps: the refusal of
   another user's pipe is not yet tried with a second account; another
   process of the same user (a sandboxed one included) could still take
   the name first and receive the paths; files still open one window
@@ -2589,9 +2589,9 @@ for, and the release workflow builds every target without a hand step.
   Update 2026-11-15: the release workflow cross-compiles both, as matrix
   entries allowed to fail. Linux aarch64 builds on homelab in the Ubuntu
   22.04 image against arm64 packages from ports.ubuntu.com with
-  gcc-aarch64-linux-gnu, and ships `zcel-<version>-linux-aarch64.tar.gz`
+  gcc-aarch64-linux-gnu, and ships `axcel-<version>-linux-aarch64.tar.gz`
   only (no AppImage). Windows arm64 builds on w11 and ships the zip and
-  `zcel-<version>-windows-aarch64-setup.exe` (`windows.sh --target`; the
+  `axcel-<version>-windows-aarch64-setup.exe` (`windows.sh --target`; the
   installer script takes `arm64`, and compiles for both architectures).
   Each checks its binary's machine type. Left: w11 lacks the MSVC ARM64
   build tools and clang (ring builds for aarch64-pc-windows-msvc with
@@ -2601,11 +2601,11 @@ for, and the release workflow builds every target without a hand step.
 - **S** ~~A coverage threshold in CI (M7).~~ Done 2026-11-15. The
   coverage job runs the tests once (`cargo llvm-cov --no-report`), keeps
   the lcov file and the workspace summary as before, then fails when line
-  coverage of `zcel_core` and `zcel_io` is under 93%; measured locally on
+  coverage of `axcel_core` and `axcel_io` is under 93%; measured locally on
   Windows it was 93.73% of 61,069 lines (regions 92.50%, functions
   94.87%). The job moved from the homelab, which runs one job at a time,
   to the w11 runner, the platform the number was measured on. Raise the
-  threshold as coverage grows. Gaps: the app crate `zcel` is left out,
+  threshold as coverage grows. Gaps: the app crate `axcel` is left out,
   since on Windows its code does not appear in the report although its
   tests run (cause not found); the threshold counts lines only; the job
   has not run on the w11 runner yet.
@@ -2625,10 +2625,10 @@ for, and the release workflow builds every target without a hand step.
 - **M** ~~Function descriptions and categories in `docs/functions.md` and the
   argument tooltip, generated from the dispatch table (M7).~~ Done
   2026-11-15. One table, `FUNCTIONS` in
-  `zcel_core/src/formula/catalog.rs`, gives each of the 479 functions its
+  `axcel_core/src/formula/catalog.rs`, gives each of the 479 functions its
   Excel category (Excel's Insert Function groups, the older names under
   Compatibility), its arguments as Excel names them and a one-line
-  description written for zcel; the completion list, the argument hint
+  description written for axcel; the completion list, the argument hint
   and `docs/functions.md` (now grouped by category, `just docs`) all read
   it, replacing the hand list and the hint's `match`. Tests fail when a
   name in the dispatch table (`arity`) is missing from it, when an entry
@@ -2636,7 +2636,7 @@ for, and the release workflow builds every target without a hand step.
   The hint shows the description under the signature, also when function
   names are localised (it looks the function up by its English name).
   Writing the table found DELTA refusing its optional second argument
-  (fixed) and IF's hint marking `value_if_true` optional although zcel
+  (fixed) and IF's hint marking `value_if_true` optional although axcel
   requires it (the hint now shows it required). Gaps: descriptions are English in every formula language;
   the completion list does not show them; 23 functions (ROUND, TRIMMEAN,
   NORM.S.DIST, POISSON.DIST, CHISQ.TEST and kin) accept one argument more
@@ -2754,7 +2754,7 @@ and dialogs; Linux through AT-SPI is checked where the adapter allows.
   focused element follows the arrows (A1, A2, A3, C3, E3, E2) and
   steps over merged cells; `SetFocus` on E5 and
   `SelectionItemPattern.Select` (AccessKit sends Click) on C3 move the
-  active cell there; with `ZCEL_FORMULA_LOCALE=de-DE` A11's
+  active cell there; with `AXCEL_FORMULA_LOCALE=de-DE` A11's
   FullDescription is `=SUMME(1;2;3)`. Tests:
   `the_grid_holds_a_header_row_then_a_row_per_sheet_row_with_its_header_and_cells`,
   `a_row_spans_from_its_header_to_its_last_cell`,
@@ -2820,7 +2820,7 @@ and dialogs; Linux through AT-SPI is checked where the adapter allows.
   window reads as the MenuBar, Toolbar, the two Edits, the DataGrid and
   the Tab list; typing `=1+2` moves the focus to Formula Bar with that
   value, Enter gives it back to the cell; F5 focuses Name Box; F10
-  focuses the zcel title, Right File, Down opens the File menu with New
+  focuses the axcel title, Right File, Down opens the File menu with New
   focused; every menu opens through Expand; Format Cells, Name Manager,
   Page Setup, Paste Special, Data Validation, Protect Sheet and
   Workbook, Calculation Options, Allow Edit Ranges and Create Table open
@@ -2957,7 +2957,7 @@ and dialogs; Linux through AT-SPI is checked where the adapter allows.
     open, so the real keyboard cannot reach the workbook then, but keys
     posted to the workbook's window still do (typed text went into the
     cell), and the dialog is opened from another thread a moment after
-    it is asked for. zcel now draws its questions itself on Windows and
+    it is asked for. axcel now draws its questions itself on Windows and
     Linux (`workbook/prompt.rs`, through GPUI's `set_prompt_builder`):
     an alert dialog in the window that takes the keyboard at once, with
     real buttons (Invoke), Tab, Shift+Tab and the arrows between them,
@@ -2971,7 +2971,7 @@ and dialogs; Linux through AT-SPI is checked where the adapter allows.
     empty on a plain cell). Toggling Bold through UIA's Toggle changes
     its ToggleState and raises the property-changed event. Nothing to
     fix in either.
-  - The window's root: zcel cannot set its role. GPUI makes the root
+  - The window's root: axcel cannot set its role. GPUI makes the root
     node itself; see "Waiting on others".
   Tests: the ten in `dialog_keys.rs`;
   `tab_goes_round_every_control_of_a_dialog_and_shift_tab_back`,
@@ -3021,7 +3021,7 @@ and dialogs; Linux through AT-SPI is checked where the adapter allows.
   Excel's stored form (`[$€-407]`, `[$£-809]`, `[$¥-804]`, `[$€-2] `,
   `[$€-1]`), with each symbol's negatives and accounting code, and
   Excel's 18 Date and 9 Time types with `[$-409]…;@`, `[$-F800]` and
-  `[$-F400]`. `zcel_core::canonical_format` spells a code one way (tags
+  `[$-F400]`. `axcel_core::canonical_format` spells a code one way (tags
   by id, needless backslashes dropped) so a file's code or a dialog's
   `[$€-de-DE]` opens on its category; built-in date and time codes open
   on the type that shows alike. The formatter was compared with Excel's
@@ -3032,13 +3032,13 @@ and dialogs; Linux through AT-SPI is checked where the adapter allows.
   a format's text section is not applied to text, and the system date
   and time are always English (United States). Not checked against
   Excel: which category Excel opens for quoted-literal codes
-  (`"€"#,##0.00`, which zcel wrote before and now opens as Custom) and
-  for the Scientific code with no decimals (zcel writes `0E+00`; one
+  (`"€"#,##0.00`, which axcel wrote before and now opens as Custom) and
+  for the Scientific code with no decimals (axcel writes `0E+00`; one
   dump of Excel's showed `0.E+00`). Decisions someone might reverse: the
   Symbol list has ten of Excel's some 300 symbols; access keys stay
   underlined in dialogs (as with Windows' "Underline access keys" on)
   rather than only after Alt; the Font page is not virtualised: with
-  `ZCEL_FRAME_STATS=1` and Format Cells open, building the dialog took
+  `AXCEL_FRAME_STATS=1` and Format Cells open, building the dialog took
   0.09 ms on the Number page and 0.78 ms on the Font page (about 600
   fonts) in the optimised build, 0.25 ms and 2.0 ms in the debug build,
   and the frames were some 4 ms (optimised) and 5 to 8 ms (debug)
@@ -3059,7 +3059,7 @@ and dialogs; Linux through AT-SPI is checked where the adapter allows.
   Left: listening. Ten minutes with Narrator on Windows (Ctrl+Win+Enter
   starts it), then the same with VoiceOver on a Mac (Cmd+F5), noting any
   step that is silent or wrong:
-  1. Start zcel. Press Right, then Down. Heard: "B1", then "B2", each
+  1. Start axcel. Press Right, then Down. Heard: "B1", then "B2", each
      with "selected" and no value.
   2. Type `=1+2`, Enter, Up. Heard: "B2", "3". Listen for whether the
      formula `=1+2` is spoken too (it is the cell's description; Narrator
@@ -3097,7 +3097,7 @@ oracle. Each item says where its gap was recorded.
 ### 0.3-A. Stop the remaining data loss
 
 Exit: no entry in `docs/limitations.md` is marked "Data-loss risk" for
-something zcel does (as opposed to a format that cannot hold it).
+something axcel does (as opposed to a format that cannot hold it).
 
 - **M** ~~Hyperlinks move with their cells when sorted, and are copied,
   cut, filled and moved by Insert and Delete Cells with them (M2,
@@ -3127,7 +3127,7 @@ something zcel does (as opposed to a format that cannot hold it).
   filling, cutting, inserting and deleting cells, clearing and filling a
   series over it, `links-edited.xlsx`;
   `links_follow_their_cells_through_what_excel_did_to_them` does the same
-  in zcel and finds every link on the cells Excel put it on.
+  in axcel and finds every link on the cells Excel put it on.
   `copies_bring_links_cut_to_the_cells_and_replace_those_they_land_on_whole`,
   `a_cut_moves_only_the_links_wholly_inside_it_as_excel_does`,
   `inserting_and_deleting_cells_moves_the_links_in_their_lanes`,
@@ -3136,12 +3136,12 @@ something zcel does (as opposed to a format that cannot hold it).
   `a_cut_drag_and_insert_or_delete_cells_move_hyperlinks_with_their_cells`,
   `fills_carry_hyperlinks_over_those_there_as_excel_does` and
   `delete_takes_links_and_a_protected_sheet_lets_links_go_but_pastes_none`
-  keep it so, through a save and a load; Excel opens zcel's
+  keep it so, through a save and a load; Excel opens axcel's
   `links-moved.xlsx` without repair. Left: Excel lets links overlap,
   keeping a link that a cut, sort or Insert Cells leaves under one moved
-  onto part of it; zcel's never overlap, so the moved link takes those
+  onto part of it; axcel's never overlap, so the moved link takes those
   cells. Pasting cells whose link reaches into where they are pasted
-  loses the link in Excel (it goes before it is copied); zcel pastes it.
+  loses the link in Excel (it goes before it is copied); axcel pastes it.
   Text pasted from another program leaves the cells' links, unchecked
   against Excel.
 - **M** ~~Chart ranges follow cells moved by cut and paste, dragging and
@@ -3155,9 +3155,9 @@ something zcel does (as opposed to a format that cannot hold it).
   over in part stays. Insert and Delete Cells grow, shrink and move a
   range wholly in the moving columns (or rows), as they do formulas, and
   a range all deleted is `Data!#REF!`; Excel keeps the sheet there, for
-  deleted rows too, where zcel wrote `#REF!`. A deleted sheet's ranges
+  deleted rows too, where axcel wrote `#REF!`. A deleted sheet's ranges
   are a bare `#REF!`. Beside a lost range Excel caches `#REF!` for a
-  name or title and the single number 1 for values. zcel does each:
+  name or title and the single number 1 for values. axcel does each:
   `Book::move_chart_ranges` (`formula::move_series_references`) from a
   paste of cut cells, which a drag is; `Book::shift_cells_in_charts`
   (`formula::adjust_series_references`) from Insert and Delete Cells and
@@ -3169,17 +3169,17 @@ something zcel does (as opposed to a format that cannot hold it).
   `chart-ranges-src.xlsx` (two charts on two sheets) and six edits of it
   (`tools/oracle/windows/make-chart-ranges.ps1`);
   `charts_follow_moved_and_lost_cells_as_in_excel` makes the same edits
-  in zcel and finds the same formulas and caches in the parts, and Excel
-  opens zcel's seven files (`write_files_for_excel`) without repair.
+  in axcel and finds the same formulas and caches in the parts, and Excel
+  opens axcel's seven files (`write_files_for_excel`) without repair.
   `chart_ranges_follow_cut_cells_as_in_excel`,
   `chart_ranges_follow_inserted_and_deleted_cells_as_in_excel`,
   `a_deleted_sheets_chart_ranges_become_ref_errors_and_come_back_with_it`
   and `charts_follow_cells_cut_dragged_and_shifted_and_undo_with_them`
   keep the rest so. Left: Excel moves lost categories (and, when every
   range of a series is lost, its name) out of the series into a `c15`
-  extension and numbers the points; zcel leaves them in the series. Excel
+  extension and numbers the points; axcel leaves them in the series. Excel
   leaves the caches of a chart on a sheet not shown stale when its cells
-  are lost; zcel writes what Excel writes once it draws it. Caches of an
+  are lost; axcel writes what Excel writes once it draws it. Caches of an
   unchanged range still go stale when its cells are edited. Cell formulas
   still drop the sheet from `Data!#REF!` when whole rows or columns are
   deleted (Delete Cells now keeps it), and do not become `#REF!` where a
@@ -3206,32 +3206,32 @@ something zcel does (as opposed to a format that cannot hold it).
   Format Cells count from its size, and print headings use it. Excel
   made `default-font-{arial,aptos,meiryo}.xlsx` (Normal style Arial 10,
   Aptos Narrow 11, Meiryo 11, via `Styles("Normal").Font`, with
-  `make-default-fonts.ps1`); zcel's saves of each, into Excel's file and
+  `make-default-fonts.ps1`); axcel's saves of each, into Excel's file and
   written afresh, open cleanly and Excel reads back the same Normal font,
-  cell fonts (bold, Calibri 11 and 14-point cells, and a cell zcel made
+  cell fonts (bold, Calibri 11 and 14-point cells, and a cell axcel made
   bold) and standard row height. Tests: `the_default_font_is_read_as_excel_wrote_it`,
   `the_default_font_survives_a_save`, `a_new_book_keeps_calibri_11`,
   `rows_nobody_resized_take_the_default_fonts_height`,
   `cells_print_in_the_books_default_font`,
   `cells_without_a_font_of_their_own_draw_in_the_books_default`,
   `font_sizes_step_from_the_books_default_font`. Left: the default font
-  cannot be changed in zcel (no Style dialog); the app's column widths
+  cannot be changed in axcel (no Style dialog); the app's column widths
   in pixels still assume Calibri's 7-pixel digit, so Meiryo's wider
   columns show narrower than in Excel; a font written afresh loses
   Meiryo's `charset` and the theme `scheme`; CSV, ODS, XLS and XLSB books
   are read as Calibri 11; copying cells between books with different
   defaults does not carry the font over; the default row height is
-  written in whole pixels (12.5 as 12.75, which zcel then reads back);
+  written in whole pixels (12.5 as 12.75, which axcel then reads back);
   the grid was checked by unit tests of the font it picks, not by eye.
 - **M** ~~Kept formulas: rewrite references inside kept text on sheet
   renames, inserted and deleted lines, cut and paste and the fill handle
   (M0, limitations "kept formulas").~~ Done 2026-11-15. What is still kept
   was found first: the corpus has no kept formulas now, and of the forms
-  tried, zcel's parser still rejects range chains (`SUM(A2:B3:C4)`, `A2:B3
+  tried, axcel's parser still rejects range chains (`SUM(A2:B3:C4)`, `A2:B3
   B2:D2`), a range with a sheet prefix on both ends (Excel saves
   `Other!A2:'Other'!B3`), another workbook's whole columns
   (`[1]Sheet1!$A:$C`), tables and sheets the book lacks, and calls with an
-  argument count zcel's table refuses; unknown functions (`FOO(A1)`) parse.
+  argument count axcel's table refuses; unknown functions (`FOO(A1)`) parse.
   Excel for Windows was asked what it does to those (COM, scripts kept out
   of the repo): typed in, then a row and a column inserted, a sheet
   renamed and deleted, the cells copied, filled and cut, and rows deleted.
@@ -3260,7 +3260,7 @@ something zcel does (as opposed to a format that cannot hold it).
   keep it so. Left: sorting moves a kept formula without shifting it; a
   reference to deleted rows or columns drops its sheet prefix (`#REF!` for
   Excel's `Data!#REF!`; Delete Cells keeps it), and one moved by a cut onto its own sheet drops a prefix
-  naming that sheet, as for formulas zcel parses; 3-D references
+  naming that sheet, as for formulas axcel parses; 3-D references
   (`Sheet1:Sheet3!A1`) in kept text do not follow lines inserted in a
   sheet of the span; text after an unclosed string or bracket is left
   alone.
@@ -3291,13 +3291,13 @@ something zcel does (as opposed to a format that cannot hold it).
   item names, then moved its fields and laid it out tabular, filtered it
   on Units and put Units down the rows (`make-excel-files.ps1`:
   `pivot-captions`, `pivot-captions-moved`, `pivot-filter-number`,
-  `pivot-units-rows`). zcel arranging the same tables writes what Excel
+  `pivot-units-rows`). axcel arranging the same tables writes what Excel
   wrote, part for part (fields, items, lines, columns, filters, value
   fields, layout attributes, the cache's fields and its records), and
   reopened shows Excel's grid, number formats included, without a
   refresh
   (`rearranged_tables_are_saved_with_their_formats_captions_and_items_as_excel_saves_them`);
-  every one of the 32 tables Excel made, refreshed by zcel and saved into
+  every one of the 32 tables Excel made, refreshed by axcel and saved into
   its own definition or written afresh, has the `rowItems` and
   `colItems` Excel wrote, and written afresh its fields and value fields
   too (`a_refreshed_tables_lines_and_fields_are_saved_as_excel_wrote_them`,
@@ -3306,13 +3306,13 @@ something zcel does (as opposed to a format that cannot hold it).
   Windows opens without repair all 20 pivot files `write_files_for_excel`
   writes, the new `pivot-captions-moved`, `pivot-filter-number` and
   `pivot-units-rows` among them, and shows in them, line for line and
-  format for format, the grids zcel worked out (Excel refreshes them on
+  format for format, the grids axcel worked out (Excel refreshes them on
   opening, as the cache asks, so its grid before a refresh was not
   seen).
   Left (in `docs/limitations.md`): formatting Excel applied to parts of a
   rearranged table (`formats`, `conditionalFormats`, `chartFormats`) is
-  still dropped; zcel shows the default grand total and label captions
-  where the file has its own; a table made in zcel lists items in the
+  still dropped; axcel shows the default grand total and label captions
+  where the file has its own; a table made in axcel lists items in the
   data's order where Excel sorts them.
   Update 2026-11-15: the formatting and the captions done. Excel 365 for
   Windows was asked what becomes of each area reference as fields move
@@ -3334,7 +3334,7 @@ something zcel does (as opposed to a format that cannot hold it).
   it goes first or to the filters. Excel then puts each conditional
   format's rule (`pivot="1"`, the priority the table names it by) over
   the cells its areas select, none for a field in the filters or a
-  hidden item (a `conditionalFormatting` without `sqref`). zcel does
+  hidden item (a `conditionalFormatting` without `sqref`). axcel does
   each: `PivotTable::formats` holds them (`book/pivot_formats.rs`) with
   their areas' items by name, `Book::arrange_pivot` keeps and drops them
   as Excel does, and a refresh lays each format's look on the cells
@@ -3346,14 +3346,14 @@ something zcel does (as opposed to a format that cannot hold it).
   refresh. A save writes the file's own elements with their items and
   value fields renamed by where the written fields list them, buttons
   moved, priorities those the rules are written with, and marks the rules
-  `pivot="1"`: zcel used to drop that mark, so a saved book whose table
+  `pivot="1"`: axcel used to drop that mark, so a saved book whose table
   had conditional formats did not open in Excel, untouched or not.
   `grandTotalCaption`, `rowHeaderCaption` and `colHeaderCaption` are read
   (`PivotTable::grand_total_caption` and the others) and shown in place
   of "Grand Total", "Row Labels" and "Column Labels". `make-pivot-formats.ps1`
   had Excel format the corpus table three ways and make 18 moves of them
   (`formatted-pivot*.xlsx`);
-  zcel making the same moves writes Excel's formats, conditional formats,
+  axcel making the same moves writes Excel's formats, conditional formats,
   rules (ranges included) and chart formats, part for part
   (`formats_stay_and_go_with_their_fields_as_excel_keeps_them`), and
   gives every cell of every table the bold, italic, font colour and fill
@@ -3362,7 +3362,7 @@ something zcel does (as opposed to a format that cannot hold it).
   `an_untouched_tables_conditional_formats_stay_its_own` and
   `undoing_a_refresh_puts_the_formats_back`). Excel 365 for Windows opens
   without repair the eight new `pivot-formats*` files
-  `write_files_for_excel` writes. Left: zcel cannot add or change a
+  `write_files_for_excel` writes. Left: axcel cannot add or change a
   pivot format; a refresh does not draw formats on a filter's cells or
   their number formats (Excel does when it refreshes); the grand total
   caption with several value fields was not checked against Excel.
@@ -3384,7 +3384,7 @@ something zcel does (as opposed to a format that cannot hold it).
   all of a rule's cells in the lanes keeps it as it was when two parts
   would be left, the cells moving in taking its place; editable ranges are
   split instead. Merged cells in the lanes move, grow and shrink; one
-  across their edge makes Excel offer to unmerge it, and zcel refuses. A
+  across their edge makes Excel offer to unmerge it, and axcel refuses. A
   deletion inside a table takes in its columns (Shift Up) or rows (Shift
   Left) and deletes table rows or columns, Shift Right inside one adds
   columns named `Column1` on, and a band across a table's end or taking
@@ -3403,12 +3403,12 @@ something zcel does (as opposed to a format that cannot hold it).
   anything else can use `ShiftCells::moved_cell`, `moved_area` and
   `moved_formula`. `make-insert-cells.ps1` had Excel make
   `insert-cells-src.xlsx` and its four edits, and a table source and three
-  edits; zcel's edits give the same cells, formulas, values, rules,
+  edits; axcel's edits give the same cells, formulas, values, rules,
   validation, editable ranges, merged cells, tables and names
   (`inserting_and_deleting_cells_moves_what_follows_them_as_excel_does`,
   with `inserting_and_deleting_cells_undoes_and_redoes_as_one_step`,
   `cells_moving_part_of_a_table_or_merged_cell_or_on_a_protected_sheet_are_refused`
-  and the tests in `insert_cells.rs`), and Excel opens zcel's saves of all
+  and the tests in `insert_cells.rs`), and Excel opens axcel's saves of all
   seven cleanly (`write_insert_cells_files_for_excel`, run by
   `resave-check.ps1`). Validation over several ranges is now read and
   written relative to its cells' top-left corner, as Excel writes it.
@@ -3427,13 +3427,13 @@ something zcel does (as opposed to a format that cannot hold it).
   original drawing is now read as loosely as Excel reads it
   (`vml::read`): an end tag closes whatever was opened since the element
   it names, and a stray end tag is passed over, so each shape is found
-  and kept byte for byte, with zcel's notes written after them as
+  and kept byte for byte, with axcel's notes written after them as
   before; the notes' boxes are read the same way. A drawing that cannot
   be read even so (a shape never closed, no root, not UTF-8) is no longer
   replaced: the save fails with a message naming the sheet and the file
   is left as it was. Excel 365 made a sheet with a note, a checkbox, a
   two-line button, a list box and a label; with its `<br />` turned to
-  `<br>`, zcel's save with a note added opens in Excel without repair
+  `<br>`, axcel's save with a note added opens in Excel without repair
   with all four controls and both notes. Tests:
   `form_controls_survive_notes_edits_in_vml_excel_writes_loosely`,
   `changed_notes_refuse_to_replace_a_drawing_that_cannot_be_read`,
@@ -3455,7 +3455,7 @@ something zcel does (as opposed to a format that cannot hold it).
   option of the three kinds) and `cf-bars.xlsx` (bars over negative and
   positive numbers with every axis, lengths, ends and direction). Excel
   2010's bars write `autoMin`/`autoMax` for Automatic and `min`/`max` for
-  lowest and highest, which zcel had merged: `ThresholdKind` gains
+  lowest and highest, which axcel had merged: `ThresholdKind` gains
   `AutoMin` and `AutoMax` (zero or the lowest/highest number), and
   `DataBar` its `direction` (`BarDirection`); lengths are written each
   where it is not 10 or 90, and left out of the 2007 part at 0 and 100, as
@@ -3468,7 +3468,7 @@ something zcel does (as opposed to a format that cannot hold it).
   nothing is below zero); in the middle each half is a whole bar scaled to
   the farther end; otherwise bars grow from the left from the shortest
   length to the longest. Negative bars take their colour with no axis too
-  (zcel did not). `BarLook` now carries where a bar starts and ends, its
+  (axcel did not). `BarLook` now carries where a bar starts and ends, its
   border, gradient and axis, which the grid (a gradient fill, a dashed
   axis) and print (gradient bands, outline, dotted axis) draw. Manage
   Rules' Edit opens scales, bars and icon sets in the rule bar
@@ -3486,7 +3486,7 @@ something zcel does (as opposed to a format that cannot hold it).
   `icons_and_scales_edited_as_in_excels_dialog_are_what_excel_wrote`
   make Excel's rules from the menu's in the bar's model;
   `negative_data_bars_print_left_of_a_dotted_axis_in_gradient_bands`
-  prints them. Excel opens zcel's `cf-edited.xlsx`,
+  prints them. Excel opens axcel's `cf-edited.xlsx`,
   `cf-edited-over.xlsx` and `cf-menu-bar.xlsx` without repair. Left:
   colours only from a palette; lengths not editable; "context" direction
   drawn left to right; percentile ends with an automatic axis, which
@@ -3502,7 +3502,7 @@ something zcel does (as opposed to a format that cannot hold it).
   cell, leaving plain text; and on any rich edit the cell takes the font
   of its first character, whose run is written without an `rPr`, the
   others in fonts of their own. A number's characters format the whole
-  cell. zcel does the same: `TextBuffer` carries runs (`TextBuffer::rich`,
+  cell. axcel does the same: `TextBuffer` carries runs (`TextBuffer::rich`,
   `restyle`, `typing_font`), every edit keeping those around it, and a
   font change with nothing selected sets what typing takes until the
   caret moves. While an entry of text (not a formula) is in progress,
@@ -3519,15 +3519,15 @@ something zcel does (as opposed to a format that cannot hold it).
   its font, raised and lowered as the grid draws them, on lines as tall
   as their tallest run, and places the caret by measuring run by run
   (`text_input.rs`, `rich::run_text`); the formula bar shows the text
-  plain, as Excel's does. Checking zcel's saves in Excel showed that runs
+  plain, as Excel's does. Checking axcel's saves in Excel showed that runs
   Excel names by the theme (`scheme="minor"`) turned to Calibri in a
-  file written afresh, under zcel's theme; they are now written by their
+  file written afresh, under axcel's theme; they are now written by their
   family there. Excel made `rich-edit.xlsx` (`make-rich-edit.ps1`): eleven
   cells before and after such edits.
   `characters_edited_in_the_cell_take_the_fonts_excel_gives_them` makes
   the same edits in the cell editor and finds every character in Excel's
   font and the cells plain where Excel's are, through a save and a load;
-  Excel opens zcel's saves of them, written afresh and into Excel's file
+  Excel opens axcel's saves of them, written afresh and into Excel's file
   (`write_rich_edit_files_for_excel`), and `rich-made.xlsx`
   (`write_files_for_excel`) without repair, and reads every character of
   the eleven back in the font it gave its own. Tests also:
@@ -3543,7 +3543,7 @@ something zcel does (as opposed to a format that cannot hold it).
   `text_kept_as_text_by_an_apostrophe_keeps_its_runs`,
   `runs_named_by_the_theme_are_named_by_their_family_out_of_its_file`.
   Left: Excel's cell editor was not driven by hand, so how its toggles
-  treat a selection of mixed fonts was not checked (zcel goes by the
+  treat a selection of mixed fonts was not checked (axcel goes by the
   first character); a formula's entry formats the cell where Excel
   disables the font commands; the entry in the cell is drawn a line per
   line break, not wrapped; Ctrl+Enter fills a selection with the text
@@ -3571,7 +3571,7 @@ something zcel does (as opposed to a format that cannot hold it).
   30% tint (the shades rounded down, the tints up, measured over one to
   eight series), so a new series has them all written again while a
   deleted one leaves the rest their shades. Shades and tints mix in
-  linear light: a 65% shade of `#156082` is `#0F4E6A`. zcel does each:
+  linear light: a 65% shade of `#156082` is `#0F4E6A`. axcel does each:
   `chart::palette` holds Excel's palettes and their parts,
   `Chart::palette` is read from the colours part, axis titles are
   sources (`AxisOptions::title`) drawn with the cells' text and
@@ -3594,15 +3594,15 @@ something zcel does (as opposed to a format that cannot hold it).
   slice coloured, the secondary axis set, Colorful Palette 2 on the pie,
   Monochromatic Palette 1 and a new series on columns);
   `chart_styles_colours_and_axes_match_excel` makes the same edits in
-  zcel, which reads and draws them as Excel's (palettes, every series'
+  axcel, which reads and draws them as Excel's (palettes, every series'
   and point's colour, the same as Excel's `ForeColor.RGB`, titles as
   typed and drawn, the secondary axis), with Excel's references, points,
   colours parts and styles in the parts, and a second save changing
-  nothing. Excel 365 for Windows opens zcel's `chart-style-as-excel`,
+  nothing. Excel 365 for Windows opens axcel's `chart-style-as-excel`,
   `chart-style-new`, `chart-style-saved` and `chart-style-kind`
   (`write_files_for_excel`) without repair and reads back the palettes,
   styles, point colours, titles (`AxisTitle.Formula`) and secondary
-  scales zcel set. Also
+  scales axcel set. Also
   `a_new_palette_recolours_the_series_without_colours_of_their_own`,
   `a_monochromatic_palette_reshades_the_others_for_a_new_series_but_not_for_one_gone`,
   `bars_and_slices_take_colours_of_their_own_and_give_them_back`,
@@ -3624,30 +3624,30 @@ something zcel does (as opposed to a format that cannot hold it).
   whole chart (fills, lines, effects, text, gridlines, data labels, the
   legend, which axes show, gaps, markers) and has a `cs:chartStyle` part
   beside it; Excel reads `ChartStyle` and `ChartColor` back only from a
-  part formatted so with that part (zcel's charts had neither and read
+  part formatted so with that part (axcel's charts had neither and read
   2; Excel's own scatter chart in style 246 reads 2 once saved). Picked
   from the gallery a style clears colours set by hand and keeps the
   palette (COM's `ChartStyle` keeps both); a change of kind keeps the
   style. Excel made a chart of each kind in each style of its gallery
-  (`chart-styles.xlsx`, `make-chart-styles.ps1`), which zcel builds in:
+  (`chart-styles.xlsx`, `make-chart-styles.ps1`), which axcel builds in:
   `chart_parts/styles.rs` puts a part in a style by taking each
   element's look from Excel's chart of the same kind and style, series
   and slices in the tones their palette gives them, and a style picked
   also shows what it shows. `Chart::style` is read from the style part
-  and `zcel_core::chart::styles` holds the galleries; Edit Chart has a
+  and `axcel_core::chart::styles` holds the galleries; Edit Chart has a
   Style row (Style 1 and on, as Excel names them) giving the chart a
-  style through `zcel_io::chart_in_style`; a new chart, and one given a
+  style through `axcel_io::chart_in_style`; a new chart, and one given a
   new kind, is drawn as its style draws it (`chart_in_its_style`) and
   written in it with its style and colours parts (`write_styles`); a new
   kind keeps a style its gallery has and otherwise takes its first. A new
   scatter chart has gridlines both ways and a new area chart takes blank
   cells as zero, as Excel's do. A new book is now written in the Office
-  2013 - 2022 theme zcel draws it in, as Excel 365 writes that theme for
+  2013 - 2022 theme axcel draws it in, as Excel 365 writes that theme for
   a book given it (`Workbook.ApplyTheme`, which leaves out
   `defaultThemeVersion`; `theme-office-2013.xlsx`,
   `make-new-book-theme.ps1`), rather than the writer's Office 2007
   theme; Excel 365's own new book is in the 2023 Office theme (Aptos
-  Narrow, accent 1 `#156082`), but zcel keeps Calibri 11, as the default
+  Narrow, accent 1 `#156082`), but axcel keeps Calibri 11, as the default
   font work decided, and that is the 2013 theme's font. A file's own
   theme stays when the book is saved into it.
   `a_style_picked_formats_the_chart_as_excel_does` gives each of Excel's
@@ -3660,15 +3660,15 @@ something zcel does (as opposed to a format that cannot hold it).
   `a_new_book_is_written_in_the_theme_it_is_drawn_in`, three tests in
   `chart/styles.rs`, two in `chart_parts/styles.rs` and
   `the_dialog_gives_the_chart_a_style_of_its_gallery`. Excel 365 for
-  Windows opens zcel's `new-book-theme`, `chart-styles-new`,
+  Windows opens axcel's `new-book-theme`, `chart-styles-new`,
   `chart-styles-fourth`, `chart-styles-picked`, `chart-styles-gallery`
   and `chart-styles-kind` (`write_files_for_excel`) without repair and
-  reads back every chart's style and palette as zcel wrote them (but the
+  reads back every chart's style and palette as axcel wrote them (but the
   scatter chart in 246, as for Excel's own), and the new book's accents
   and Calibri 11.
-  Left: zcel draws what a style shows and how it draws lines and
+  Left: axcel draws what a style shows and how it draws lines and
   markers, but not its fills, gradients, patterns, shadows, dark
-  backgrounds or fonts; kinds without a gallery in zcel (stacked plots,
+  backgrounds or fonts; kinds without a gallery in axcel (stacked plots,
   doughnuts, scatter charts with lines, combinations of plots) keep the
   style they have, and a chart without one (Excel 2007's) stays without
   through a change of kind; a series' width or markers set in Edit Chart,
@@ -3683,7 +3683,7 @@ something zcel does (as opposed to a format that cannot hold it).
   book read from a file and written afresh rather than into it takes the
   2013 theme; Excel's Chart Styles gallery was driven by UI Automation,
   its Change Colors and Quick Layout were not.
-- **M** ~~Dialogs Excel has and zcel lacks: Allow Edit Ranges, a Custom
+- **M** ~~Dialogs Excel has and axcel lacks: Allow Edit Ranges, a Custom
   Filter dialog, filter by colour and icon from the menu, Row Height and
   Column Width (0.2-B, M1, M2).~~ Done 2026-11-15. Format > Row >
   Height… and Format > Column > Width… (and the header menus) take
@@ -3718,9 +3718,9 @@ something zcel does (as opposed to a format that cannot hold it).
   `AllowEditRanges.Add` and `ChangePassword`, `AutoFilter` with
   operators 8 to 14) and, driven by keys in a visible Excel, what its
   Row Height, Column Width and Custom Autofilter dialogs and Filter by
-  Color menu show. That found zcel reading Excel's colour filters
+  Color menu show. That found axcel reading Excel's colour filters
   wrong: Excel writes the colour, a font's too, as a solid fill's
-  foreground over white, and zcel took the white (and a font colour as
+  foreground over white, and axcel took the white (and a font colour as
   none); it now reads and writes them as Excel does. Excel made
   `dialogs.xlsx` (`make-dialogs.ps1`): eight sheets filtered by colour
   or icon over own and conditional fills, fonts and icons, four by two
@@ -3728,7 +3728,7 @@ something zcel does (as opposed to a format that cannot hold it).
   `colour_icon_and_custom_filters_hide_excels_rows_and_are_written_as_excel_writes_them`
   filters each again, finds Excel's hidden rows and writes each
   `<filterColumn>` and its format as Excel did, and lists the colours
-  and icons as Excel's menu. zcel's `dialogs-new.xlsx` (Excel's filters
+  and icons as Excel's menu. axcel's `dialogs-new.xlsx` (Excel's filters
   set again, sizes as the dialogs set them, a range renamed under a new
   password and one added over two areas) opens cleanly in Excel 365,
   which reads back every filter's operator and criteria and hides the
@@ -3746,15 +3746,15 @@ something zcel does (as opposed to a format that cannot hold it).
   `the_custom_autofilters_operators_write_what_excel_writes`,
   `every_conditions_row_ends_with_custom_filter`. Left (in
   `docs/limitations.md`): Excel rounds sizes to its screen's pixels, so
-  on a scaled screen it read 18.8 points for zcel's 18.5 and 12.36
-  characters for zcel's 12.29, and its own files hold other widths than
-  zcel would write for the same characters; sizing every column does not
+  on a scaled screen it read 18.8 points for axcel's 18.5 and 12.36
+  characters for axcel's 12.29, and its own files hold other widths than
+  axcel would write for the same characters; sizing every column does not
   set the default width; Allow Edit Ranges has no Permissions…, and
-  whether Excel's changes keep undo was not checked (zcel's drop it, as
+  whether Excel's changes keep undo was not checked (axcel's drop it, as
   protecting does); the Custom Autofilter's values are typed, not picked
   from the column's; Filter by Color shows swatches, not colour names,
   and a colour scale's colours were not checked against Excel. The
-  dialogs were not tried by hand in a running zcel.
+  dialogs were not tried by hand in a running axcel.
 - **S** ~~Sparklines: Group and Ungroup, editing a group's ranges, a style
   gallery (0.2-B).~~ Done 2026-11-15. Insert > Sparklines now has
   Excel's Sparkline tab: Group, Ungroup, Clear Selected Sparklines and
@@ -3782,21 +3782,21 @@ something zcel does (as opposed to a format that cannot hold it).
   `sparkline-ungrouped.xlsx`, `sparkline-groups-cleared.xlsx` and
   `sparkline-styles.xlsx`;
   `sparkline_groups_come_together_and_apart_as_in_excel` does the same
-  in zcel and finds Excel's groups, and
+  in axcel and finds Excel's groups, and
   `sparkline_styles_are_the_colours_excel_writes` finds every colour
-  and tint of the 36 (to the millionth zcel keeps). Excel opens zcel's
+  and tint of the 36 (to the millionth axcel keeps). Excel opens axcel's
   `sparkline-groups.xlsx` and `sparkline-styles-new.xlsx` cleanly and
   `dump-content.ps1` reads back each group's cells, data and colours.
-  Left: a selection of several areas (zcel has one range), so Group,
+  Left: a selection of several areas (axcel has one range), so Group,
   Ungroup and Edit Data cannot reach cells Excel would with Ctrl; the
   order of groups in the file (Excel puts a new one first) and of
   sparklines in a merged group; the gallery's pictures are columns, not
   Excel's lines; Excel's own wording of the Edit Data refusals (its
   dialog could not be typed into through UI Automation); ~~a new book
   is written with the Office 2007 theme the writer carries, so theme
-  colours zcel shows in the 2013 theme open in Excel in the older
+  colours axcel shows in the 2013 theme open in Excel in the older
   colours~~ (done 2026-11-15 with the chart styles: a new book is
-  written in the Office 2013 - 2022 theme zcel draws).
+  written in the Office 2013 - 2022 theme axcel draws).
 - **S** ~~Keyboard navigation in the in-window menu bar; the CSV import
   prompt for locale decimals and day-first dates and a UTF-8 BOM option
   (M3, M2).~~ Done 2026-11-15. The menus (`workbook/menu.rs`) take the
@@ -3839,7 +3839,7 @@ something zcel does (as opposed to a format that cannot hold it).
   semicolon, tab, pipe or space, found from the first lines), the decimal
   and thousands separators and the order of typed dates (MDY, DMY, YMD),
   over the first eight lines as the sheet will show them; reloading the
-  file reads it the same way without asking. `zcel_io::delimited` reads
+  file reads it the same way without asking. `axcel_io::delimited` reads
   with those choices. Excel 365 for Windows was asked through COM
   (`Workbooks.OpenText` with `Semicolon`, `DecimalSeparator`,
   `ThousandsSeparator` and `FieldInfo` date orders, `SaveAs` as
@@ -3854,12 +3854,12 @@ something zcel does (as opposed to a format that cannot hold it).
   `3/15/2024` is still 15 March with DMY and `15/03/2024` stays text
   with MDY, both as in Excel, and a date with a time stays text with
   DMY, as in Excel. Excel shows `2024-03-15` from a plain `.csv` as
-  `3/15/2024` too, so zcel now does (it kept `yyyy-mm-dd`). Save As to
+  `3/15/2024` too, so axcel now does (it kept `yyyy-mm-dd`). Save As to
   CSV asks whether to start the file with a UTF-8 byte order mark:
   Excel's "CSV UTF-8" writes EF BB BF and UTF-8, its plain "CSV" the
-  system code page (E9 for é); zcel writes UTF-8 either way, and a file
-  read with the mark is saved with it (`zcel_io::save_with`,
-  `SaveOptions`). `crates/zcel_io/tests/fixtures/delimited/` holds the
+  system code page (E9 for é); axcel writes UTF-8 either way, and a file
+  read with the mark is saved with it (`axcel_io::save_with`,
+  `SaveOptions`). `crates/axcel_io/tests/fixtures/delimited/` holds the
   file Excel read (`dmy-semicolon.txt`) and a Windows-1252 one;
   `day_first_dates_and_decimal_commas_read_as_excel_reads_them`,
   `month_first_leaves_day_first_dates_and_decimal_commas_as_text`,
@@ -3894,7 +3894,7 @@ something zcel does (as opposed to a format that cannot hold it).
   and is left out of ranks; Value Field Settings (both PivotTable menus)
   sets the function, the calculation, the base field and the base item,
   a share taking Excel's `0.00%` (`numFmtId` 10). Grouped fields
-  (`zcel_core/src/book/pivot_groups.rs`) are read from the cache's
+  (`axcel_core/src/book/pivot_groups.rs`) are read from the cache's
   `fieldGroup` (`rangePr` by dates in seconds, minutes, hours, days or a
   run of them, months, quarters or years, or numbers from `startNum` to
   `endNum` by `groupInterval`; `discretePr` for items grouped by hand,
@@ -3906,13 +3906,13 @@ something zcel does (as opposed to a format that cannot hold it).
   them away. Calculated fields (`cacheField formula`, `databaseField="0"`)
   are worked out from the sums of the fields they name, not record by
   record (`Amount/Units` is the total amount over the total units, 0 over
-  0 `#DIV/0!` where a cell has no records), by zcel's own evaluator, so
+  0 `#DIV/0!` where a cell has no records), by axcel's own evaluator, so
   any function Excel allows works, and one naming another is worked out
   from the same sums, as Excel works it (`Profit/Amount`); Insert
   Calculated Field adds one and its "Sum of" value field, and changes or
   deletes one there is (`change_calculated_field`,
   `remove_calculated_field`, later fields moving down). Calculated items
-  (`calculatedItems`, `zcel_core/src/book/pivot_items.rs`) are worked
+  (`calculatedItems`, `axcel_core/src/book/pivot_items.rs`) are worked
   out as Excel works them: at the finest cells, one item of every row and
   column field, each item the formula names being that item's summary
   there (0 where it has no records, hidden or not, so `Figs+10` shows 10
@@ -3921,7 +3921,7 @@ something zcel does (as opposed to a format that cannot hold it).
   Count, the largest for Max, multiplied for Product), so a `#DIV/0!` in
   one cell runs into its totals; a field with them off the rows and
   columns leaves them out, and as Excel will not average (nor take a
-  deviation or variance) with them, neither will zcel. Insert Calculated
+  deviation or variance) with them, neither will axcel. Insert Calculated
   Item (both PivotTable menus) adds one to the field at the active cell,
   its formula written as Excel writes it (`=Apples+Pears` is
   `Product[Apples]+Product[Pears]`), and changes or deletes one there is.
@@ -3930,7 +3930,7 @@ something zcel does (as opposed to a format that cannot hold it).
   cache's `<d>` dates are read as serials, so a refresh names them by
   their place). All of these are written as Excel writes
   them, in the file's own cache (by name, its `fieldGroup` rewritten only
-  where zcel's grouping differs) and in one zcel writes whole (listing
+  where axcel's grouping differs) and in one axcel writes whole (listing
   the dates others group, which Excel will not open without); the
   pivotField attributes now go in the schema's order. A refresh keeps
   every digit of what it writes (it used to round to General's 15). Excel
@@ -3942,7 +3942,7 @@ something zcel does (as opposed to a format that cannot hold it).
   naming another item, dividing by nothing, hiding the items named, on
   the columns, counted, the largest, over cells with no records, under a
   filter and off the table), and `pivot_layouts_match_excel` refreshes
-  all 76 tables and compares every cell, line and column; zcel making the
+  all 76 tables and compares every cell, line and column; axcel making the
   same changes saves what Excel saved, part for part, the cache's
   grouped and calculated fields and its calculated items too, in the
   file's cache and in one written whole
@@ -3951,15 +3951,15 @@ something zcel does (as opposed to a format that cannot hold it).
   `write_files_for_excel` writes, the 13 new ones among them (filters,
   four calculations, a calculated field, numbers regrouped and
   ungrouped, dates regrouped by months and by runs of 90 days, items
-  regrouped, and tables made in zcel with grouped dates and items and
+  regrouped, and tables made in axcel with grouped dates and items and
   with a calculated field shown as a share), and once it has refreshed
-  them shows zcel's grids, line for line (one column too narrow for its
+  them shows axcel's grids, line for line (one column too narrow for its
   shares shows `###`). It opens cleanly all 51 that
   `write_files_for_excel` now writes, ten more among them (calculated
   items added, under subtotals, on the columns, with the items they name
-  hidden, Excel's changed and deleted, and in a table zcel made; a
+  hidden, Excel's changed and deleted, and in a table axcel made; a
   calculated field naming another, and Excel's changed and deleted), and
-  shows zcel's grids for those ten once refreshed. Tests:
+  shows axcel's grids for those ten once refreshed. Tests:
   `a_filter_on_several_items_lets_through_those_it_does_not_hide`,
   `values_are_shown_as_shares_differences_running_totals_and_ranks`,
   `dates_numbers_and_items_are_grouped_and_ungrouped_as_excel_groups_them`,
@@ -3983,7 +3983,7 @@ something zcel does (as opposed to a format that cannot hold it).
   calculated items was not checked against Excel. The dialogs were
   checked through their state and
   tests, not driven in a window. Update 2026-12-14: grouping by hand is
-  done from the labels selected (`zcel_core/src/book/pivot_hand.rs`), as
+  done from the labels selected (`axcel_core/src/book/pivot_hand.rs`), as
   Excel 365 for Windows did it through `Range.Group` and `Range.Ungroup`
   on the label cells (`tools/oracle/windows/make-pivot-hand-groups.ps1`,
   twelve tables saved state by state, `pivot-hand-*.xlsx`). Two or more
@@ -4016,18 +4016,18 @@ something zcel does (as opposed to a format that cannot hold it).
   of it, so they never compete: `alt_shift_arrows_group_on_the_grid_alone`,
   and pressed in a headless window
   `alt_shift_arrows_group_on_the_grid_and_select_by_word_where_text_is_typed`).
-  Each is one undo step. Decisions: zcel selects one
+  Each is one undo step. Decisions: axcel selects one
   range at a time, so Group on one label of a field of items opens the
   Grouping dialog listing the field's items to tick, where Excel says
   "Cannot group that selection." (review 2026-12-14: kept, since without
   Ctrl+click the dialog is the only way to group items that are not next
   to each other, and it makes the group Excel's Group Selection would;
-  to be dropped for Excel's message once zcel selects several ranges); a name another item has is refused
+  to be dropped for Excel's message once axcel selects several ranges); a name another item has is refused
   where Excel moves that item to the cell. Excel opens cleanly the eleven files
   `write_files_for_excel` writes of these (`pivot-hand-*.xlsx`: one
   group, two, renamed and a third, a group taken apart by another, groups
   grouped again, ungrouped under and above, across the top, and a table
-  zcel made whole) and, each refreshed by Excel, shows zcel's grid line
+  axcel made whole) and, each refreshed by Excel, shows axcel's grid line
   for line. Tests:
   `items_go_into_groups_of_a_field_above_theirs_as_excel_puts_them`,
   `an_item_of_a_group_grouped_elsewhere_takes_its_group_apart`,
@@ -4040,7 +4040,7 @@ something zcel does (as opposed to a format that cannot hold it).
   Left: Group and Ungroup were checked through the state and its tests,
   and their keys in a headless window, not pressed in the app. Review
   2026-12-14: a new group is not named as an item it takes in ("Group2"
-  over City2's Group1); a field with calculated items Excel groups, zcel
+  over City2's Group1); a field with calculated items Excel groups, axcel
   refuses (`a_field_with_calculated_items_is_not_grouped`).
   Done 2026-12-14, the review's defects:
   - Shared caches. Two tables on one cache, a field grouped in one, then
@@ -4053,13 +4053,13 @@ something zcel does (as opposed to a format that cannot hold it).
     (Years, Months, Date); numbers grouped in place are grouped in every
     table; a field taken away goes from every table, the field it
     grouped taking its place on an axis (Region, City2 becomes Region,
-    City). zcel does the same in every change of a table's fields
-    (`zcel_core/src/book/pivot_shared.rs`, from `arrange_pivot`), the
+    City). axcel does the same in every change of a table's fields
+    (`axcel_core/src/book/pivot_shared.rs`, from `arrange_pivot`), the
     other tables refreshed with it in the same undo step; one that
     cannot take the change leaves both as they were, with a message
     naming it. Before, the save wrote the cache from one table and the
     other listed fields the cache did not have, which Excel refuses to
-    open (checked with `open-check.ps1`; zcel's saves of the nine cases
+    open (checked with `open-check.ps1`; axcel's saves of the nine cases
     open cleanly). Tests: `a_group_made_by_hand_is_every_table_of_the_cache_s`
     and five more in `pivot_shared.rs`,
     `a_group_reaches_every_table_of_the_cache_in_one_step`,
@@ -4101,10 +4101,10 @@ something zcel does (as opposed to a format that cannot hold it).
     are left be. Excel says "Cannot group that selection." for labels of
     several fields where the highest is an item on its own, or a lower
     one's item at that level holds values not picked, or the items are a
-    group already; it never refused a selection of one field. zcel does
+    group already; it never refused a selection of one field. axcel does
     the same (`under_three_fields_items_are_grouped_in_the_field_above_theirs`,
     and `pivot-hand-levels*.xlsx` in
-    `groups_made_by_hand_are_saved_as_excel_saves_them`; zcel's saves of
+    `groups_made_by_hand_are_saved_as_excel_saves_them`; axcel's saves of
     two of them open in Excel cleanly). The fixture
     scripts now select a field's own labels; the twelve hand fixtures
     made again so are the same.
@@ -4139,10 +4139,10 @@ something zcel does (as opposed to a format that cannot hold it).
   shared formula showed which it refuses (Open fails): another sheet, its
   own sheet by name, a quoted sheet name, a run of sheets, `Sales[@Q1]`
   and `Sales[Q2]`; it opens defined names, LET and a LAMBDA called in
-  place, and reads them back right. zcel's saves now write copies across a
+  place, and reads them back right. axcel's saves now write copies across a
   row and over a block as one shared formula (the block of copies right
   and down from the first not yet written, or the column below it when
-  that holds more; `zcel_io/src/shared_formulas.rs`), copies using defined
+  that holds more; `axcel_io/src/shared_formulas.rs`), copies using defined
   names included, and `!` and `[` inside text in quotes no longer stop
   one. Bytes per formula in a filled column of 50,000 (`heap_probe`):
   `=A1*Rate` 422 to 318, `=LET(x,A1,x*2)` 522 to 318, `=LAMBDA(v,v*2)(A1)`
@@ -4178,7 +4178,7 @@ something zcel does (as opposed to a format that cannot hold it).
   the rest. Excel 365 opens `shared-formulas-more.xlsx` (a row, a block, a
   name, text with `!` and `[`, LET, LAMBDA, a table's row and column and a
   run of sheets) and `shared-formulas.xlsx` without repair, and reads back
-  each formula as zcel wrote it. Left: zcel writes LET and LAMBDA formulas
+  each formula as axcel wrote it. Left: axcel writes LET and LAMBDA formulas
   as dynamic array formulas, where Excel writes LET plainly, so their
   copies are not saved shared; copies naming a sheet or a table are saved
   in full, as Excel refuses them shared; copies that read more than their
@@ -4191,7 +4191,7 @@ something zcel does (as opposed to a format that cannot hold it).
     Finnish, Polish, Russian, Czech and Hungarian come from the table in
     Microsoft's ERROR.TYPE article in each language, which lists
     `#NULL!` to `#GETTING_DATA` (it gives the German and Dutch values
-    zcel already had exactly as they are), and for `#SPILL!` and
+    axcel already had exactly as they are), and for `#SPILL!` and
     `#CALC!` from the headings of Microsoft's "How to correct a … error"
     articles, taken only when the article's text uses the same value
     (several headings are only part translated: Finnish "#CALC
@@ -4267,7 +4267,7 @@ something zcel does (as opposed to a format that cannot hold it).
   Linux aarch64 job (0.2-D). Update 2026-11-15: w11 has the MSVC ARM64
   build tools (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`, added
   to Build Tools 2022) and LLVM 23.1.5 in `C:\Program Files\LLVM`, where
-  the release workflow's check looks for clang; `cargo build -p zcel
+  the release workflow's check looks for clang; `cargo build -p axcel
   --target aarch64-pc-windows-msvc` there now builds, ring included,
   and the binary's PE machine type is ARM64 (`0xAA64`). The w11 runner's
   jobs also got a `CARGO_HOME` and `RUSTUP_HOME` of their own
@@ -4290,7 +4290,7 @@ something zcel does (as opposed to a format that cannot hold it).
   tree before, and this was the job's first run. The job now installs
   `g++-aarch64-linux-gnu` and sets `CXX_aarch64_unknown_linux_gnu`;
   the steps then build in the image (6 minutes, warm cache), and
-  `archive.sh --target` packs `zcel-0.1.0-linux-aarch64.tar.gz` with
+  `archive.sh --target` packs `axcel-0.1.0-linux-aarch64.tar.gz` with
   an AArch64 binary that needs only libxcb, libxkbcommon(-x11) and
   glibc. The release workflow, run by hand on the branch (97e1acf),
   passes the Linux aarch64 job on homelab in 15 minutes. Left: starting
@@ -4317,7 +4317,7 @@ Not scheduled; check each again at the start of 0.3.
   `Cargo.toml` names `libc` any more.
 - **L** macOS Developer ID signing and notarisation, **M** Windows
   SmartScreen signing, and a signed AppImage: wait on certificates (M7).
-- HTML on the clipboard and pasting between two zcel processes: wait on
+- HTML on the clipboard and pasting between two axcel processes: wait on
   GPUI's clipboard carrying more than text and images (M3).
 - Rotated text in the print preview: waits on GPUI turning glyphs (M6).
 - The window reads as a "region" to a screen reader on Windows. Its UI
@@ -4325,7 +4325,7 @@ Not scheduled; check each again at the start of 0.3.
   GPUI makes the root node itself with `Role::Window`
   (`gpui-pre-0.3.12/src/window/a11y.rs:481`, pushed from
   `src/window.rs:1740`) and an element can write only its own node, so
-  zcel cannot set the root's role or its description. AccessKit's
+  axcel cannot set the root's role or its description. AccessKit's
   Windows adapter then gives UIA no localized type of its own
   (`accesskit_windows-0.34.0/src/node.rs:267` returns only a role
   description) and an ARIA role of "region" for `Role::Window`
@@ -4334,7 +4334,7 @@ Not scheduled; check each again at the start of 0.3.
   root. Found 2026-12-14.
 - GPUI's native prompt on Windows, a task dialog, gives UI Automation
   its buttons as panes with nothing to invoke
-  (`gpui-pre-windows-0.3.12/src/window.rs:723`). zcel draws its own
+  (`gpui-pre-windows-0.3.12/src/window.rs:723`). axcel draws its own
   questions instead (`workbook/prompt.rs`); if GPUI's becomes readable
   the system's box could come back. Found 2026-12-14.
 - Motion that GPUI cannot run (F4). gpui-pre 0.3.12 animates an
@@ -4349,23 +4349,23 @@ Not scheduled; check each again at the start of 0.3.
   contrast or colour settings on any platform, and on Windows it
   passes on `WM_SETTINGCHANGE` only for `ImmersiveColorSet` when the
   light or dark mode flips (`gpui-pre-windows-0.3.12/src/events.rs`), so
-  zcel reads the registry itself and asks again on activation. Found
+  axcel reads the registry itself and asks again on activation. Found
   2026-12-14.
 
 ## The Fluent plan
 
 Drafted 2026-12-14. Nothing below is started. Today the window has a
-menu bar, one toolbar row (`crates/zcel/src/workbook/toolbar.rs`), a
+menu bar, one toolbar row (`crates/axcel/src/workbook/toolbar.rs`), a
 formula bar, sheet tabs and a status bar, drawn from the colour set in
 `workbook/theme.rs` with a blue accent. Excel 365 for Windows has a
 ribbon, a title bar with search, a backstage view, task panes and a
 green accent, all in Fluent 2. This plan closes that gap. It changes the
-app crate only; `zcel_core` and `zcel_io` are not touched.
+app crate only; `axcel_core` and `axcel_io` are not touched.
 
 The reference is Excel 365 for Windows 11 at 100%, 150% and 200%
 scaling, in its light, dark and contrast themes. Screenshots of Excel
 are Microsoft's and stay out of the repository; what is committed is the
-measurements taken from them (sizes, colours, spacing) and zcel's own
+measurements taken from them (sizes, colours, spacing) and axcel's own
 screenshots.
 
 The plan runs beside 0.3. Anything marked "Data-loss risk" in
@@ -4397,7 +4397,7 @@ measurements behind it.
   token with its light and dark value and says where Excel's measured
   value replaces Fluent's; section 4 gives the tokens of each surface
   and section 8 maps every field of the old `Theme` to its token. Code:
-  `zcel/src/workbook/tokens.rs` holds the ramps, the type ramp, spacing,
+  `axcel/src/workbook/tokens.rs` holds the ramps, the type ramp, spacing,
   radii, strokes, shadows, motion and the interface font's stacks;
   `workbook/theme.rs` holds the colour tokens of section 2.3 in a light
   and a dark `Theme`, chosen as before; the old colour names are gone,
@@ -4422,7 +4422,7 @@ measurements behind it.
   cell font of new Excel files, is used when installed and never
   bundled; record the fallback and how far its widths differ.~~ Done
   2026-12-14 in `docs/design.md` section 5. Excel's interface text has
-  the metrics of static Segoe UI, so that is zcel's font on Windows,
+  the metrics of static Segoe UI, so that is axcel's font on Windows,
   not Segoe UI Variable; the system font on macOS; Selawik, Inter or
   Noto Sans on Linux. Aptos Narrow is not a system font on the machine
   measured (Office keeps it in its own cache). The fallback is Calibri,
@@ -4435,7 +4435,7 @@ measurements behind it.
   binary. Excel's own icons are not used.~~ Done 2026-12-14: the icon of
   every ribbon control (Fluent base, sizes, filled variant for a toggle
   that is on, accent bars), the 91 controls Fluent has no icon for and
-  whether each is composed (55), drawn by zcel (29) or text (7), and the
+  whether each is composed (55), drawn by axcel (29) or text (7), and the
   mechanism are in `docs/design-ribbon.md`, "Icons". Icons are embedded:
   228 unmodified Fluent SVG files (233 KB) in `assets/icons/fluent/`
   served by a `gpui::AssetSource`, themed through the text colour since
@@ -4443,10 +4443,10 @@ measurements behind it.
   a README section. All files were parsed and drawn with the resvg 0.46
   GPUI uses. No file is added yet. Left: piece R1 of that file. Done
   2026-12-14: piece R1. 241 unmodified Fluent files (the 228 and those
-  of the group icons) with `LICENSE` and `SOURCE`, 46 files zcel
+  of the group icons) with `LICENSE` and `SOURCE`, 46 files axcel
   composes or draws for the commands it runs, the asset source
-  (`crates/zcel/src/icons.rs`) and the README section are in. Left: the
-  icons of commands zcel lacks, each with the piece that adds its
+  (`crates/axcel/src/icons.rs`) and the README section are in. Left: the
+  icons of commands axcel lacks, each with the piece that adds its
   command.
 - **S** ~~Materials. Find out whether gpui-pre can give a window the Mica
   backdrop on Windows 11, and draw into the title bar while keeping the
@@ -4454,9 +4454,9 @@ measurements behind it.
   fall back on.~~ Done 2026-12-14 in `docs/design.md` section 6, from
   the gpui-pre 0.3.12 source. Mica is available
   (`WindowBackgroundAppearance::MicaBackdrop`) but turns subpixel text
-  off for the window, so zcel stays opaque on `#F0F0F0` and `#0A0A0A`.
-  A title bar drawn by zcel is available; the system does not draw the
-  caption buttons then, zcel does, and snap layouts come from
+  off for the window, so axcel stays opaque on `#F0F0F0` and `#0A0A0A`.
+  A title bar drawn by axcel is available; the system does not draw the
+  caption buttons then, axcel does, and snap layouts come from
   `WindowControlArea::Max` answering `HTMAXBUTTON`. Left: none of this
   was run in a window; it is read from the source.
 - **S** ~~The ribbon: port or write. OpenSheet
@@ -4469,10 +4469,10 @@ measurements behind it.
   approach (tabulated steps, skipping steps that gain nothing, the
   folded group drawn in full in its popup) and the label split are
   adapted with a credit in the module comments, and the rest is written
-  for zcel: the ribbon as data bound to GPUI actions, folding as a pure
+  for axcel: the ribbon as data bound to GPUI actions, folding as a pure
   function tested without a window, Excel for Windows' KeyTips and fold
   order measured through UI Automation (`tools/excel_ribbon/`). The same
-  file maps all 350 controls of Excel's ribbon to zcel's actions (130
+  file maps all 350 controls of Excel's ribbon to axcel's actions (130
   mapped, 195 missing and shown disabled or left out as Excel does, 25
   out of scope) and splits the F1 ribbon work into pieces R1 to R9 with
   exit tests. Left: those pieces.
@@ -4483,9 +4483,9 @@ Exit: beside Excel at the same window size, the title bar, ribbon,
 formula bar, sheet tabs and status bar agree with the measurements to
 within a pixel at 100%, in light and dark.
 
-- **M** ~~The title bar: drawn by zcel, with the file name and saved
+- **M** ~~The title bar: drawn by axcel, with the file name and saved
   state, the search box, and the system's caption buttons.~~ Done
-  2026-12-14: zcel draws the 48 px title bar (`workbook/title_bar.rs`):
+  2026-12-14: axcel draws the 48 px title bar (`workbook/title_bar.rs`):
   its icon, Save, Undo and Redo bound to the menu's actions and greyed
   when there is nothing to undo or redo, the file name with "Saved to
   this PC", "Edited" or "Saving…", the search box, and its own Minimize,
@@ -4538,7 +4538,7 @@ within a pixel at 100%, in light and dark.
   click and by Invoke, Minimize, a maximized window's client area
   exactly the monitor's work area from (0, 0), Close with and without
   unsaved changes, a second window on the book and its Close, and the
-  title bar inert under the question box and under Format Cells. zcel
+  title bar inert under the question box and under Format Cells. axcel
   never kept a window's size and place between runs, so there was
   nothing to restore there; it has no full-screen or tablet posture of
   its own beyond the ribbon's Full-screen mode.
@@ -4548,17 +4548,17 @@ within a pixel at 100%, in light and dark.
   replaces the toolbar, and on Windows and Linux the in-window menu bar.
   macOS keeps its menu bar as well. In part 2026-12-14: pieces R1 to R4
   of `docs/design-ribbon.md`, none of which draws anything yet. The
-  icons and their asset source; the small actions over dialogs zcel had
+  icons and their asset source; the small actions over dialogs axcel had
   (Format Cells and Page Setup opened at a page, a sparkline's kind and
-  points); the ribbon as data (`crates/zcel/src/ribbon/`): 14 tabs with
+  points); the ribbon as data (`crates/axcel/src/ribbon/`): 14 tabs with
   every group and control of the mapping table bound to an action or a
   menu, Excel's KeyTips, tooltips, and what each control shows for the
   selection, read from `GridState`. In part 2026-12-14: R5, the ribbon
-  drawn (`crates/zcel/src/workbook/ribbon_view.rs`) from the model and
+  drawn (`crates/axcel/src/workbook/ribbon_view.rs`) from the model and
   the fold with the shared controls, every control bound to its action
   or menu, the folded group's popup, tooltips, roles, names, states and
   access keys for screen readers; the toolbar is gone, and the
-  in-window menu bar on Windows and Linux (`ZCEL_MENU_BAR` still draws
+  in-window menu bar on Windows and Linux (`AXCEL_MENU_BAR` still draws
   it). A test walks the old menu bar and fails if a command is on no
   tab, menu or shortcut. Looked at in a debug build on Windows at 175%:
   each of the seven tabs at three widths in light, and at one in dark,
@@ -4578,8 +4578,8 @@ within a pixel at 100%, in light and dark.
   on the shared controls; 25 controls that showed two letters show a
   Fluent icon. Tests in `ribbon_view/tests.rs` and
   `ribbon/typing.rs`. Left: previews for Cell Styles and the chart
-  styles (zcel has no gallery of those to draw from), composed or
-  drawn icons in place of the 25 stand-ins and for the commands zcel
+  styles (axcel has no gallery of those to draw from), composed or
+  drawn icons in place of the 25 stand-ins and for the commands axcel
   lacks, the last colours kept between runs, hover and pressed states
   compared with Excel by eye, 100% scale, macOS and Linux looked at,
   and the File tab, which is F2's backstage. Reviewed 2026-12-14
@@ -4604,14 +4604,14 @@ within a pixel at 100%, in light and dark.
   Bottom Border as Borders' first command; AutoSum, the Formulas
   function library and Arrange All, which Excel also leaves enabled
   during an entry; a Create Sparklines dialog for Sparklines with one
-  cell selected (zcel says what to select in the status bar).
+  cell selected (axcel says what to select in the status bar).
 - **M** Folding: groups collapse in Excel's order as the window narrows,
   and the ribbon collapses to its tabs (Ctrl+F1). Changed 2026-12-14:
   the single-line ribbon is dropped from this item. Excel for Windows
   has none to measure (its Ribbon Display Options offer Full-screen
   mode, Show tabs only and Always show Ribbon; `docs/design.md`, 3.4),
   and principle 5 leaves out what Excel does not have. In part
-  2026-12-14: piece R4, the fold engine (`crates/zcel/src/ribbon/fold.rs`),
+  2026-12-14: piece R4, the fold engine (`crates/axcel/src/ribbon/fold.rs`),
   a pure function from a tab and a width to each group's layout and
   every control's rectangle, following the order measured from Excel
   (`ribbon/steps.rs`). Tested against Excel's measurements: groups
@@ -4622,7 +4622,7 @@ within a pixel at 100%, in light and dark.
   2026-12-14: the view folds from it, and R8: Ribbon Display Options
   with Always show Ribbon, Show tabs only (Ctrl+F1, a double-click on a
   tab; a tab then shows its commands over the grid) and Full-screen
-  mode, kept in the settings (`crates/zcel/src/ribbon/display.rs`). In
+  mode, kept in the settings (`crates/axcel/src/ribbon/display.rs`). In
   a real window at 175% Home's Clipboard folds between 641 and 645 px
   of window, within about 6 px of where the fold's tests put it. In
   part 2026-12-14: when even the folded groups do not fit, the band
@@ -4636,7 +4636,7 @@ within a pixel at 100%, in light and dark.
   and the rest appear with the selection.~~ Done 2026-12-14: the rules
   are Excel's, tried in Excel with the mouse and through COM
   (`docs/design-ribbon.md`, "Contextual tabs, as built") and held in
-  `crates/zcel/src/ribbon/tabs.rs`, free of the window. A tab that
+  `crates/axcel/src/ribbon/tabs.rs`, free of the window. A tab that
   comes with the selection is offered and the selected tab stays; a
   table, chart, PivotTable, picture or sparkline just made selects the
   first tab of its context, and so does a double click on a chart or a
@@ -4648,7 +4648,7 @@ within a pixel at 100%, in light and dark.
   `contextual_tabs_come_with_the_selection_and_leave_home_selected`.
   Left: inserting a picture through Excel's file dialog was not tried,
   so Picture Format after it is assumed; Excel's Shape Format tab
-  (zcel has no shapes). Changed 2026-12-14: what Paste, Undo or Redo
+  (axcel has no shapes). Changed 2026-12-14: what Paste, Undo or Redo
   brings back (a chart pasted, a cut chart's Undo, a table pasted)
   no longer selects its tab, as Excel stays where it was; nor does
   another sheet with more charts or sparklines.
@@ -4667,7 +4667,7 @@ within a pixel at 100%, in light and dark.
   going. All of it was tried in Excel first, and the badge is Excel's,
   measured from its badge windows: a square grey box, its keys white,
   on three lines across the band (`docs/design-ribbon.md`, "KeyTips,
-  as built"). The state machine is `crates/zcel/src/ribbon/keytips.rs`,
+  as built"). The state machine is `crates/axcel/src/ribbon/keytips.rs`,
   free of the window. Looked at in a debug build at 175% on each of
   the 14 tabs in light and on Home in dark, and driven with real Alt
   presses (Alt, N; Alt+H, 1; Alt, H, F, F and a font's name).
@@ -4716,11 +4716,11 @@ within a pixel at 100%, in light and dark.
   names and states for tabs, groups and each kind of button.~~ Done
   2026-12-14: every tab of a debug build was walked over UI Automation
   by script and compared with the same walk of Excel's ribbon
-  (`tools/excel_ribbon/walk_zcel.ps1`, `compare.py`): 266 controls on
+  (`tools/excel_ribbon/walk_axcel.ps1`, `compare.py`): 266 controls on
   the 14 tabs have Excel's kind and name, and each difference by
   control type is listed with its reason in `docs/design-ribbon.md`,
   "Keyboard and screen readers, as built". Changed from the walk: a
-  toggle zcel lacks reads as a toggle, off; a gallery's opener has the
+  toggle axcel lacks reads as a toggle, off; a gallery's opener has the
   gallery's name. Every part is reached by keyboard: tabs, controls,
   both halves of a split button, the typed boxes, launchers, the
   folded group's popup, the band over the grid when only the tabs
@@ -4779,7 +4779,7 @@ colour, radius or font size of its own.
   underlined letter as access key. Format Cells is rebuilt page by page
   against Excel's dialog as read over UI Automation
   (`workbook/format_cells.rs`): 522 wide, a real tab strip, Excel's
-  controls in Excel's order with its labels and access keys; what zcel
+  controls in Excel's order with its labels and access keys; what axcel
   has not is shown disabled. The others were rebuilt the same way, each
   against Excel 16.0.20625 read over UI Automation at 175 %, each with a
   test of its own in its file that reads the roles, names, access keys
@@ -4818,12 +4818,12 @@ colour, radius or font size of its own.
   it, where it only gave it the focus (`dialog.rs`, `own_access`). A
   dialog over a dialog (Sort Options, Header) is drawn in a nested
   `dialog::scope` over a backdrop of its own while the one under it
-  drops its key context. Where Excel opens a second dialog that zcel
+  drops its key context. Where Excel opens a second dialog that axcel
   folds into the first (Confirm Password), the field stays in the first
-  dialog under Excel's words. A control Excel has and zcel has not is
+  dialog under Excel's words. A control Excel has and axcel has not is
   drawn disabled and is no stop of the keyboard. Dialogs Excel has no
   one dialog for (Sparkline Options, Edit Chart, Rename Table, Table
-  Style, Text Import as one page) keep zcel's arrangement on the shared
+  Style, Text Import as one page) keep axcel's arrangement on the shared
   controls with Excel's words for their parts. What differs from Excel
   in each is in `docs/limitations.md` under "Rebuilt dialogs". A second
   pass, 2026-12-14, looked at the rebuilt dialogs in the running app in
@@ -4855,7 +4855,7 @@ colour, radius or font size of its own.
   a ribbon control for Insert Chart (the Insert tab's Charts
   launcher and Recommended Charts, and Change Chart Type, which is the
   same dialog in Excel); the Recommended Charts tab and the subtypes
-  zcel does not draw; Go To Special; print preview (`preview.rs`), whose
+  axcel does not draw; Go To Special; print preview (`preview.rs`), whose
   controls are its own; and the grouping and unhide dialogs.
 - **M** ~~Task panes docked at the right for what Excel shows in one
   (Format Chart Area, PivotTable Fields, Comments).~~ Done 2026-12-14:
@@ -4871,7 +4871,7 @@ colour, radius or font size of its own.
   without a window; docking, F6, the rail and a reply in a headless
   one), `workbook/comments_pane.rs`, `workbook/shell_keys.rs`. Left:
   Format Chart Area is the pane's frame only, opened by nothing but the
-  debug switch `ZCEL_TASK_PANE=formatchartarea`: the options of Edit
+  debug switch `AXCEL_TASK_PANE=formatchartarea`: the options of Edit
   Chart move in when `charts.rs` is rebuilt (call
   `Workbook::open_task_pane(PaneId::FormatChart, ..)` and fill the
   body in `render_task_pane`). PivotTable Fields
@@ -4895,7 +4895,7 @@ colour, radius or font size of its own.
   `workbook/preview.rs`, `workbook/settings.rs`. Left: templates, a
   search of the recent files, pinning, Favorites, the folder's files on
   Save As, Share and Account; on Print, copies, the printer, a range of
-  pages, Show Margins and Zoom to Page; in Options, the settings zcel
+  pages, Show Margins and Zoom to Page; in Options, the settings axcel
   does not have. KeyTips on the navigation are the ribbon's work: each
   item has its letter (`backstage::Item::keytip`) and
   `Workbook::backstage_press` runs it.
@@ -4931,14 +4931,14 @@ colour, radius or font size of its own.
 
 ### F3. The grid
 
-Exit: a screenshot of a fixture workbook in zcel and one in Excel differ
+Exit: a screenshot of a fixture workbook in axcel and one in Excel differ
 only where fonts differ.
 
 - **S** ~~Headers, gridlines, the selection border and fill handle, the
   copy outline and the freeze lines in Excel's colours and weights.~~
   Done 2026-12-14, with the sizes under them. The grid is sized from the
   book's default font as Excel sizes it, by rules read from Excel through
-  COM and kept in `crates/zcel/src/state/metrics.rs` with the measured
+  COM and kept in `crates/axcel/src/state/metrics.rs` with the measured
   tables as tests: a column is counted in the font's widest digit at the
   font's own size (64 px for Calibri or Aptos Narrow 11, where it was
   68 to 73), a row is as tall as a line of the font (20 px, where it was
@@ -4973,7 +4973,7 @@ only where fonts differ.
   pointing, fill target) lies where the selection's border does, over a
   line of the sheet's colour so its gaps show. Left: Excel's widths at
   scales other than 100% (its digit is rounded in device pixels, so its
-  default column is 68.6 logical px at 175%; zcel keeps 64, decision 12
+  default column is 68.6 logical px at 175%; axcel keeps 64, decision 12
   of the design); the pixel or two Excel's hinted fonts differ by (Arial
   above 32 pt, Aptos Narrow above 22 pt, Times New Roman, Segoe UI); the
   extra pixel Excel gives a row whose font is not the book's default;
@@ -4986,11 +4986,11 @@ only where fonts differ.
   a new test (`default_columns_at_100_percent_are_as_wide_as_excel_makes_them`).
   A sheet's own default column width is read and kept: `defaultColWidth`
   as a stored width, else `baseColWidth` digits padded and rounded up to
-  eight pixels, as measured in Excel (`zcel_core::DefaultColWidth`,
+  eight pixels, as measured in Excel (`axcel_core::DefaultColWidth`,
   `GridState::default_col_width`; tests
   `a_sheets_default_column_width_is_the_one_its_file_gives`,
   `a_sheets_default_column_width_is_read_and_kept` in
-  `crates/zcel_io/tests/fidelity.rs`). Fixed in review: the row headers
+  `crates/axcel_io/tests/fidelity.rs`). Fixed in review: the row headers
   were a digit short with hidden rows on screen and widened a row early
   under frozen rows (`fit_row_header`; test
   `row_headers_fit_the_last_row_drawn_past_hidden_and_frozen_rows`); a
@@ -5011,7 +5011,7 @@ only where fonts differ.
   bars beside the cells (they lay over them, 11 px), a rounded track and
   an 8 px thumb, and an arrow button at each end that scrolls one line;
   named for screen readers (`Workbook::scroll_bar` in
-  `crates/zcel/src/workbook.rs`; test
+  `crates/axcel/src/workbook.rs`; test
   `a_scroll_bars_lane_is_what_its_arrow_buttons_leave`). Done
   2026-12-14 (branch `f3/grid-finish`): the horizontal bar is in the
   sheet-tab bar, right of the tabs, which take 60 % of it (Excel's
@@ -5047,17 +5047,17 @@ only where fonts differ.
   Left: the filtered funnel's shape and a resolved thread's grey were
   not measured; the spill shadow is drawn along the sides only (not
   round the corners); Excel's dropdown buttons change on hover and
-  press, zcel's do not.
+  press, axcel's do not.
 
 ### F4. Themes
 
-Exit: zcel follows the system's theme and contrast setting as Excel
+Exit: axcel follows the system's theme and contrast setting as Excel
 does, and each theme passes the same comparisons.
 
 - **M** ~~Dark, as Excel's dark theme draws it (dark chrome; cells keep
   their file's colours unless the dark-cells option is on).~~ Done
   2026-12-14: every dialog, menu, dropdown, bar, popup and the print
-  preview was opened in the debug build with `ZCEL_APPEARANCE=dark`,
+  preview was opened in the debug build with `AXCEL_APPEARANCE=dark`,
   captured by its window handle and looked at (`docs/design.md` 8.2).
   All read; the one token changed is the dark danger red, lightened from
   Fluent's `#DC626D` (4.16 to 1) to `#DE6D77` (4.54), decision 19. The
@@ -5074,7 +5074,7 @@ does, and each theme passes the same comparisons.
   `Theme::contrast` maps them onto every token as `docs/design.md`
   section 7 says (7.1 for what was decided on the way); no shadows are
   drawn. The system is asked again when a window is activated or the
-  system's mode changes. `ZCEL_APPEARANCE=contrast` draws Windows' Night
+  system's mode changes. `AXCEL_APPEARANCE=contrast` draws Windows' Night
   sky palette. Tests feed the reader fake registry values (Night sky's,
   a broken colour, the flag off), check the mapping, and hold the four
   contrast themes of Windows 11 to the same contrast checks as light and
@@ -5088,7 +5088,7 @@ does, and each theme passes the same comparisons.
   does not exist yet), with Excel's names: Use system setting, White,
   Black. Kept as `office-theme` in `settings.txt` beside
   `formula-language`, applied at once to every window;
-  `ZCEL_APPEARANCE` overrides it at startup and a pick overrides that.
+  `AXCEL_APPEARANCE` overrides it at startup and a pick overrides that.
   A contrast theme of the system wins over it, as in Excel. Tests in
   `workbook/settings.rs` (the file, the precedence, the menu) and
   `workbook/theme.rs` (`the_choice_and_the_system_decide_the_set`).
@@ -5099,9 +5099,9 @@ does, and each theme passes the same comparisons.
   `workbook/motion.rs` fades and slides menus and dropdowns in over 150
   ms and dialogs, panes and the question box over 250 ms on
   `curve_decelerate_mid`, through gpui-pre's `with_animation`, which
-  stops when `App::reduce_motion` is set. zcel sets that from Windows'
+  stops when `App::reduce_motion` is set. axcel sets that from Windows'
   Animation effects, read from bit 33 of `UserPreferencesMask` in the
-  registry (`docs/design.md` 2.7), or from `ZCEL_REDUCE_MOTION`. Tests
+  registry (`docs/design.md` 2.7), or from `AXCEL_REDUCE_MOTION`. Tests
   in `motion.rs` and `system.rs`. Left: leaving animations, hover and
   pressed transitions (waiting on GPUI, below), submenus inside an open
   menu, and reduced motion on macOS and Linux.
@@ -5109,7 +5109,7 @@ does, and each theme passes the same comparisons.
 ## After 0.3: the 0.4 plan
 
 Drafted 2026-12-14 from the survey in `docs/excel-gaps.md`, which holds
-for every gap what Excel does, what zcel has towards it, what it needs
+for every gap what Excel does, what axcel has towards it, what it needs
 and the evidence. Nothing below is started. 0.3 is done but for what
 waits on others, and the Fluent plan is being built; this plan is the
 rest of Excel 365 for Windows that is in scope, 124 gaps: 32 S, 64 M,
@@ -5117,16 +5117,16 @@ rest of Excel 365 for Windows that is in scope, 124 gaps: 32 S, 64 M,
 
 Order. Within each group, items go by how often a spreadsheet user
 meets the gap, not by ease. The groups go the same way, with two
-exceptions made for the team: 0.4-A is engine work in `zcel_core` alone
-and 0.4-B is file and model work in `zcel_io` and `zcel_core`, so both
+exceptions made for the team: 0.4-A is engine work in `axcel_core` alone
+and 0.4-B is file and model work in `axcel_io` and `axcel_core`, so both
 start now beside the Fluent plan, which changes only the app crate; and
 0.4-B is data loss, which principle 1 puts first anyway. From 0.4-C on,
 items need the interface, and most of them a ribbon control that F1
 already shows disabled; their dialogs are built on F2's controls.
 
 The test, wherever Excel can be asked: Excel 365 for Windows makes the
-case over COM (`tools/oracle/windows/`), zcel does the same, and the two
-results agree cell for cell or part for part; and Excel opens what zcel
+case over COM (`tools/oracle/windows/`), axcel does the same, and the two
+results agree cell for cell or part for part; and Excel opens what axcel
 writes without repair (`resave-check.ps1` and `write_files_for_excel`).
 
 Lanes. These can run at the same time, by separate engineers, without
@@ -5134,18 +5134,18 @@ editing the same files:
 
 | Lane | Group | Files | Can start |
 | --- | --- | --- | --- |
-| Functions | 0.4-A | `zcel_core/src/formula/eval/*.rs`, `formula/catalog.rs` | now |
-| Calculation | 0.4-A | `zcel_core/src/book/calc.rs`, `book/deps.rs`, `formula/eval.rs` | now |
-| Cell formats kept | 0.4-B | `zcel_core/src/style.rs`, `zcel_io/src/styles.rs` | now |
-| Sheet structure kept | 0.4-B | `zcel_io/src/cells.rs`, `layout.rs`, `package.rs`, `zcel_core/src/book/` (a new outline module) | now |
-| Files | 0.4-B, 0.4-K | `zcel_io/src/archive.rs`, `lib.rs`, new reader and writer modules | now |
-| Chart kinds | 0.4-H | `zcel_core/src/chart.rs`, `chart/`, `zcel_io/src/charts.rs` | now (the layouts; galleries after F1) |
-| Number formats and Flash Fill | 0.4-J, 0.4-D | `zcel_core/src/format.rs`; a new `zcel_core/src/flash_fill.rs` | now (the engines; the commands after F1) |
-| Interface | 0.4-C onwards | `zcel/src/state/`, `zcel/src/workbook/`, `zcel/src/ribbon/content/` | as F1 and F2 land, coordinated with their owners |
+| Functions | 0.4-A | `axcel_core/src/formula/eval/*.rs`, `formula/catalog.rs` | now |
+| Calculation | 0.4-A | `axcel_core/src/book/calc.rs`, `book/deps.rs`, `formula/eval.rs` | now |
+| Cell formats kept | 0.4-B | `axcel_core/src/style.rs`, `axcel_io/src/styles.rs` | now |
+| Sheet structure kept | 0.4-B | `axcel_io/src/cells.rs`, `layout.rs`, `package.rs`, `axcel_core/src/book/` (a new outline module) | now |
+| Files | 0.4-B, 0.4-K | `axcel_io/src/archive.rs`, `lib.rs`, new reader and writer modules | now |
+| Chart kinds | 0.4-H | `axcel_core/src/chart.rs`, `chart/`, `axcel_io/src/charts.rs` | now (the layouts; galleries after F1) |
+| Number formats and Flash Fill | 0.4-J, 0.4-D | `axcel_core/src/format.rs`; a new `axcel_core/src/flash_fill.rs` | now (the engines; the commands after F1) |
+| Interface | 0.4-C onwards | `axcel/src/state/`, `axcel/src/workbook/`, `axcel/src/ribbon/content/` | as F1 and F2 land, coordinated with their owners |
 
 The two 0.4-A lanes share `catalog.rs` and `docs/functions.md` only
 where a function is added, which merges easily. Interface items whose
-logic lives in `GridState` (`zcel/src/state/`) can be built and tested
+logic lives in `GridState` (`axcel/src/state/`) can be built and tested
 there before their dialog or ribbon control exists.
 
 ### 0.4-A. The engine: missing functions and calculation features
@@ -5153,7 +5153,7 @@ there before their dialog or ribbon control exists.
 Exit: `docs/functions.md` lists every function on Microsoft's
 alphabetical list that is in scope (`docs/excel-gaps.md`, "Functions"),
 each checked against Excel; every calculation feature the later groups
-need has its API in `zcel_core`, tested without a window.
+need has its API in `axcel_core`, tested without a window.
 
 - **M** ~~GETPIVOTDATA: the value a PivotTable shows for a data field and
   pairs of field and item, from the table's laid-out lines
@@ -5174,7 +5174,7 @@ need has its API in `zcel_core`, tested without a window.
   for a value picked while typing, for 0.4-E; Excel's own text for it
   cannot be read over COM, so it is checked only by finding the value
   again. Left: tables with fields only across the top or with no field,
-  which zcel does not refresh, so their cases (134) could not be run;
+  which axcel does not refresh, so their cases (134) could not be run;
   grouped fields, calculated items, hidden items, values shown as a
   share and fields with a caption were not compared with Excel.
 - **M** ~~Data tables computed: a `TABLE(row_input, col_input)` block of
@@ -5212,7 +5212,7 @@ need has its API in `zcel_core`, tested without a window.
   the table; a table that reads another table is computed
   after it, where Excel computes tables in an order of its own and can
   show the earlier table's previous values until the next
-  recalculation; zcel shows what Excel shows after F9.
+  recalculation; axcel shows what Excel shows after F9.
 - **S** ~~Goal Seek's search: one cell changed until a formula reaches a
   target, as Excel's Goal Seek does (its iteration count, tolerance and
   starting steps), returning the value found or that none was. Done
@@ -5234,7 +5234,7 @@ need has its API in `zcel_core`, tested without a window.
   limits, `tools/oracle/windows/make-goal-seek.ps1`): 1,080 agree,
   what Excel refuses included (solutions to 13 digits, the value a
   failed search leaves to nine), and for the eight searches
-  named in the test zcel takes another path to an answer within the
+  named in the test axcel takes another path to an answer within the
   maximum change (or to none, as Excel). Left: the dialog and its
   status box (0.4-F); those eight paths.
 - **S** ~~Direct precedents and dependents of a cell: the cells, ranges,
@@ -5262,7 +5262,7 @@ need has its API in `zcel_core`, tested without a window.
   (formulas resulting in errors, numbers stored as text, inconsistent
   formulas and the rest), each switchable, run over the cells drawn, with `ignoredErrors` honoured.
   Done when the cells flagged in files Excel made (and the rule of each,
-  read through `Range.Errors`) are the cells zcel flags.~~
+  read through `Range.Errors`) are the cells axcel flags.~~
   Done 2026-12-14 in the engine: `book/error_check.rs` has the ten
   rules as `ErrorCheck`, each a query on one cell
   (`Book::error_check_applies`, `error_checks_at`), the options that
@@ -5276,7 +5276,7 @@ need has its API in `zcel_core`, tested without a window.
   for the purpose (`tools/oracle/windows/make-error-checks.ps1`), and
   by the unit tests. The rules are Excel's as observed, narrower than
   their names: see the head of `error_check.rs`. Left: the survey's
-  check found that `ignoredErrors` is kept by `zcel_io` as XML it
+  check found that `ignoredErrors` is kept by `axcel_io` as XML it
   passes through and never reaches the book, so the reader must parse
   it into `set_ignored_errors` (and write it back) with
   `ErrorCheck::from_file_attribute`; the green corners, the smart tag
@@ -5285,7 +5285,7 @@ need has its API in `zcel_core`, tested without a window.
   column cell holding another formula was not marked by Excel when
   the formula was written over COM, so it is not marked here; a typed
   value is. Which rule Excel names first when several apply to a cell
-  is unchecked: zcel takes them in Excel's numbering.
+  is unchecked: axcel takes them in Excel's numbering.
 - **M** ~~Step evaluation: a formula evaluated one part at a time, each
   step giving the text span to underline and the value it became, with
   Step In to a referenced cell's formula and Step Out, as Evaluate
@@ -5327,7 +5327,7 @@ need has its API in `zcel_core`, tested without a window.
   February as the 28th and divides by the length of the year of
   purchase or by 365. Basis 2 is `#NUM!`. For a period between 0 and 1
   Excel's AMORDEGRC returns whatever its previous call left in memory
-  (the last result, or a denormal number); zcel gives the first
+  (the last result, or a denormal number); axcel gives the first
   period's amount, and those cases are not in the file. Found on the
   way and fixed: YEARFRAC on basis 0 was a day short from the end of a
   February to a 31st (30/360 where Excel has 31/360); 1,100 YEARFRAC
@@ -5344,7 +5344,7 @@ need has its API in `zcel_core`, tested without a window.
   places (`bessel-zeros.txt`). Excel's own values are right to about
   eight digits only (BESSELJ(0, 0) is 1.00000000283141), because it
   uses the polynomial approximations of Abramowitz and Stegun with
-  recurrence over the order, so zcel uses the same method and
+  recurrence over the order, so axcel uses the same method and
   constants rather than a more accurate one: matching all of Excel's
   digits, wrong ones included, is what keeps a workbook's comparisons
   and rounded results the same. Three of Excel's coefficients differ
@@ -5366,16 +5366,16 @@ need has its API in `zcel_core`, tested without a window.
   sixteen formula languages. Excel computed 309 cases
   (`tools/oracle/windows/make-function-cases.ps1` over
   `function-cases/math-small.txt`), and
-  `small_math_and_text_agree_with_excel` compares zcel with them. What
+  `small_math_and_text_agree_with_excel` compares axcel with them. What
   Excel does that its documentation does not say: FACTDOUBLE and
   MULTINOMIAL refuse logical values and FACTDOUBLE a range of several
   cells, as the Analysis ToolPak's functions do; FACTDOUBLE takes -1 as
   0; MULTINOMIAL stops at a sum of 170; ECMA.CEILING is CEILING and
   ISO.CEILING is CEILING.PRECISE; ENCODEURL encodes `~` and gives
   `#VALUE!` past 32,766 characters. Excel's MULTINOMIAL is off in the
-  last digits (1259.999999999999 for 2, 3 and 4); zcel gives the whole
+  last digits (1259.999999999999 for 2, 3 and 4); axcel gives the whole
   number. One case differs: ENCODEURL of a very small number, because
-  zcel turns a number into text as a cell shows it (`1.5E-10`) where
+  axcel turns a number into text as a cell shows it (`1.5E-10`) where
   Excel writes `0.00000000015`, which is the same for `&` and every
   text function and is outside this item.
 - **L** FORECAST.ETS, FORECAST.ETS.CONFINT, FORECAST.ETS.SEASONALITY and
@@ -5433,7 +5433,7 @@ need has its API in `zcel_core`, tested without a window.
   after it and computed, equal to Excel's stored value to the last
   bit, and a chain of formulas reading rounded cells
   (`tools/oracle/windows/make-precision.ps1`). Left: `fullPrecision`
-  read from and written to the file (`zcel_io`, which should call
+  read from and written to the file (`axcel_io`, which should call
   `set_precision_as_displayed` after loading the cells; a file Excel
   saved already holds rounded values); the option and its warning
   (interface). Not done: changing a cell's format while the setting is
@@ -5459,7 +5459,7 @@ need has its API in `zcel_core`, tested without a window.
   writes them and read back to Excel's `Formula2`, and 15 typed forms
   (`tools/oracle/windows/make-r1c1.ps1`). Left: the option and the
   column headers as numbers (interface); `refMode` read from and
-  written to the file (`zcel_io`, which should call
+  written to the file (`axcel_io`, which should call
   `set_reference_style`); names shown in R1C1 in the Name Manager
   (`to_r1c1` of the definition for the active cell).
 - **M** ~~Double-byte text: ASC, DBCS, JIS, PHONETIC, LENB, LEFTB, MIDB,
@@ -5473,7 +5473,7 @@ need has its API in `zcel_core`, tested without a window.
   `double_byte_text_functions_agree_with_excel`). What Excel in English
   does: ASC and DBCS return their text unchanged, full-width and
   half-width alike; PHONETIC is `#N/A` for every reference; JIS is not
-  a function (`#NAME?`), so zcel has none; LEFTB and RIGHTB count whole
+  a function (`#NAME?`), so axcel has none; LEFTB and RIGHTB count whole
   characters, and LENB, MIDB, REPLACEB, FINDB and SEARCHB count UTF-16
   code units, so a character outside the Basic Multilingual Plane is
   two in them (LENB of an emoji is 2 where LEN is 1) and MIDB can cut
@@ -5481,11 +5481,11 @@ need has its API in `zcel_core`, tested without a window.
   the end and SEARCHB does not; a position or count of 2,147,483,648
   or more is `#VALUE!` in MIDB and REPLACEB. The two cases that differ:
   Excel refuses to enter PHONETIC with a constant instead of a
-  reference, and zcel enters it and shows `#N/A`. Left: the
+  reference, and axcel enters it and shows `#N/A`. Left: the
   double-byte behaviour (two bytes for a full-width character, width
   conversion in ASC, DBCS and JIS, furigana from PHONETIC) is not
   built and not checked: it needs an Excel whose default language is
-  Japanese, Chinese or Korean, which this machine's is not, and zcel
+  Japanese, Chinese or Korean, which this machine's is not, and axcel
   has no such setting yet.
 - **M** ~~BAHTTEXT, the ten Thai functions (THAIDIGIT, THAIYEAR,
   ROUNDBAHTUP and the others) and USDOLLAR. Done when they match the
@@ -5503,11 +5503,11 @@ need has its API in `zcel_core`, tested without a window.
   THAINUMSTRING, THAISTRINGLENGTH, THAIYEAR, ISTHAIDIGIT, ROUNDBAHTDOWN,
   ROUNDBAHTUP) take one argument and are `#VALUE!` in Excel 365 for
   every argument tried (an error in the argument comes through, and
-  ranges and arrays give one `#VALUE!` each); zcel does the same, on
+  ranges and arrays give one `#VALUE!` each); axcel does the same, on
   the ground that a workbook should show what Excel shows. Whether an
   Excel set up for Thai computes them was not checked: this machine's
   is not. Found on the way and fixed in DOLLAR and FIXED: digits past
-  the fifteenth are zeros, as Excel writes them, where zcel wrote the
+  the fifteenth are zeros, as Excel writes them, where axcel wrote the
   binary value's (`DOLLAR(1E+22)`); a result past 255 characters is
   `#VALUE!`; DOLLAR with its second argument left empty has no
   decimals; and a negative amount that rounds to zero keeps its
@@ -5517,12 +5517,12 @@ need has its API in `zcel_core`, tested without a window.
   Microsoft's examples and a set of others match Excel's results.~~ Done
   2026-12-14, and not as a subset: all of XPath 1.0 (every axis, node
   test, operator and the 27 functions of the core library) over an XML
-  reader of zcel's own (`formula/eval/xml.rs`, `xpath.rs`; no crate
+  reader of axcel's own (`formula/eval/xml.rs`, `xpath.rs`; no crate
   was added). Excel computed 1,256 cases
   (`function-cases/filterxml.txt`, `filterxml-more.txt`,
   `filterxml_agrees_with_excel`): queries of every kind over five
   documents, 87 documents well formed and not, and the reading of some
-  130 node texts; zcel agrees on all but 30, which are all one thing (below). What was
+  130 node texts; axcel agrees on all but 30, which are all one thing (below). What was
   learned of Excel, which uses MSXML: a node gives its own text, not
   its descendants', each piece with its ends trimmed, and `#VALUE!`
   where that is empty or the node is text, a comment or an
@@ -5533,7 +5533,7 @@ need has its API in `zcel_core`, tested without a window.
   compares the name as written, so `/b` finds `<b xmlns="u">`; white
   space between markup is no node but counts in string values;
   `number('- 5')` is -5; `6div3` is an error. Left: the 30 cases are
-  texts Excel reads as a number, date or time and zcel's reading of
+  texts Excel reads as a number, date or time and axcel's reading of
   typed text (`CellValue::parse_input_in`, outside this lane) does
   not: fractions (`3 1/2`), times past 24 hours or with one part
   (`25:00:00`, `3:`, `12 PM`), negatives in parentheses, `%5`, `- 5`,
@@ -5545,7 +5545,7 @@ need has its API in `zcel_core`, tested without a window.
   the differences VALUE and its relatives, arithmetic, NUMBERVALUE and a
   CSV field have; and a number turned into text as Excel writes it in
   each place. Done when a corpus typed into Excel agrees.~~ Done
-  2026-12-14 (`zcel_core/src/entry.rs`, `entry/`): 10,398 entries typed
+  2026-12-14 (`axcel_core/src/entry.rs`, `entry/`): 10,398 entries typed
   into Excel 365 for Windows, English (United States), each looked at in
   nine ways (`entries_are_read_as_excel_reads_them`,
   `entry/oracle/*.txt`), numbers compared to the last bit. 93,190 of
@@ -5565,7 +5565,7 @@ need has its API in `zcel_core`, tested without a window.
   afternoon), and only `EN_US` exists, since no other was checked. A
   cell keeps what was typed beside its value, so an undo restores its
   format, and `Book::edit_text` writes what the formula bar shows from
-  the value. TEXTSPLIT gives text, as Excel's does, where zcel gave
+  the value. TEXTSPLIT gives text, as Excel's does, where axcel gave
   numbers. Formulas entered with `+`, `-` or `@` in front are read by
   `Book::set_input` alone and not by `apply_inputs`, which also takes
   data nobody typed. A CSV file gets all fifteen digits of a General
@@ -5575,15 +5575,15 @@ need has its API in `zcel_core`, tested without a window.
   there is still text until it asks `Book::signed_formula`; it draws
   General numbers in a narrow cell by its own rule and not
   `entry::general_fitting`; CSV import keeps `007` as text, and reads
-  two-digit years by 2029, in `zcel_io`; Excel's correction of formulas
+  two-digit years by 2029, in `axcel_io`; Excel's correction of formulas
   that do not parse; digits of other scripts; text in arithmetic in a
   book that counts from 1904, whose dates are read as 1900 serials.
 
 ### 0.4-B. Stop the data loss the survey found
 
 Exit: Excel's two probe workbooks (`docs/excel-gaps.md`, "How it was
-found") come back from zcel's save with nothing dropped, and
-`docs/limitations.md` has no "Data-loss risk" for a format zcel reads.
+found") come back from axcel's save with nothing dropped, and
+`docs/limitations.md` has no "Data-loss risk" for a format axcel reads.
 
 - **M** ~~Row and column groups kept: `outlineLevel` and `collapsed` on
   rows and columns, the sheet's outline levels and `outlinePr`, held in
@@ -5591,10 +5591,10 @@ found") come back from zcel's save with nothing dropped, and
   hidden lines as Excel moves them, and written back. Done when Excel's
   grouped sheets (rows, columns, nested, collapsed, summary rows above)
   round-trip, and after inserting and deleting lines inside and beside
-  a group zcel writes the levels Excel writes.~~
+  a group axcel writes the levels Excel writes.~~
   Done 2026-12-14: the levels, collapsed marks and summary sides are in
-  the book per sheet and axis (`zcel_core/src/book/outline.rs`), read by
-  `zcel_io`'s `cells.rs` and `layout.rs` and written by its `outline.rs`
+  the book per sheet and axis (`axcel_core/src/book/outline.rs`), read by
+  `axcel_io`'s `cells.rs` and `layout.rs` and written by its `outline.rs`
   (the levels through the writer, the marks, the deepest levels and
   `outlinePr` patched in; `package::merge_sheet_pr` keeps the file's
   other outline settings). They move with inserted and deleted lines
@@ -5607,15 +5607,15 @@ found") come back from zcel's save with nothing dropped, and
   `set_outline_summary_before`, each returning an `OutlineUndo` for
   `undo_outline`, and `outline_groups` listing the brackets for an
   outline bar. `groups_survive_a_load_and_save` and
-  `groups_change_as_excel_changes_them` in `zcel_io/tests/structure.rs`
+  `groups_change_as_excel_changes_them` in `axcel_io/tests/structure.rs`
   hold it: the second runs the 189 cases Excel ran over COM
   (`tools/oracle/windows/make-outline.ps1`: `Range.Group`, `Ungroup`,
   `ShowDetail`, `Outline.ShowLevels`, `ClearOutline`, insert, delete,
   hide, sort, the summary sides), saves, and compares each row's and
   column's level, hidden state and mark with Excel's sheet, Excel's
-  refusals with zcel's, and undoes every step. Seven cases are listed
+  refusals with axcel's, and undoes every step. Seven cases are listed
   there as differing in marks only (`OTHER_MARKS`, and
-  `docs/limitations.md`). Excel opens zcel's saves without repair
+  `docs/limitations.md`). Excel opens axcel's saves without repair
   (`write_files_for_excel` there, run by `resave-check.ps1`). Decided:
   `Book::set_lines_hidden` stays the plain setter the loader, the filter
   and undo use, and the marks are kept up by `hide_lines`.
@@ -5629,7 +5629,7 @@ found") come back from zcel's save with nothing dropped, and
   (`StyleName`, interned so the style stays `Copy`; `None` is Normal),
   so copying, filling, sorting and Format Cells carry it like any other
   field, and a patch that does not name a style keeps it. The reader
-  (`zcel_io/src/styles.rs`) takes `cellStyleXfs`, `cellStyles` and each
+  (`axcel_io/src/styles.rs`) takes `cellStyleXfs`, `cellStyles` and each
   format's `xfId`. `rust_xlsxwriter` cannot write an `xfId`, so the
   writer marks a styled format's font with a charset and family that
   number the style, and `styles::Marks::apply`, run on the finished
@@ -5638,13 +5638,13 @@ found") come back from zcel's save with nothing dropped, and
   with its style's, and points the cell at the style's own font, fill,
   border and number format records where they are the same: Excel lets
   a cell follow a later change of its style only then (checked in Excel
-  over COM: turning Good's font red reddens the cell saved by zcel, and
+  over COM: turning Good's font red reddens the cell saved by axcel, and
   not the one whose font was changed over the style, as in Excel's own
   file). Held by `cells_come_back_in_their_named_styles`,
   `formatting_a_styled_cell_keeps_its_style_and_overrides_it`,
   `a_book_written_from_scratch_keeps_the_looks_of_styled_cells` and
   `a_gradient_in_a_named_style_is_written_with_both` in
-  `zcel_io/tests/cell_formats.rs` and the unit tests of `styles.rs`;
+  `axcel_io/tests/cell_formats.rs` and the unit tests of `styles.rs`;
   `open-check.ps1` opens the saves cleanly. Left: a styled cell written
   without the file its style is in (pasted into another book, or a save
   from scratch) keeps its look in Normal; nothing lists or applies
@@ -5666,7 +5666,7 @@ found") come back from zcel's save with nothing dropped, and
   `Underline::SingleAccounting` and `DoubleAccounting`, `Script` and
   `CellStyle::gradient` (`GradientFill`, an interned `Gradient`: linear
   at a degree or from a rectangle, with its stops) in
-  `zcel_core/src/style.rs`, read and written in `zcel_io/src/styles.rs`
+  `axcel_core/src/style.rs`, read and written in `axcel_io/src/styles.rs`
   (the gradient through a mark, as the named style is, the writer
   having no gradient). The grid draws them as Excel does, measured from
   Excel's own pictures of cells at 175%: text centred over the cell and
@@ -5683,23 +5683,23 @@ found") come back from zcel's save with nothing dropped, and
   square, one from a rectangle from its inner rectangle to the edges;
   `styling::paint_gradient`). Held by
   `the_formats_the_model_lacked_survive_a_load_and_save` in
-  `zcel_io/tests/cell_formats.rs`, `gradient_tests` in `style.rs`, and
+  `axcel_io/tests/cell_formats.rs`, `gradient_tests` in `style.rs`, and
   the tests of `styling.rs`, `rich.rs` and `workbook.rs` named for each
   look. Left: the test compares each value after a load, save and load,
   and Excel's reading of the save over COM, not `styles.xml` byte for
-  byte (zcel numbers its records anew); Format Cells does not offer
+  byte (axcel numbers its records anew); Format Cells does not offer
   them yet (0.4-J; `docs/limitations.md` lists what the drawing leaves
   out: reading order, the taller row of an accounting underline,
   wrapped and merged cases, printing); runs of rich text still read an
-  accounting underline as a plain one (`zcel_io/src/cells.rs`).
+  accounting underline as a plain one (`axcel_io/src/cells.rs`).
 - **S** ~~Data tables kept: the `t="dataTable"` formula and its inputs
   (`r1`, `r2`, `dt2D`, `dtr`) on the block, and `calcMode="autoNoTable"`,
   written back; the block shows its cached values until 0.4-A computes
   it. Done when Excel's data-table sheet round-trips and Excel recomputes
-  the table after opening zcel's save.~~
+  the table after opening axcel's save.~~
   Done 2026-12-14: each sheet holds its data tables (the results' range
   and the row and column input cells, with Excel's deleted marks;
-  `zcel_core/src/book/data_tables.rs`), read in `zcel_io`'s `cells.rs`
+  `axcel_core/src/book/data_tables.rs`), read in `axcel_io`'s `cells.rs`
   and written onto the first result by its `data_tables.rs`; the results
   are cells holding the file's values. `CalcSettings::tables_on_request`
   is `autoNoTable`. A table is kept whole as Excel keeps it: rows and
@@ -5717,8 +5717,8 @@ found") come back from zcel's save with nothing dropped, and
   differing, where Excel saved a table a row short),
   `data_tables_survive_a_load_and_save` and
   `automatic_except_for_data_tables_survives_a_load_and_save` in
-  `zcel_io/tests/structure.rs`, and the unit tests of both modules.
-  Excel opens zcel's saves without repair, shows the TABLE formulas and
+  `axcel_io/tests/structure.rs`, and the unit tests of both modules.
+  Excel opens axcel's saves without repair, shows the TABLE formulas and
   recalculates the results when a value beside a table changes
   (`tools/oracle/windows/check-data-table.ps1`). Decided: a table or an
   input cell is not cut to another sheet (refused; what Excel does there
@@ -5739,19 +5739,19 @@ found") come back from zcel's save with nothing dropped, and
   (`Range.CellControl.Type`) and opens them cleanly. Left: the cell
   shows TRUE or FALSE, not a box, until 0.4-G, and nothing inserts one.
 - **S** ~~An advanced filter's state kept: `_xlnm._FilterDatabase` and the
-  sheet's `filterMode` when the filter is not zcel's AutoFilter. Done
-  when Excel can Clear the filter in zcel's save of its filtered sheet.~~
+  sheet's `filterMode` when the filter is not axcel's AutoFilter. Done
+  when Excel can Clear the filter in axcel's save of its filtered sheet.~~
   Done 2026-12-14: a sheet without an AutoFilter keeps the list Excel
   named `_xlnm._FilterDatabase` and whether the sheet is in filter mode
-  (`zcel_core/src/book/advanced_filter.rs`, `Book::advanced_filter`),
+  (`axcel_core/src/book/advanced_filter.rs`, `Book::advanced_filter`),
   the list moving with inserted and deleted rows and columns; both are
   written back (`package::with_advanced_filters`), also for a list that
   was filtered and cleared. `Book::clear_advanced_filter` shows the rows
   as Excel's Clear does, with undo. Held by
   `an_advanced_filter_survives_a_load_and_save` in
-  `zcel_io/tests/structure.rs` over a file Excel made
+  `axcel_io/tests/structure.rs` over a file Excel made
   (`tools/oracle/windows/make-advanced-filter.ps1`), whose `-Check` has
-  Excel open zcel's saves and clear the filter (`ShowAllData`), which it
+  Excel open axcel's saves and clear the filter (`ShowAllData`), which it
   does. Left: no command runs Clear on an advanced filter yet (0.4-C's
   Clear), and the criteria and extract ranges (`_xlnm.Criteria`,
   `_xlnm.Extract`) are carried as the file's text only: they stay when
@@ -5768,7 +5768,7 @@ found") come back from zcel's save with nothing dropped, and
   else). `tools/oracle/windows/make-cell-formats.ps1` has Excel make
   `cell-formats.xlsx` (sheet Numbers), and
   `dbnum_and_locale_general_number_formats_survive` in
-  `zcel_io/tests/cell_formats.rs` holds the codes through a load and
+  `axcel_io/tests/cell_formats.rs` holds the codes through a load and
   save. Left: Excel 365 keeps `[DBNum1]` to `[DBNum3]` and drops
   `[DBNum4]` when it is set through `NumberFormat`, so the fixture has
   no `[DBNum4]`; the fixture holds five formats, not every format of the
@@ -5778,7 +5778,7 @@ found") come back from zcel's save with nothing dropped, and
   open after asking for the password, and Save with a password writes
   them, through RustCrypto's crates (MIT or Apache; the report names the
   dependency). Standard (Office 2007) encryption is read too. Done when
-  books Excel encrypted open in zcel, zcel's open in Excel with the same
+  books Excel encrypted open in axcel, axcel's open in Excel with the same
   password, and a wrong password is refused with Excel's message.
 - **XL** Everything Excel stores in `.xlsb`, `.xls` and `.ods`, read:
   formatting, widths and heights, merges, notes, hyperlinks,
@@ -5800,8 +5800,8 @@ Names groups runs; none is shown disabled.
   subtotal; each column of a selection, with totals placed below or
   right), and More Functions opening Insert Function. Done when
   Excel's formulas for a set of selections, made through
-  `CommandBars.ExecuteMso("AutoSum")`, are zcel's.~~ Done 2026-12-14:
-  `zcel_core::autosum::auto_sum` gives, for a selection, the formula to
+  `CommandBars.ExecuteMso("AutoSum")`, are axcel's.~~ Done 2026-12-14:
+  `axcel_core::autosum::auto_sum` gives, for a selection, the formula to
   propose in the active cell (with the part Excel selects), the
   formulas to write at once, or the table whose totals row to turn on;
   `GridState::auto_sum` (`state/autosum.rs`) opens the entry with the
@@ -5811,7 +5811,7 @@ Names groups runs; none is shown disabled.
   151 small sheets (`tools/oracle/windows/autosum.ps1`, which reads the
   proposal from the cell editor over UI Automation, since COM is
   refused while a cell is edited; cases in `autosum-cases.txt`, results
-  in `crates/zcel_core/tests/oracle/autosum.txt`): the numbers right
+  in `crates/axcel_core/tests/oracle/autosum.txt`): the numbers right
   above, else right on the left, else the nearest above, else the
   nearest on the left, passing blanks and text on the way but not a
   date, a boolean or an error; a run that ends at a subtotal, or for
@@ -5825,9 +5825,9 @@ Names groups runs; none is shown disabled.
   `state/autosum.rs` and `alt_equals_proposes_a_sum_and_enter_takes_it`.
   More Functions opens Insert Function, and Formulas has the button
   too. Left: beside a table Excel writes a structured reference
-  (`=SUM(Table1[@[N]:[M]])`) where zcel writes `=SUM(B2:C2)`; whole
+  (`=SUM(Table1[@[N]:[M]])`) where axcel writes `=SUM(B2:C2)`; whole
   rows and columns selected were not compared (Excel then reads a
-  million cells; zcel stops at the last one in use).
+  million cells; axcel stops at the last one in use).
 - **M** ~~Format Painter: one paste of the copied formats (styles,
   conditional formats, merges, validation as Excel carries them), or
   many after a double-click until Esc, with Excel's cursor. Done when
@@ -5842,18 +5842,18 @@ Names groups runs; none is shown disabled.
   their edge, merged cells and conditional formats come along (rule
   formulas rewritten), plain formats unmerge, values stay, whole
   columns bring widths and whole rows heights. Engine in
-  `zcel_core/src/paint.rs` (`Book::paint_formats`,
+  `axcel_core/src/paint.rs` (`Book::paint_formats`,
   `Book::copy_conditional_rules`), state in
-  `zcel/src/state/format_painter.rs`, window in
-  `zcel/src/workbook/format_painter.rs`; their tests hold it, and
+  `axcel/src/state/format_painter.rs`, window in
+  `axcel/src/workbook/format_painter.rs`; their tests hold it, and
   `ribbon/facts.rs` the pressed button.
   Left: the cursor is the system's crosshair, not Excel's brush (GPUI
   offers no custom cursors); cells selected with the keyboard are not
   painted (Excel paints on Shift+arrows then Enter); whether Excel's
-  painter carries data validation was not established (zcel carries
+  painter carries data validation was not established (axcel carries
   none).
-- **M** Commands over what zcel has: the 35 or so controls F1 shows
-  disabled whose feature zcel already models, each given an action
+- **M** Commands over what axcel has: the 35 or so controls F1 shows
+  disabled whose feature axcel already models, each given an action
   (Top, Middle and Bottom Align, Orientation, indents, Accounting and
   Comma Style, the Bottom Border half, Double Underline, Clear Comments
   and Notes, Clear and Reapply filter, AutoFit, Default Width, Move or
@@ -5871,15 +5871,15 @@ Names groups runs; none is shown disabled.
   sources, from `Range.DataSeries` and `FillUp` and the rest, match.
   Done 2026-12-14, but for Across Worksheets and Justify: Fill Up and
   Fill Left; the Series dialog (`workbook/series_dialog.rs`) over
-  `zcel_core::series`, whose values are Excel's for the cases of
+  `axcel_core::series`, whose values are Excel's for the cases of
   `tools/oracle/windows/series-cases.txt`
-  (`crates/zcel_core/tests/series_oracle.rs`); and the Custom Lists
+  (`crates/axcel_core/tests/series_oracle.rs`); and the Custom Lists
   dialog (Options > Advanced > Edit Custom Lists,
   `workbook/custom_lists.rs`), its lists kept as `custom-lists` in
   `settings.txt` and followed by the fill handle and AutoFill in every
   window. Import takes typed text only, a list to each column or row, and
   asks which when the cells are several of both, as Excel does.
-  Left: Across Worksheets needs several sheets selected, which zcel has
+  Left: Across Worksheets needs several sheets selected, which axcel has
   not; Justify needs text measured by the grid and split by words.
 - **M** ~~Insert Function and Function Arguments: the dialog listing
   functions by category with search, and the arguments dialog showing
@@ -5894,7 +5894,7 @@ Names groups runs; none is shown disabled.
   the one the caret is in), what the function replaces (a constant) or is
   added to (`=1+2` gives `=1+2+PI()`), the boxes and the kind of value
   each takes, and the values beside them. The call is taken apart and put
-  together in `zcel_core/src/formula/arguments.rs`, the values come from
+  together in `axcel_core/src/formula/arguments.rs`, the values come from
   `Book::argument_value`, and `state/functions.rs` keeps the entry in
   step; cells pressed or dragged over go into the current box. Left: each
   argument's description is one sentence by its kind, not one of its own
@@ -5920,7 +5920,7 @@ Names groups runs; none is shown disabled.
   is under Left: Go To's Special button, Find & Select > Go To Special
   and its Formulas, Notes, Conditional Formatting, Constants and Data
   Validation (`workbook/special_dialog.rs`). `Book::special_cells`
-  (`zcel_core/src/book/special_cells.rs`) gives every area found; its
+  (`axcel_core/src/book/special_cells.rs`) gives every area found; its
   test holds the cells `Range.SpecialCells`, `RowDifferences`,
   `ColumnDifferences`, `CurrentArray` and `CurrentRegion` gave on one
   sheet, for one cell and for a block selected. Left: of several areas
@@ -5935,7 +5935,7 @@ Names groups runs; none is shown disabled.
   pictures: every choice of the dialog works, and Paste Link. A paste
   puts its formats on as the Format Painter does
   (`Book::copied_formats` and `Book::paint_copied` in
-  `zcel_core/src/paint.rs`), so Paste now brings conditional formats and
+  `axcel_core/src/paint.rs`), so Paste now brings conditional formats and
   the formats of blank cells. `state/clipboard.rs` holds what
   `Range.PasteSpecial` gave for each kind, each operation on each kind of
   cell, and the formulas of Paste Link; `transpose_references` what
@@ -5951,7 +5951,7 @@ Names groups runs; none is shown disabled.
   before overwriting, and a cut pasted over cells makes the formulas
   reading them `#REF!`, as in Excel (`docs/limitations.md`). Done when
   Excel's results for the same edits match.
-- **M** Office Clipboard: the pane of the last 24 items copied in zcel,
+- **M** Office Clipboard: the pane of the last 24 items copied in axcel,
   pasted from it, Paste All, Clear All. After F2's task panes. Done when
   copying several ranges and pasting each from the pane gives the cells
   each copy gave.
@@ -5965,7 +5965,7 @@ Forecast and Outline groups and its What-If Analysis menu runs.
   compare, with headers, Excel's comparison (case ignored, values as
   shown), and its message of how many were removed and remain. Done
   when `Range.RemoveDuplicates` over a set of ranges leaves the rows
-  zcel leaves.~~ Done 2026-12-14: `zcel_core/src/book/duplicates.rs`,
+  axcel leaves.~~ Done 2026-12-14: `axcel_core/src/book/duplicates.rs`,
   held by 36 cases run in Excel (`tests/fixtures/remove-duplicates.txt`),
   with tables, filters, links, notes and formats as looked up in Excel
   by hand. Excel's comparison is not of the values as shown alone: two
@@ -5976,7 +5976,7 @@ Forecast and Outline groups and its What-If Analysis menu runs.
   Text, Date in an order, Skip), and a destination; the same per-column
   types are offered by CSV import, closing its limitation. Done when
   `Range.TextToColumns` with each option gives the same cells. The
-  wizard is done (2026-12-14): `zcel_core/src/book/text_to_columns.rs`,
+  wizard is done (2026-12-14): `axcel_core/src/book/text_to_columns.rs`,
   held by 47 cases run in Excel (`tests/fixtures/text-to-columns.txt`),
   and `workbook/text_to_columns.rs`. Left: the types per column in CSV
   import (`ColumnType` is there for it), the Advanced settings, and
@@ -5987,9 +5987,9 @@ Forecast and Outline groups and its What-If Analysis menu runs.
   Outline, Clear Outline, and the settings (summary rows below,
   columns right, automatic styles). Needs the groups kept by 0.4-B.
   Done when the outlines Excel makes with `Group`, `AutoOutline` and
-  `ShowLevels` are what zcel makes and draws, and collapsing hides the
+  `ShowLevels` are what axcel makes and draws, and collapsing hides the
   rows Excel hides.~~ Done 2026-12-14: the groups' operations are 0.4-B's
-  (`zcel_core/src/book/outline.rs`), with what Hide Detail and Show
+  (`axcel_core/src/book/outline.rs`), with what Hide Detail and Show
   Detail do over a selection and the marks the bar draws
   (`Book::outline_marks`) beside them, and Auto Outline in
   `book/auto_outline.rs`, held by 79 cases run through
@@ -6004,7 +6004,7 @@ Forecast and Outline groups and its What-If Analysis menu runs.
   current subtotals, page breaks between groups, summary below or
   above; Remove All. Done when `Range.Subtotal` and `RemoveSubtotal`
   give the same cells, formulas and outline.~~ Done 2026-12-14:
-  `zcel_core/src/book/subtotal.rs` plans the edits, held by 80 cases run
+  `axcel_core/src/book/subtotal.rs` plans the edits, held by 80 cases run
   in Excel (`tests/fixtures/subtotal.txt`, recorded by
   `tools/oracle/windows/data-tools.ps1`), and `book/batch.rs` makes them
   as one step, all or none. The dialog is `workbook/subtotal.rs`, its
@@ -6024,7 +6024,7 @@ Forecast and Outline groups and its What-If Analysis menu runs.
   Excel.
 - **S** Data Table's dialog: row and column input cells over a
   selection, writing the block's `TABLE`, and edits inside a table
-  refused with Excel's message. Done when Excel opens zcel's table and
+  refused with Excel's message. Done when Excel opens axcel's table and
   computes the same values. The dialog is done (2026-12-14, the same
   files). Excel opens tables of one row, one column and both as its
   own, with the same values, also after a full calculation.
@@ -6032,9 +6032,9 @@ Forecast and Outline groups and its What-If Analysis menu runs.
   program inferred from the examples above (substrings by position or
   delimiter, case, concatenation, numbers and dates by their text),
   filling the column and offering to undo. The engine lives in
-  `zcel_core` and can be built now. Done when a corpus of a hundred
+  `axcel_core` and can be built now. Done when a corpus of a hundred
   example columns filled by Excel's `Range.FlashFill` is filled the
-  same, and where zcel cannot it fills nothing rather than guessing.
+  same, and where axcel cannot it fills nothing rather than guessing.
 - **M** Scenario Manager: scenarios read and written (`scenarios` is
   kept now), Add, Edit, Delete, Show, Merge from another sheet, the
   Summary and PivotTable reports, and the protection flag honoured.
@@ -6048,7 +6048,7 @@ Forecast and Outline groups and its What-If Analysis menu runs.
 - **M** Forecast Sheet: the dialog (end, confidence interval,
   seasonality, timeline and value ranges, missing points, aggregation)
   making a sheet with Excel's table of FORECAST.ETS formulas and a line
-  chart with bounds. Needs FORECAST.ETS. Done when the sheet zcel makes
+  chart with bounds. Needs FORECAST.ETS. Done when the sheet axcel makes
   for a series has Excel's formulas.
 
 ### 0.4-E. Views and windows
@@ -6061,7 +6061,7 @@ right to left, zeros and headings) shows as the file has it.
   numbers behind and the rest greyed, automatic breaks dashed and
   manual ones solid, breaks and the print area's edges dragged, zoom
   of its own, the view read and written. Built on
-  `zcel_core/src/print/paginate.rs` and `workbook/breaks.rs`. Done when
+  `axcel_core/src/print/paginate.rs` and `workbook/breaks.rs`. Done when
   the pages and breaks shown for the corpus are Excel's
   (`HPageBreaks`, `VPageBreaks`), and dragging a break writes Excel's.
 - **L** Page Layout view: each page with its margins, rulers, and
@@ -6088,7 +6088,7 @@ right to left, zeros and headings) shows as the file has it.
 - **M** Window commands: Arrange All (tiled, horizontal, vertical,
   cascade), Hide and Unhide a window, View Side by Side with
   Synchronous Scrolling, Reset Window Position, on each platform's
-  windowing. Done when each arranges zcel's windows as Excel does its
+  windowing. Done when each arranges axcel's windows as Excel does its
   own.
 - **M** Navigation pane: a task pane listing sheets with their tables,
   charts, pictures and names, going to each. After F2's panes.
@@ -6111,11 +6111,11 @@ Exit: the Formula Auditing group runs in full.
   the error's menu (its rule named, Convert to Number, Ignore Error,
   Edit in Formula Bar, Error Checking Options), the Error Checking
   dialog walking them, the rules switched in Options, `ignoredErrors`
-  read and written. Done when ignoring an error in zcel writes what
+  read and written. Done when ignoring an error in axcel writes what
   Excel writes and Excel's ignored errors stay ignored. Done 2026-12-14: `state/error_checks.rs`,
-  `workbook/error_checking.rs`, `zcel_io/src/ignored_errors.rs`. Checked
-  with Excel 365: it ignores the errors zcel wrote as ignored, six rules,
-  and zcel reads back those Excel added. Left: the fixes for omitted
+  `workbook/error_checking.rs`, `axcel_io/src/ignored_errors.rs`. Checked
+  with Excel 365: it ignores the errors axcel wrote as ignored, six rules,
+  and axcel reads back those Excel added. Left: the fixes for omitted
   cells, odd cells of a table column and misleading formats.
 - **M** ~~Evaluate Formula: the dialog over 0.4-A's step evaluation, with
   Evaluate, Step In, Step Out and Restart. Done when its steps are those
@@ -6128,7 +6128,7 @@ Exit: the Formula Auditing group runs in full.
 
 ### 0.4-G. Drawings: shapes, controls and pictures
 
-Exit: every object Excel draws on a sheet, zcel draws; shapes, text
+Exit: every object Excel draws on a sheet, axcel draws; shapes, text
 boxes and form controls can be made and edited; no drawing shows as a
 dashed outline.
 
@@ -6143,25 +6143,25 @@ dashed outline.
   list box, combo box, spin button, scroll bar, group box, label and
   button (which runs no macro), each linked to its cell and range as
   `ctrlProp` says, Format Control for each. Done when clicking each in
-  zcel changes its linked cell as in Excel, and the saved controls open
+  axcel changes its linked cell as in Excel, and the saved controls open
   in Excel with the same state.
 - **M** Cell checkboxes: Insert > Checkbox makes the selection's cells
   show a box for TRUE and FALSE, Space and a click toggle it, Delete
   clears it, and other values show as Excel shows them. Needs 0.4-B.
-  Done when checkbox cells made in zcel open in Excel as checkboxes.
+  Done when checkbox cells made in axcel open in Excel as checkboxes.
 - **M** Picture formatting: crop (with aspect ratios and to a shape),
   rotate and flip, alt text for every object, Reset, Compress, border
-  and the common effects. Done when Excel reads back zcel's crop,
+  and the common effects. Done when Excel reads back axcel's crop,
   rotation and alt text as set.
 - **M** Copying charts, shapes and pictures: copied, cut and pasted
   within and between books with their parts, charts reading the pasted
   sheet's cells where Excel's do. Done when Excel's copies of the same
-  objects match zcel's parts.
+  objects match axcel's parts.
 - **L** Making and editing shapes and text boxes: the Shapes gallery,
   drawing by drag (Shift for proportions), handles for size, rotation
   and adjustments, text typed in a shape, the Shape Format tab (styles,
   fill, outline, effects, WordArt styles, size), text boxes. Needs shapes
-  drawn. Done when shapes made in zcel open in Excel as the same shapes.
+  drawn. Done when shapes made in axcel open in Excel as the same shapes.
 - **M** Arranging objects: the Selection Pane (names, order, visibility),
   Align and Distribute, Group and Ungroup, Rotate and Flip, one-step
   Bring Forward and Send Backward. Done when each gives the anchors and
@@ -6231,18 +6231,18 @@ Exit: the PivotTable Analyze and Design tabs run in full but for what
   clicking and Ctrl+clicking items to filter, the clear button, items
   with no data, styles, the Slicer tab, Report Connections, read from
   and written to the slicer parts kept now. Done when Excel's slicers
-  show and filter the same rows, and slicers made in zcel work in Excel.
+  show and filter the same rows, and slicers made in axcel work in Excel.
 - **M** Drill-down, expand and collapse: double-click a value for a new
   sheet of its records (as a table), +/- buttons, Expand and Collapse
   Field, Field Headers. Done when Excel's `ShowDetail` sheets are
-  zcel's.
+  axcel's.
 - **M** Sorting and filtering in the table: the buttons on the table's
   headings with label, value and Top 10 filters, sorting by labels and
   values, more sort options. Done when Excel's filtered and sorted
-  tables (`PivotFilters.Add2`, `AutoSort`) are zcel's.
+  tables (`PivotFilters.Add2`, `AutoSort`) are axcel's.
 - **M** PivotCharts: a chart of a PivotTable, its field buttons, kept in
   step with refreshes and rearrangement. Done when Excel's PivotCharts
-  show and round-trip, and one made in zcel is a PivotChart in Excel.
+  show and round-trip, and one made in axcel is a PivotChart in Excel.
 - **M** PivotTable styles and options: the style gallery with Excel's
   built-in styles, Row and Column Headers, Banded Rows and Columns, the
   table's name, and the PivotTable Options dialog. Done when each
@@ -6294,7 +6294,7 @@ Themes galleries apply what Excel's do.
   modifying a style restyles the cells that use it as Excel does.~~ Done
   2026-12-14: the 46 built-in styles come from a workbook Excel wrote
   (`tools/oracle/windows/make-cell-styles.ps1`, then
-  `tools/cell_styles/generate.py`), and a book of them all saved by zcel
+  `tools/cell_styles/generate.py`), and a book of them all saved by axcel
   has Excel's style records and is read by Excel as in those styles.
   What applying, changing, deleting and merging do to the cells was
   measured over COM; the gallery and the dialogs' words were read from
@@ -6322,7 +6322,7 @@ Themes galleries apply what Excel's do.
   Buddhist year), the separators of a format's locale, and the locale
   lists of Format Cells. The engine part can start now. Done when the
   text Excel shows (`Range.Text`) for those formats over a set of values
-  is zcel's.
+  is axcel's.
 - **L** Themes: the theme in the model; the Themes, Colors, Fonts and
   Effects galleries with Excel's built-in themes (their colours and font
   names as measured, no Microsoft file copied); Customize Colors and
@@ -6346,9 +6346,9 @@ under "Not planned" with its reason.
   sample are flagged.
 - **L** Workbook links: the Workbook Links pane (update from the source
   file, change source, open source, break link), the prompt to update on
-  opening, and references typed to another open book, which zcel cannot
+  opening, and references typed to another open book, which axcel cannot
   make now (`docs/limitations.md`). Done when updating from Excel's
-  linked pair gives Excel's values and links made in zcel work in Excel.
+  linked pair gives Excel's values and links made in axcel work in Excel.
 - **M** Notes on the sheet: Show/Hide Note, Show All Notes, boxes moved
   and resized, Convert to Comments. Done when moved boxes are written as
   Excel writes them.
@@ -6382,9 +6382,9 @@ under "Not planned" with its reason.
   hidden names as Excel keeps it. Split before starting: **L** the model
   and Simplex LP, **L** GRG Nonlinear, **M** Evolutionary and reports.
   Done when Excel's Solver models in the corpus solve to its answers.
-- **L** Saving as `.xlsb`. Done when Excel opens zcel's `.xlsb` of the
+- **L** Saving as `.xlsb`. Done when Excel opens axcel's `.xlsb` of the
   corpus without repair.
-- **L** Saving as `.ods`. Done when Excel opens zcel's `.ods` of the
+- **L** Saving as `.ods`. Done when Excel opens axcel's `.ods` of the
   corpus without repair.
 - **XL** Saving as `.xls` (BIFF8 in a compound file, with Excel's
   compatibility losses reported first as Excel's checker does). Split
@@ -6426,10 +6426,10 @@ machine.
 | --- | --- | --- |
 | LibreOffice (headless) | Second opinion on rendering and formula results, and a producer of non-Excel fixtures; `soffice --headless --convert-to` recalculates and converts in batch | `nix-shell -p libreoffice-bin` on macOS |
 | openpyxl (Python) | Inspect and generate xlsx packages quickly in test scripts, independent of calamine and rust_xlsxwriter | `uv run --with openpyxl script.py`, no install step |
-| ECMA-376 XSD schemas | Validate the XML zcel writes with `xmllint --schema` before Excel ever sees it | Download the transitional schemas from ECMA into `tools/schemas/` |
+| ECMA-376 XSD schemas | Validate the XML axcel writes with `xmllint --schema` before Excel ever sees it | Download the transitional schemas from ECMA into `tools/schemas/` |
 | cargo-nextest | Faster, better-isolated test runs | `cargo install cargo-nextest` or nix |
 | cargo-fuzz | Fuzz the formula parser, the CSV reader and the xlsx readers with the corpus as seeds | `cargo install cargo-fuzz`; needs nightly |
-| cargo-insta | Snapshot the XML zcel writes so unintended output changes are visible in review | `cargo install cargo-insta` |
+| cargo-insta | Snapshot the XML axcel writes so unintended output changes are visible in review | `cargo install cargo-insta` |
 | criterion or divan | Benchmarks for M5 | dev-dependency only |
 | cargo-deny | Advisory and licence checks in CI | `cargo install cargo-deny` |
 | Numbers | Third producer for fixtures | App Store, optional |
@@ -6461,11 +6461,11 @@ contain user-submitted files of unclear provenance):
 3. Round-trip tests: load, save, load, compare the model (today:
    `tests/corpus.rs` over every corpus file), plus the part-level diff of
    the two packages in `tests/passthrough.rs`.
-4. Cached-value comparison: zcel's results versus the values Excel stored in
+4. Cached-value comparison: axcel's results versus the values Excel stored in
    every fixture (today: 577 cells, 96 formulas, no mismatches).
 5. Oracle tests, run locally or on a self-hosted runner: Excel opens
-   zcel's output without repair, and Excel's recalculated values match
-   zcel's (today: Excel for Windows opens every file zcel resaves or
+   axcel's output without repair, and Excel's recalculated values match
+   axcel's (today: Excel for Windows opens every file axcel resaves or
    writes for it, nightly and on labelled pull requests, in
    `excel-oracle.yml` on the w11 runner; Excel for Mac and the value
    comparison are still by hand, with `just oracle open` and
@@ -6493,14 +6493,14 @@ contain user-submitted files of unclear provenance):
 | 12 | 0.2-D Platform | Independent of the rest; pick up between larger items. |
 | 13 | 0.2-E Accessibility | Unblocked by gpui-pre; the GPUI move is the cost, so measure it before committing to 0.2. |
 | 14 | 0.3-A to C | The data loss, editing and engine gaps recorded on 0.2 items; done but for what waits on others. |
-| 15 | 0.4-A Engine | Missing functions and the calculation features later groups build on; `zcel_core` alone, so it starts now beside the Fluent plan. |
-| 16 | 0.4-B Data loss | What a load and save of Excel's files still drops, and the formats read only in part; `zcel_io` and the model, so it starts now too. |
+| 15 | 0.4-A Engine | Missing functions and the calculation features later groups build on; `axcel_core` alone, so it starts now beside the Fluent plan. |
+| 16 | 0.4-B Data loss | What a load and save of Excel's files still drops, and the formats read only in part; `axcel_io` and the model, so it starts now too. |
 | 17 | 0.4-C Everyday editing | AutoSum, Format Painter, fills, Insert Function, several areas: the gaps met daily. Needs the ribbon and dialogs of F1 and F2. |
 | 18 | 0.4-D Data tools | Remove Duplicates, Text to Columns, outlines, Subtotal, filters, what-if, Flash Fill. |
 | 19 | 0.4-E Views | Page Break Preview and Page Layout, right-to-left sheets, custom views, windows. |
 | 20 | 0.4-F Auditing | Arrows, error checking, Evaluate Formula, Watch Window, on 0.4-A's APIs. |
 | 21 | 0.4-G Drawings | Shapes, text boxes, form controls and pictures that files already hold. |
-| 22 | 0.4-H Charts | The remaining kinds and elements; the layouts can start now in `zcel_core`. |
+| 22 | 0.4-H Charts | The remaining kinds and elements; the layouts can start now in `axcel_core`. |
 | 23 | 0.4-I PivotTables | Slicers, drill-down, filters, PivotCharts, styles. |
 | 24 | 0.4-J Formatting | Cell styles, the rest of Format Cells, number formats of other languages, themes. |
 | 25 | 0.4-K Less often met | Spelling, links, add-ins shipped with Excel, file formats written, and the rest. |

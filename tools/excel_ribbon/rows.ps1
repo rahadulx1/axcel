@@ -6,7 +6,7 @@ param([string]$Out = (Join-Path $env:TEMP "excel-ribbon\rows"), [int]$Step = 10,
 # or resizes it records each group and each control with its place in its
 # group (x and y from the group's top-left corner) and its size, in
 # physical pixels. The rows of each template in
-# crates/zcel/src/ribbon/content.rs are read from this. Closes only that
+# crates/axcel/src/ribbon/content.rs are read from this. Closes only that
 # Excel. Sends no keys.
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes

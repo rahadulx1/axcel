@@ -1,6 +1,6 @@
 # Architecture
 
-An overview of how zcel is put together: the crates and what each owns,
+An overview of how axcel is put together: the crates and what each owns,
 how a sheet stores its cells, how formulas are recalculated, and how
 dynamic arrays spill. Paths are relative to the repository root. The
 per-milestone reasoning behind most of this is in `ROADMAP.md`.
@@ -10,33 +10,33 @@ per-milestone reasoning behind most of this is in `ROADMAP.md`.
 The workspace (`Cargo.toml`) has three crates:
 
 ```
-crates/zcel      GPUI desktop app: windows, input, drawing, undo
+crates/axcel      GPUI desktop app: windows, input, drawing, undo
    |      \
-   |       crates/zcel_io    files: xlsx, xlsm, CSV, PDF; read-only xls/xlsb/ods
+   |       crates/axcel_io    files: xlsx, xlsm, CSV, PDF; read-only xls/xlsb/ods
    |      /
-crates/zcel_core  UI-agnostic engine: the Book, formulas, formats, print layout
+crates/axcel_core  UI-agnostic engine: the Book, formulas, formats, print layout
 ```
 
-- **`zcel_core`** depends on no UI or file crate (only small crates such as
+- **`axcel_core`** depends on no UI or file crate (only small crates such as
   `chrono`, `regex` and the hash crates used for protection passwords). It
-  owns the `Book` (`crates/zcel_core/src/book.rs` and `book/*`), the formula
+  owns the `Book` (`crates/axcel_core/src/book.rs` and `book/*`), the formula
   language (`formula/*`), cell values (`value.rs`), number formats
   (`format.rs`), styles (`style.rs`), conditional formats, validation,
   fill, search, charts' data model and print pagination and page layout
   (`print.rs`, `print/*`). Everything is testable without a window.
-- **`zcel_io`** depends on `zcel_core` and translates between a `Book` and
+- **`axcel_io`** depends on `axcel_core` and translates between a `Book` and
   files. It does not touch GPUI.
-- **`zcel`** depends on both, plus `gpui`. `crates/zcel/src/main.rs` opens
+- **`axcel`** depends on both, plus `gpui`. `crates/axcel/src/main.rs` opens
   one window per file.
 
 ### App over engine
 
-`GridState` (`crates/zcel/src/state.rs` and `state/*`) holds the `Book`
+`GridState` (`crates/axcel/src/state.rs` and `state/*`) holds the `Book`
 as a public field together with everything about one view of it: the
 sheet on screen, selection, the cell editor, scroll origin and viewport,
 zoom, panes and split, and caches of conditional-format and table looks
 for the cells drawn. It is deliberately free of GPUI, so keyboard and
-mouse behaviour is unit tested there. `Workbook` (`crates/zcel/src/workbook.rs`
+mouse behaviour is unit tested there. `Workbook` (`crates/axcel/src/workbook.rs`
 and `workbook/*`) is the GPUI view: it owns a `GridState`, the file path,
 save/load/autosave tasks and the dialogs, and translates events into calls
 on the state.
@@ -62,16 +62,16 @@ return the previous inputs of every cell they wrote; `Book::set_style`
 returns a `StyleEdit` for `Book::undo_style`; row and column edits return
 a `LinesUndo`; many features expose a snapshot type (`ValidationSnapshot`,
 `DrawingSnapshot`, `PivotSnapshot` and so on). `CellInput::Kept` exists so
-that a formula zcel cannot evaluate can be put back exactly by undo.
+that a formula axcel cannot evaluate can be put back exactly by undo.
 
 ### Files in and out
 
-`zcel_io::load` (`crates/zcel_io/src/lib.rs`) picks a reader by extension
+`axcel_io::load` (`crates/axcel_io/src/lib.rs`) picks a reader by extension
 and returns a `Loaded { book, report }`. The `LoadReport`
-(`crates/zcel_io/src/report.rs`) lists what the file holds that the book
+(`crates/axcel_io/src/report.rs`) lists what the file holds that the book
 does not model and what was not understood, so the user is told once.
 
-- **xlsx/xlsm** are read by zcel's own code over the zip package
+- **xlsx/xlsm** are read by axcel's own code over the zip package
   (`archive.rs`): `cells.rs` streams each worksheet's XML in one pass,
   reading values the way calamine does (shared strings, shared formulas
   expanded with `calamine::expand_shared_formula`, whose cells then share
@@ -90,11 +90,11 @@ does not model and what was not understood, so the user is told once.
   Saving writes what the cells display.
 
 Saving runs on a background task with a clone of the book
-(`workbook/document.rs`, `save_to`). `zcel_io::save_as` builds a fresh
+(`workbook/document.rs`, `save_to`). `axcel_io::save_as` builds a fresh
 package with `rust_xlsxwriter` (`write_xlsx`); a run of copies down a
 column, each what copying the first writes, is then marked as one shared
 formula unless it names a sheet (`shared_formulas.rs`). If the book was loaded from
-a package, `package::merge` (`crates/zcel_io/src/package.rs`) then puts the
+a package, `package::merge` (`crates/axcel_io/src/package.rs`) then puts the
 generated parts into the original: shared strings, styles and cell
 metadata come from the generated side; the workbook and each worksheet
 are merged element by element (generated side wins for elements the book
@@ -112,26 +112,26 @@ anchor, and the drawing's form controls and other shapes
 not change keeps those parts byte for byte. Sheets are matched by the `sheetId` the file gave
 them (`Book::file_sheet_id`), so a renamed sheet keeps its parts.
 Drawings and pivot tables are then applied over the result
-(`package/drawings.rs`, `package/pivots.rs`). A chart made in zcel gets a
+(`package/drawings.rs`, `package/pivots.rs`). A chart made in axcel gets a
 whole chart part from `package/chart_parts.rs`; a chart the file had is
 patched there instead (formulas in place, the title's text, the legend,
-and the plot area only when its plots changed), so formatting zcel does
+and the plot area only when its plots changed), so formatting axcel does
 not model survives an edit. The file is replaced through
 a temporary file and rename, so a failed save leaves it intact.
 
-PDF export (`crates/zcel_io/src/pdf.rs`, `pdf/*`) writes the pages that
-`zcel_core::print` paginates and lays out (fills, lines and text in points)
+PDF export (`crates/axcel_io/src/pdf.rs`, `pdf/*`) writes the pages that
+`axcel_core::print` paginates and lays out (fills, lines and text in points)
 as PDF 1.7 by hand, embedding subsets of system fonts found with `fontdb`.
 
 ## Cell storage
 
-A `Book` (`crates/zcel_core/src/book.rs`) holds sheets in tab order as
+A `Book` (`crates/axcel_core/src/book.rs`) holds sheets in tab order as
 `SheetData` (a stable `SheetId`, name, visibility, file sheet id, tab
 colour, view) wrapping a `Grid`. Book-wide state includes defined names,
 tables, pivots, external-book caches, calculation settings, date system,
 the static dependency index and the `Calc` state described below.
 
-Cells (`crates/zcel_core/src/book/cells.rs`) are stored by rows: rows are
+Cells (`crates/axcel_core/src/book/cells.rs`) are stored by rows: rows are
 grouped into pages of 64, and each row is a `Vec<(u32, Cell)>` sorted by
 column. Pages and rows sit behind `Arc`, so cloning a sheet copies one
 pointer per page and a later edit copies only the page and row it touches.
@@ -170,7 +170,7 @@ of sheets are never shared. Line edits and sorts rewrite copies' text as
 they rewrite any formula's, then share the rewritten ones again;
 overwriting one copy leaves the others as they are.
 
-`CellValue` (`crates/zcel_core/src/value.rs`) is `Number(f64)`, `Text`,
+`CellValue` (`crates/axcel_core/src/value.rs`) is `Number(f64)`, `Text`,
 `Bool` or `Error(CellError)`. There is no stored blank value.
 
 Formatting is kept apart from cells, in the `Grid`:
@@ -187,7 +187,7 @@ Formatting is kept apart from cells, in the `Grid`:
 - Column widths, row heights, hidden lines, notes and similar are
   `BTreeMap`/`BTreeSet` keyed by line or cell.
 
-`CellStyle` (`crates/zcel_core/src/style.rs`) is small and `Copy`; font
+`CellStyle` (`crates/axcel_core/src/style.rs`) is small and `Copy`; font
 family names are interned.
 
 ## Recalculation
@@ -195,7 +195,7 @@ family names are interned.
 ### Dependency graph
 
 There are two reader indexes, both `deps::Readers`
-(`crates/zcel_core/src/book/deps.rs`):
+(`crates/axcel_core/src/book/deps.rs`):
 
 - `Book.dependents`: the references a formula's text holds, found when
   the cell is written (`Book::write`, using `Book::dependencies` in
@@ -237,7 +237,7 @@ addresses to `Book::recalculate` (`book/calc.rs`), which:
 
 Formulas that become ready together read nothing else in the ready set.
 A batch of at least 2048 is evaluated on up to eight threads (or
-`ZCEL_CALC_THREADS`) against the book as it stands, in chunks of 256, and
+`AXCEL_CALC_THREADS`) against the book as it stands, in chunks of 256, and
 the results are stored in batch order so the outcome is deterministic.
 Smaller batches are evaluated inline.
 
@@ -275,7 +275,7 @@ written to the workbook's `calcPr` (`package.rs`, `set_calc_attributes`).
 
 ### Lookup indexes
 
-`LookupCache` (`crates/zcel_core/src/formula/eval/index.rs`) keeps
+`LookupCache` (`crates/axcel_core/src/formula/eval/index.rs`) keeps
 value-to-position indexes over ranges that lookups and criteria search,
 built the second time a range is searched and bounded in size. It is never
 checked against the cells; the book invalidates it whenever a shown value
@@ -341,13 +341,13 @@ error or `#REF!`. Files store them as `_xlfn.ANCHORARRAY(A1)`;
 `formula::spill_refs_to_file` and `spill_refs_from_file`
 (`formula/parse.rs`) convert, and ANCHORARRAY is also callable directly
 (`formula/eval/reference.rs`). On save a spilling formula is written as a
-dynamic array formula over its area (`crates/zcel_io/src/arrays.rs`); on
+dynamic array formula over its area (`crates/axcel_io/src/arrays.rs`); on
 load the cached values in its spill cells are skipped so it can spill
 there again.
 
 ## Formula pipeline
 
-- **Parse** (`crates/zcel_core/src/formula/parse.rs`): a tokenizer and
+- **Parse** (`crates/axcel_core/src/formula/parse.rs`): a tokenizer and
   recursive-descent parser produce an `Expr` tree (`formula/mod.rs`).
   Sheet names are resolved to `SheetId`s at parse time; function names
   are interned (`FnName`). Structured references are kept as
@@ -377,13 +377,13 @@ there again.
   (MPL 2.0) and the headings of Microsoft's function reference
   (`tools/formula_names/microsoft/`, written by `microsoft.py`). The language is chosen under Formulas > Formula Language,
   kept as `formula-language` in `settings.txt` in the configuration
-  directory, and otherwise follows the system's. `ZCEL_FORMULA_LOCALE`
+  directory, and otherwise follows the system's. `AXCEL_FORMULA_LOCALE`
   overrides both at startup; a pick from the menu then takes over for
   the rest of the run.
 
 ## Rendering
 
-`Workbook::render_grid` (`crates/zcel/src/workbook.rs`) sizes the viewport
+`Workbook::render_grid` (`crates/axcel/src/workbook.rs`) sizes the viewport
 in `GridState`, fits rows to wrapped text, and renders either one grid
 area or the panes of a split. `render_grid_area` builds only the frozen
 rows and columns plus the rows and columns on screen from the scroll
@@ -393,5 +393,5 @@ in a row reduced to one blank element for hit testing
 (`workbook/plain.rs`); the active cell, merged cells, wrapped or shrunk
 text, data bars, icons and links are full elements (`render_cell`). Text
 overflowing into empty neighbours, borders, filter buttons, sparklines
-and drawings are drawn as layers above the cells. `ZCEL_FRAME_STATS=1`
+and drawings are drawn as layers above the cells. `AXCEL_FRAME_STATS=1`
 prints frame timings (`workbook/frames.rs`).
