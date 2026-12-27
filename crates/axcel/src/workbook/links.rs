@@ -18,7 +18,7 @@ use crate::workbook::tokens::TokenStyle;
 actions!(axcel, [InsertHyperlink, OpenHyperlink, RemoveHyperlink]);
 
 /// Excel's Insert Hyperlink is 682 wide, with a bar of what to link to
-/// and a file browser. axcel's has the two fields of it that it uses, as
+/// and a file browser. axcel's has the three fields of it that it uses, as
 /// wide as Excel draws them (403) after labels 75 wide.
 const DIALOG_W: f32 = 500.;
 const LABEL_W: f32 = 75.;
@@ -32,6 +32,7 @@ const LINK_COLOR: u32 = 0x0563C1;
 pub(super) enum Field {
     Address,
     Text,
+    Tip,
 }
 
 /// Insert Hyperlink (Edit Hyperlink on a cell that has a link).
@@ -40,6 +41,8 @@ pub(super) struct LinkDialog {
     address: TextBuffer,
     /// What the active cell should show.
     text: TextBuffer,
+    /// What shows while the pointer rests on the link.
+    tip: TextBuffer,
     /// The field typing goes to.
     field: Field,
     focus: FocusHandle,
@@ -51,6 +54,7 @@ impl LinkDialog {
             open: false,
             address: TextBuffer::default(),
             text: TextBuffer::default(),
+            tip: TextBuffer::default(),
             field: Field::Address,
             focus: cx.focus_handle(),
         }
@@ -67,6 +71,7 @@ impl LinkDialog {
         match self.field {
             Field::Address => &mut self.address,
             Field::Text => &mut self.text,
+            Field::Tip => &mut self.tip,
         }
     }
 
@@ -74,6 +79,7 @@ impl LinkDialog {
         match self.field {
             Field::Address => &self.address,
             Field::Text => &self.text,
+            Field::Tip => &self.tip,
         }
     }
 
@@ -137,6 +143,11 @@ impl Workbook {
             .unwrap_or_default();
         self.links.address = TextBuffer::new(address);
         self.links.text = TextBuffer::new(self.state.display(active).unwrap_or_default());
+        let tip = self
+            .state
+            .hyperlink_at(active)
+            .and_then(|l| l.tooltip.clone());
+        self.links.tip = TextBuffer::new(tip.unwrap_or_default());
         self.links.field = Field::Address;
         self.links.address.select_all();
         self.links.open = true;
@@ -155,8 +166,9 @@ impl Workbook {
     fn insert_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let address = self.links.address.text().to_owned();
         let text = self.links.text.text().to_owned();
+        let tip = self.links.tip.text().to_owned();
         let mut result = Ok(());
-        self.apply(cx, |s| result = s.set_hyperlink(&address, Some(&text)));
+        self.apply(cx, |s| result = s.set_link(&address, Some(&text), &tip));
         match result {
             Ok(()) => self.close_link_bar(window, cx),
             Err(e) => {
@@ -194,6 +206,27 @@ impl Workbook {
                 true
             }
         }
+    }
+
+    /// What shows while the pointer rests on a link, as in Excel: its
+    /// ScreenTip, or where it goes and how to follow it.
+    pub(super) fn link_tip(&self, cell: CellRef) -> Option<String> {
+        let target = self.state.link_target(cell)?;
+        let tip = self
+            .state
+            .hyperlink_at(cell)
+            .and_then(|link| link.tooltip.clone());
+        let key = if cfg!(target_os = "macos") {
+            "\u{2318}"
+        } else {
+            "Ctrl"
+        };
+        Some(tip.unwrap_or_else(|| {
+            format!(
+                "{}\nHold {key} and click to follow the link",
+                target.address()
+            )
+        }))
     }
 
     /// The status bar's word on the active cell's link.
@@ -258,6 +291,7 @@ impl Workbook {
             let buffer = match field {
                 Field::Address => &d.address,
                 Field::Text => &d.text,
+                Field::Tip => &d.tip,
             };
             this.dialog_field(
                 TextTarget::Link(field),
@@ -285,6 +319,8 @@ impl Workbook {
         let text = field(self, Field::Text, "Text to display", cx);
         let address_label = dialog::label("Addr&ess:");
         let address = field(self, Field::Address, "Address", cx);
+        let tip_label = dialog::label("ScreenTi&p:");
+        let tip = field(self, Field::Tip, "ScreenTip", cx);
         let hint = div()
             .pl(px(LABEL_W))
             .type_caption()
@@ -322,7 +358,8 @@ impl Workbook {
                     .gap_1()
                     .child(labelled(text_label, text))
                     .child(labelled(address_label, address))
-                    .child(hint),
+                    .child(hint)
+                    .child(labelled(tip_label, tip)),
             )
             .child(buttons)
             .on_mouse_down(
@@ -396,6 +433,8 @@ mod tests {
             assert!(of(Role::Button, "OK").disabled);
             assert!(of(Role::Button, "Remove Link").disabled);
             vcx.simulate_input("https://axcel.org");
+            vcx.simulate_keystrokes("alt-p");
+            vcx.simulate_input("The site");
             vcx.simulate_keystrokes("alt-t");
             vcx.simulate_input("home");
             vcx.simulate_keystrokes("enter");
@@ -417,6 +456,8 @@ mod tests {
                     Some("home".to_owned())
                 )
             );
+            let tip = wb.read_with(vcx, |wb, _| wb.link_tip(CellRef::new(0, 0)));
+            assert_eq!(tip.as_deref(), Some("The site"));
             // On a linked cell it is Edit Hyperlink, and Remove Link works.
             vcx.dispatch_action(InsertHyperlink);
             vcx.run_until_parked();

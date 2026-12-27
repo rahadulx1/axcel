@@ -88,6 +88,7 @@ pub use sparklines::SparklinePoint;
 use sparklines::SparklineStep;
 pub use tables::TableOption;
 mod cell_styles;
+mod checkboxes;
 mod clipboard;
 mod formula_aids;
 mod print;
@@ -190,6 +191,9 @@ struct Change {
     /// The step was reversed by its version, so the rest of this says how
     /// to do what is done now, and not how to reverse it.
     other_way: bool,
+    /// What the book's content is named on both sides of a step without a
+    /// version (see `versions.rs`).
+    sides: Option<versions::Names>,
 }
 
 impl Change {
@@ -219,6 +223,7 @@ impl Change {
             view,
             version: None,
             other_way: false,
+            sides: None,
         }
     }
 }
@@ -576,6 +581,8 @@ pub struct GridState {
     /// Cells entered whose columns may have to widen (see
     /// [`GridState::widen_for_entries`]).
     entered: Vec<entry_width::Entered>,
+    /// The places Go To was used from, the last first.
+    gone_to: Vec<(SheetId, CellRange)>,
     /// The lists the fill handle steps words through.
     custom_lists: Vec<Vec<String>>,
     /// How much larger than their natural size the cells are drawn.
@@ -696,6 +703,7 @@ impl GridState {
             fitted: HashMap::new(),
             pivots_to_fit: Vec::new(),
             entered: Vec::new(),
+            gone_to: Vec::new(),
             custom_lists: axcel_core::fill::default_lists(),
             zoom: 1.,
             digit_width: 7.,
@@ -2613,6 +2621,9 @@ impl GridState {
                 e.point = None;
             }
             None => {
+                if text == " " && self.toggle_checkboxes() {
+                    return;
+                }
                 if self.refuse_entry(protection::AfterUnlock::Type(text.to_owned())) {
                     return;
                 }
@@ -2681,8 +2692,11 @@ impl GridState {
     /// Computes what was put off as an entry was made.
     pub fn finish_calculation(&mut self) {
         if self.book.is_calculation_due() {
+            let content = self.content_before();
             self.book.finish_calculation();
             self.revision += 1;
+            // The same content, worked out.
+            self.within_last_step(content);
         }
     }
 
@@ -3044,8 +3058,10 @@ impl GridState {
         }
         self.entered.clear();
         if let Some(change) = self.undo.pop() {
-            let change = self.revert(change);
+            let sides = self.sides_of(&change);
+            let mut change = self.revert(change);
             self.settle_arrows(&change);
+            self.know_other_side(&mut change, sides);
             self.redo.push(change);
         }
     }
@@ -3056,8 +3072,10 @@ impl GridState {
         }
         self.entered.clear();
         if let Some(change) = self.redo.pop() {
-            let change = self.revert(change);
+            let sides = self.sides_of(&change);
+            let mut change = self.revert(change);
             self.settle_arrows(&change);
+            self.know_other_side(&mut change, sides);
             self.undo.push(change);
         }
     }
@@ -3145,6 +3163,7 @@ impl GridState {
             view,
             version: None,
             other_way: false,
+            sides: None,
         }
     }
 
@@ -3251,6 +3270,9 @@ impl GridState {
                 };
                 if areas.iter().any(broken) {
                     self.error = Some("You can't change part of an array".into());
+                    return;
+                }
+                if self.delete_checkboxes() {
                     return;
                 }
                 // What a filter hides stays, as in Excel.
@@ -4642,7 +4664,7 @@ mod tests {
         s.set_col_width(3, 300.);
         s.record_col_resize(3, None);
         assert!((s.col_width_setting(3).unwrap().chars - chars).abs() < 0.01);
-        s.set_zoom(0.1);
+        s.set_zoom(0.01);
         assert_eq!(s.zoom(), MIN_ZOOM);
         s.set_zoom(1.);
         assert_eq!(s.row_height(0), row);

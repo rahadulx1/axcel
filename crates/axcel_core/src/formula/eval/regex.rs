@@ -1,8 +1,9 @@
-//! REGEXTEST, REGEXEXTRACT and REGEXREPLACE, on Rust's regex syntax,
-//! which covers Excel's patterns short of look-around and
-//! back-references (those are `#VALUE!`, as an invalid pattern is).
+//! REGEXTEST, REGEXEXTRACT and REGEXREPLACE, on Rust's regex syntax with
+//! look-around and back-references, which covers Excel's patterns. An
+//! invalid pattern is `#VALUE!`, and so is one that takes too many steps
+//! to match.
 
-use regex::{Captures, Regex};
+use fancy_regex::{Captures, Regex};
 
 use super::array::Array;
 use super::{Arg, Eval, Result, Value};
@@ -12,11 +13,11 @@ use crate::CellError;
 /// the search goes on from its end, so an empty match right after a
 /// non-empty one counts (`a*` on `aaa` matches twice), and an empty match
 /// moves on by one character.
-fn all_matches<'t>(re: &Regex, text: &'t str) -> Vec<Captures<'t>> {
+fn all_matches<'t>(re: &Regex, text: &'t str) -> Result<Vec<Captures<'t, str>>> {
     let mut out = Vec::new();
     let mut pos = 0;
     while pos <= text.len() {
-        let Some(caps) = re.captures_at(text, pos) else {
+        let Some(caps) = re.captures_from_pos(text, pos).map_err(too_long)? else {
             break;
         };
         let whole = caps.get(0).expect("group 0 always matches");
@@ -32,11 +33,16 @@ fn all_matches<'t>(re: &Regex, text: &'t str) -> Vec<Captures<'t>> {
             };
         }
     }
-    out
+    Ok(out)
+}
+
+/// A pattern given up on.
+fn too_long(_: fancy_regex::Error) -> CellError {
+    CellError::Value
 }
 
 /// `text` with each of `matches` replaced by `replacement` expanded.
-fn replace_matches(text: &str, matches: &[&Captures<'_>], replacement: &str) -> String {
+fn replace_matches(text: &str, matches: &[&Captures<'_, str>], replacement: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     for caps in matches {
@@ -70,7 +76,7 @@ impl Eval<'_> {
         };
         let re = Regex::new(&source).map_err(|_| CellError::Value)?;
         Ok(match name {
-            "REGEXTEST" => Value::Bool(re.is_match(&text)),
+            "REGEXTEST" => Value::Bool(re.is_match(&text).map_err(too_long)?),
             "REGEXEXTRACT" => {
                 let mode = self.opt_number(args, 2, 0.)?;
                 if mode.fract() != 0. {
@@ -78,13 +84,13 @@ impl Eval<'_> {
                 }
                 match mode as i64 {
                     // The first match.
-                    0 => match re.find(&text) {
+                    0 => match re.find(text.as_str()).map_err(too_long)? {
                         Some(found) => Value::Text(found.as_str().to_owned()),
                         None => return Err(CellError::NA),
                     },
                     // Every match, as a row.
                     1 => {
-                        let found: Vec<Value> = all_matches(&re, &text)
+                        let found: Vec<Value> = all_matches(&re, &text)?
                             .iter()
                             .map(|c| Value::Text(c[0].to_owned()))
                             .collect();
@@ -96,7 +102,10 @@ impl Eval<'_> {
                     // The first match's capture groups, as a row; a group
                     // that took part in no match is `#N/A`.
                     2 => {
-                        let caps = re.captures(&text).ok_or(CellError::NA)?;
+                        let caps = re
+                            .captures(text.as_str())
+                            .map_err(too_long)?
+                            .ok_or(CellError::NA)?;
                         if caps.len() == 1 {
                             return Ok(Value::Text(caps[0].to_owned()));
                         }
@@ -116,9 +125,9 @@ impl Eval<'_> {
             _ => {
                 let replacement = self.arg_scalar(&args[2]).to_text()?;
                 let occurrence = self.opt_number(args, 3, 0.)?.trunc();
-                let matches = all_matches(&re, &text);
+                let matches = all_matches(&re, &text)?;
                 if occurrence == 0. {
-                    let all: Vec<&Captures> = matches.iter().collect();
+                    let all: Vec<&Captures<'_, str>> = matches.iter().collect();
                     return Ok(Value::Text(replace_matches(&text, &all, &replacement)));
                 }
                 // Only the nth match (from the end when negative).

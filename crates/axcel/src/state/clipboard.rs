@@ -629,6 +629,21 @@ impl GridState {
         text
     }
 
+    /// Whether dropping the selection `to` would replace cells that hold
+    /// something, other than those moved away.
+    pub fn drop_covers(&self, to: CellRef, copy: bool) -> bool {
+        let from = self.selection();
+        let onto = CellRange::new(
+            to,
+            CellRef::new(
+                (to.row + (from.rows() - 1)).min(axcel_core::MAX_ROWS - 1),
+                (to.col + (from.cols() - 1)).min(axcel_core::MAX_COLS - 1),
+            ),
+        );
+        self.values_in(onto)
+            .any(|(at, _)| copy || !from.contains(at))
+    }
+
     /// Drops the selection `to` (its top-left corner), moving it, or with
     /// `copy` copying it, with everything a paste carries. The clipboard
     /// is left as it was.
@@ -1518,6 +1533,22 @@ mod tests {
     fn select(s: &mut GridState, from: &str, to: &str) {
         s.select(at(from), false);
         s.select(at(to), true);
+    }
+
+    #[test]
+    fn a_drop_says_when_it_would_replace_cells() {
+        let mut s = GridState::new(axcel_core::Book::new());
+        let at = |a: &str| a.parse::<CellRef>().unwrap();
+        s.set_cell(at("A1"), "1").unwrap();
+        s.set_cell(at("A2"), "2").unwrap();
+        s.set_cell(at("C3"), "3").unwrap();
+        s.select(at("A1"), false);
+        s.select(at("A2"), true);
+        assert!(!s.drop_covers(at("E1"), false));
+        assert!(s.drop_covers(at("C2"), false));
+        // Moved a row down it covers itself alone; a copy covers A2.
+        assert!(!s.drop_covers(at("A2"), false));
+        assert!(s.drop_covers(at("A2"), true));
     }
 
     #[test]

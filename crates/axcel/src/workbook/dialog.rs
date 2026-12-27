@@ -1876,8 +1876,10 @@ mod tests {
         // Refers to holds the selection's address; Tab selects it, and
         // what is typed takes its place. So does Shift+Tab back.
         assert_eq!(after(vcx, "tab"), "Scope");
+        assert_eq!(after(vcx, "tab"), "Comment");
         assert_eq!(after(vcx, "tab"), "Refers to");
         vcx.simulate_input("=Sheet1!B2");
+        assert_eq!(after(vcx, "shift-tab"), "Comment");
         assert_eq!(after(vcx, "shift-tab"), "Scope");
         assert_eq!(after(vcx, "shift-tab"), "Name");
         vcx.simulate_input("Sum");

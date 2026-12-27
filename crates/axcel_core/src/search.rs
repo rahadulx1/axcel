@@ -20,6 +20,10 @@ pub enum LookIn {
     Formulas,
     /// What the cell shows: formula results, numbers in their format.
     Values,
+    /// Its note.
+    Notes,
+    /// Its threaded comment and the replies.
+    Comments,
 }
 
 /// The order a search visits a sheet's cells in.
@@ -186,6 +190,9 @@ impl Search {
                 CellValue::Error(e) => Some(Cow::Borrowed(language.error_value(*e))),
                 _ => book.display(sheet, at).map(Cow::Owned),
             },
+            LookIn::Notes | LookIn::Comments => book
+                .note_at(sheet, at)
+                .map(|n| Cow::Borrowed(n.text.as_str())),
         }
     }
 
@@ -236,6 +243,20 @@ impl Search {
 
     /// Adds the matching cells of `sheet` to `found`, row by row.
     fn find_on(&self, book: &Book, sheet: SheetId, stop: &AtomicBool, found: &mut Vec<Found>) {
+        let threads = match self.options.look_in {
+            LookIn::Notes => Some(false),
+            LookIn::Comments => Some(true),
+            LookIn::Formulas | LookIn::Values => None,
+        };
+        if let Some(threaded) = threads {
+            let notes = book.notes(sheet).into_iter().flatten();
+            let says = |n: &crate::Note| {
+                self.is_match(&n.text) || n.replies.iter().any(|r| self.is_match(&r.text))
+            };
+            let here = notes.filter(|(_, n)| n.threaded == threaded && says(n));
+            found.extend(here.map(|(at, _)| Found { sheet, at: *at }));
+            return;
+        }
         let Some(used) = book.used_range(sheet) else {
             return;
         };
@@ -392,6 +413,30 @@ fn localized(language: FormulaLocale, input: Cow<'_, str>) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_and_comments_are_searched_on_empty_cells_too() {
+        let mut book = Book::new();
+        let sheet = book.first_sheet();
+        let at = CellRef::new(4, 2);
+        book.apply(&[(sheet, CellRef::new(0, 0), "budget".to_owned())]);
+        book.set_note(
+            sheet,
+            at,
+            Some(crate::Note::new("The Budget is late", None)),
+        );
+        let look = |look_in| {
+            let options = SearchOptions {
+                look_in,
+                ..SearchOptions::default()
+            };
+            let search = Search::new("budget", options).unwrap();
+            search.find_all(&book, Within::Sheet(sheet))
+        };
+        assert_eq!(look(LookIn::Notes), [Found { sheet, at }]);
+        assert!(look(LookIn::Comments).is_empty());
+        assert_eq!(look(LookIn::Values).len(), 1);
+    }
 
     #[test]
     fn a_large_sheet_is_searched_in_order_on_several_threads() {

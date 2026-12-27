@@ -668,10 +668,17 @@ impl Workbook {
         let look_in: &[SharedString] = if d.replacing {
             &["Formulas".into()]
         } else {
-            &["Formulas".into(), "Values".into()]
+            &[
+                "Formulas".into(),
+                "Values".into(),
+                "Notes".into(),
+                "Comments".into(),
+            ]
         };
         let looking = match (d.replacing, d.options.look_in) {
             (false, LookIn::Values) => 1,
+            (false, LookIn::Notes) => 2,
+            (false, LookIn::Comments) => 3,
             _ => 0,
         };
         let look = widgets::combo(
@@ -683,10 +690,11 @@ impl Workbook {
             cx,
             |this, at, _, cx| {
                 this.edit_find(cx, |d| {
-                    d.options.look_in = if at == 1 {
-                        LookIn::Values
-                    } else {
-                        LookIn::Formulas
+                    d.options.look_in = match at {
+                        1 => LookIn::Values,
+                        2 => LookIn::Notes,
+                        3 => LookIn::Comments,
+                        _ => LookIn::Formulas,
                     };
                 });
             },

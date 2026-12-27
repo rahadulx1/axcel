@@ -60,7 +60,14 @@ impl GridState {
     /// Puts a link to `address` on the selection, as one undoable step.
     /// With `text`, the active cell shows it (unless it already does), so
     /// a link has something to click on.
+    #[cfg(test)]
     pub fn set_hyperlink(&mut self, address: &str, text: Option<&str>) -> Result<(), String> {
+        self.set_link(address, text, "")
+    }
+
+    /// Puts a link on the selection, with the ScreenTip shown while the
+    /// pointer rests on the link, unless it is blank.
+    pub fn set_link(&mut self, address: &str, text: Option<&str>, tip: &str) -> Result<(), String> {
         if !self.commit() {
             return Ok(());
         }
@@ -81,9 +88,10 @@ impl GridState {
             };
             self.apply_with(vec![(self.sheet, self.active, input)], None);
         }
+        let mut link = Hyperlink::to(address);
+        link.tooltip = Some(tip.trim().to_owned()).filter(|t| !t.is_empty());
         for area in self.areas() {
-            self.book
-                .set_hyperlink(self.sheet, area, Hyperlink::to(address));
+            self.book.set_hyperlink(self.sheet, area, link.clone());
         }
         self.record_links(before, undo_len);
         Ok(())

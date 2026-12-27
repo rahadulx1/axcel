@@ -41,8 +41,10 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   paste from another workbook leaves the style it brought in the book. A
   style's tint is kept to a millionth.
 - **Cell checkboxes.** A cell made a checkbox by Insert > Checkbox in
-  Excel stays one through a save, but shows TRUE or FALSE, not a box,
-  and no command makes one. Any `xfComplement` of a cell format is read
+  Excel stays one through a save. It prints as TRUE or FALSE, not a box; a cell
+  whose value a formula gives shows its box, which cannot be turned over;
+  and a cell of more than 100,000 selected at once that is empty gets its
+  box when TRUE or FALSE is typed into it. Any `xfComplement` of a cell format is read
   as a checkbox, the only kind Excel writes.
 - **A workbook not loaded from an xlsx file is written from scratch.** Only
   what axcel models is saved; there is no original package to carry other
@@ -283,8 +285,10 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   NOW is, rather than only when its table changes.
 - **FILTERXML.** A query is stopped with `#VALUE!` after fifty million node visits, which
   only one built to be slow reaches.
-- **Regular expressions.** REGEXTEST, REGEXEXTRACT and REGEXREPLACE return
-  `#VALUE!` for look-around and back-references.
+- **Regular expressions.** REGEXTEST, REGEXEXTRACT and REGEXREPLACE take
+  look-around and back-references. Excel's engine is PCRE2 and axcel's is
+  not: the rarest of its syntax (recursion, conditionals on a group's
+  name) can be `#VALUE!`, and so is a pattern that takes too many steps.
 - **Formula language.** The cell editor, formula bar, Name Manager,
   conditional formatting, data validation (list items too) and Find and
   Replace translate formulas. Function names are
@@ -361,8 +365,7 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   no HTML is read or written, so pasting from Excel or a browser brings
   text only, and a second axcel process receives text only.
 - **Cut and paste.** Formulas pointing at cells a paste overwrites are left
-  as they are (Excel makes them `#REF!`). Dragging cells to move them does
-  not ask before overwriting.
+  as they are (Excel makes them `#REF!`).
 - **Rich text.** While a cell is edited its runs are drawn in the cell,
   a line per line break rather than wrapped; the formula bar shows the
   text plain, as Excel's does. Bold and the other toggles switch the
@@ -502,8 +505,11 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   Ctrl+Z and Ctrl+Y do nothing in it or in the name box: the fields
   keep no history of their own, and the sheet's is not theirs.
 - **Views.** Page Layout and Page Break Preview are not built; their
-  status bar buttons are shown disabled. Zoom goes from 25% to 400%
-  (Excel: 10% to 400%). The status bar has no Accessibility item and no
+  status bar buttons are shown disabled. Zoom goes from 25% to
+  400% (Excel: 10% to 400%): at 10% a full window holds tens of
+  thousands of cells, which take over a quarter of a second to draw. There is no Zoom dialog and no
+  Zoom to Selection, and the zoom a file was saved at is kept but not
+  used. The status bar has no Accessibility item and no
   resize grip.
 - **Insert Function.** Function Arguments describes an argument by its
   kind only, with no text of its own for each; INDEX and the other
@@ -637,10 +643,11 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   Excel 16.0.20625; they are drawn inside the window and are not
   resizable. A control Excel has and axcel lacks is drawn disabled. By
   dialog:
-  - *Sort.* Sort On offers Cell Values and Cell Color; Font Color,
-    Conditional Formatting Icon and Custom List are disabled, as is
-    sorting left to right. A level set to Cell Color with No Cell Color
-    is left out of the sort. Columns are listed as "Name (A)" where
+  - *Sort.* Sort On has no Conditional Formatting Icon, and sorting
+    left to right is disabled. The custom lists stand in Order's list,
+    each both ways round, where Excel opens a dialog to pick one. A level
+    set to a colour with No Cell Color or Automatic is left out of the
+    sort. Columns are listed as "Name (A)" where
     Excel shows "Name". The selected level follows the last level
     clicked or changed, not the keyboard's focus.
   - *Data Validation.* The messages are typed on one line in a tall
@@ -655,8 +662,8 @@ worksheet functions axcel computes, see [functions.md](functions.md).
     the margins moving.
   - *Paste Special.* Paste Link is for cells copied in the same
     workbook. A copy from another window brings no merged cells.
-  - *Name Manager.* The list has no Value column and no Filter; a
-    name's comment is shown and not edited; what a name refers to is
+  - *Name Manager.* The list has no Filter; a comment is typed on one line;
+    what a name refers to is
     changed in Edit Name, not in the box under the list.
   - *Calculation Options.* A dialog of its own holding the Calculation
     options of Excel's Options. Partial and Recalculate workbook before
@@ -691,17 +698,14 @@ worksheet functions axcel computes, see [functions.md](functions.md).
     listing the column's values. The first condition has no blank
     choice.
   - *Find and Replace.* The tabs have no access keys. Options has no
-    Format buttons: a search cannot be narrowed by format. Look in
-    offers Formulas and Values, not Notes or Comments. Find All lists
+    Format buttons: a search cannot be narrowed by format.  Find All lists
     sheet, cell and value in one column where Excel has six, and the
     list is not sorted by a click on a heading. A search that finds
     nothing is said in the status bar, not in a message box. The count
     of matches under the buttons is axcel's own. Only the Replace tab
     was measured in Excel; the Find tab is laid out from it.
-  - *Go To.* The list has the names that stand for cells; Excel also
-    lists tables and the places gone to before.
-  - *Insert Hyperlink.* Text to display and Address only: no Link to
-    bar, no file browser, no ScreenTip and no Bookmark. A place in the
+  - *Insert Hyperlink.* Text to display, Address and ScreenTip: no Link to
+    bar, no file browser and no Bookmark. A place in the
     workbook is typed into Address.
   - *Message box.* One mark, a disc in the brand colour with "i" or
     "!", where Excel has an icon for each kind of message. The box is
@@ -748,7 +752,7 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   Black; Colorful and Dark Gray are not offered. The sheet is dark in
   the dark theme unless Dark Cells in the View tab is off; its
   colours are axcel's, and charts keep the background their file gives
-  them. A filter's search has no "Add current selection to filter".
+  them.
 - **Contrast themes.** Only Windows' contrast themes are followed, read
   from the registry; nobody has turned one on to compare axcel with
   Excel (the mapping is `docs/design.md` section 7, and
@@ -930,10 +934,11 @@ worksheet functions axcel computes, see [functions.md](functions.md).
 - Rotated text is level in the print preview, though turned in the PDF.
 - A gradient fill prints in strips of one colour, at most 64 across a
   cell.
-- Dates in headers and footers print as `yyyy-mm-dd`.
+- Dates in headers and footers print as `m/d/yyyy`, whatever the computer's
+  settings.
 - Columns print at Windows Excel's widths, so page breaks can differ
   somewhat from Excel for Mac.
-- Changing page setup cannot be undone.
+- Changing page setup cannot be undone, as in Excel.
 - Printing to a real printer has not been tested on any platform; axcel
   hands a PDF to Preview on macOS, `lp` on Linux and the PDF viewer's print
   command on Windows.

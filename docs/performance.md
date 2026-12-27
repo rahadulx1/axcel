@@ -5,6 +5,14 @@ else running, for the two versions of each table. The workbook is the one `stres
 writes: 1.4 million cells, 600,000 of them formulas. Windows is measured in
 [windows-performance.md](windows-performance.md).
 
+## 0.3.6 against 0.3.7
+
+In the app, on the same workbook, the commands take what they took. What
+changed is undo: a large step is taken back at once for as many steps as an
+eighth of the memory there is holds, where it was for the last four. Opening
+the workbook of 1.4 million cells peaks at 378 to 392 MB where it peaked at 409
+to 415 (two runs each).
+
 ## 0.3.5 against 0.3.6
 
 As below, in the app, one run each, one after the other:

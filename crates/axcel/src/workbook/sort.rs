@@ -34,7 +34,7 @@ const DIALOG_CONTEXT: &str = "SortDialog";
 /// As many levels as Excel takes.
 const MAX_KEYS: usize = 64;
 
-/// What Excel sorts on, in its order. axcel sorts on the first two.
+/// What Excel sorts on, in its order. axcel sorts on the first three.
 const SORT_ON: [&str; 4] = [
     "Cell Values",
     "Cell Color",
@@ -47,8 +47,12 @@ const SORT_ON: [&str; 4] = [
 struct Level {
     col: u32,
     descending: bool,
-    /// Sort on the cells' fill colour, not their values.
+    /// Sort on the cells' colour, not their values.
     by_color: bool,
+    /// That colour is the font's, not the fill's.
+    font: bool,
+    /// The custom list whose order is taken, by its place among them.
+    list: Option<usize>,
     /// The colour that goes on top or on the bottom; `None` is Excel's
     /// "No Cell Color", which axcel cannot sort on, so the level waits.
     color: Option<Color>,
@@ -60,12 +64,14 @@ impl Level {
             col,
             descending: false,
             by_color: false,
+            font: false,
+            list: None,
             color: None,
         }
     }
 
     /// The level as the sort takes it, or `None` when it sorts nothing.
-    fn key(&self, case_sensitive: bool) -> Option<SortKey> {
+    fn key(&self, case_sensitive: bool, lists: &[Vec<String>]) -> Option<SortKey> {
         let key = if self.descending {
             SortKey::descending(self.col)
         } else {
@@ -73,7 +79,11 @@ impl Level {
         }
         .with_case(case_sensitive);
         match (self.by_color, self.color) {
-            (false, _) => Some(key),
+            (false, _) => Some(match self.list.and_then(|at| lists.get(at)) {
+                Some(list) => key.by_list(list),
+                None => key,
+            }),
+            (true, Some(color)) if self.font => Some(key.by_font_color(color)),
             (true, Some(color)) => Some(key.by_color(color)),
             (true, None) => None,
         }
@@ -205,7 +215,7 @@ impl Workbook {
         let keys: Vec<SortKey> = d
             .levels
             .iter()
-            .filter_map(|l| l.key(d.case_sensitive))
+            .filter_map(|l| l.key(d.case_sensitive, self.state.custom_lists()))
             .collect();
         // With no level there is nothing to sort, as in Excel.
         if keys.is_empty() {
@@ -255,27 +265,33 @@ impl Workbook {
                 });
             },
         );
-        let colors_here = self.state.sort_colors(range, level.col, header);
-        let first_color = colors_here.first().copied();
-        // Without a filled cell in the column there is no colour to sort
-        // on; the font's colour and icons axcel does not sort on.
-        let unavailable: &[usize] = if colors_here.is_empty() {
-            &[1, 2, 3]
-        } else {
-            &[2, 3]
-        };
+        let fills = self.state.sort_colors(range, level.col, header, false);
+        let fonts = self.state.sort_colors(range, level.col, header, true);
+        let firsts = [fills.first().copied(), fonts.first().copied()];
+        // Without a coloured cell in the column there is no colour to sort
+        // on; icons axcel does not sort on.
+        let unavailable: Vec<usize> = (1..=3)
+            .filter(|at| firsts.get(at - 1).copied().flatten().is_none())
+            .collect();
+        let colors_here = if level.font { fonts } else { fills };
         let on = SORT_ON.map(SharedString::new_static);
         let sort_on = widgets::combo(
             "Sort On",
             &on,
-            Some(usize::from(level.by_color)),
-            unavailable,
+            Some(match (level.by_color, level.font) {
+                (false, _) => 0,
+                (true, false) => 1,
+                (true, true) => 2,
+            }),
+            &unavailable,
             SORT_ON_W,
             cx,
             move |this, at, _, cx| {
                 this.edit_sort_level(i, cx, |l| {
-                    l.by_color = at == 1;
-                    l.color = if l.by_color { first_color } else { None };
+                    l.by_color = at > 0;
+                    l.font = at == 2;
+                    l.color = at.checked_sub(1).and_then(|at| firsts[at]);
+                    l.list = None;
                     l.descending = false;
                 });
             },
@@ -301,7 +317,11 @@ impl Workbook {
             });
             let color = widgets::color_combo(
                 "Order",
-                "No Cell Color",
+                if level.font {
+                    "Automatic"
+                } else {
+                    "No Cell Color"
+                },
                 &swatches,
                 selected,
                 other,
@@ -329,20 +349,34 @@ impl Workbook {
             div().flex().gap_1p5().child(color).child(place)
         } else {
             let numeric = self.state.sort_column_is_numeric(range, level.col, header);
-            let orders = if numeric {
-                ["Smallest to Largest", "Largest to Smallest", CUSTOM_LIST]
+            let plain = if numeric {
+                ["Smallest to Largest", "Largest to Smallest"]
             } else {
-                ["A to Z", "Z to A", CUSTOM_LIST]
+                ["A to Z", "Z to A"]
+            };
+            // Excel's third is "Custom List...", which opens the lists to
+            // pick one; here they stand below, each both ways round.
+            let mut orders: Vec<SharedString> =
+                plain.into_iter().map(SharedString::new_static).collect();
+            for list in self.state.custom_lists() {
+                orders.push(list.join(", ").into());
+                let back: Vec<&str> = list.iter().rev().map(String::as_str).collect();
+                orders.push(back.join(", ").into());
             }
-            .map(SharedString::new_static);
+            let place = level.list.map_or(0, |at| at + 1) * 2 + usize::from(level.descending);
             div().child(widgets::combo(
                 "Order",
                 &orders,
-                Some(usize::from(level.descending)),
-                &[2],
+                Some(place),
+                &[],
                 ORDER_W,
                 cx,
-                move |this, at, _, cx| this.edit_sort_level(i, cx, |l| l.descending = at == 1),
+                move |this, at, _, cx| {
+                    this.edit_sort_level(i, cx, |l| {
+                        l.descending = at % 2 == 1;
+                        l.list = (at / 2).checked_sub(1);
+                    });
+                },
             ))
         };
         // An id of its own, so that the levels' controls, made alike, are
@@ -578,8 +612,6 @@ impl Workbook {
 const COLUMN_GAP: f32 = 8.;
 /// The width of the combo box that says where a colour goes.
 const POSITION_W: f32 = 84.;
-/// Excel's third order, which opens its Custom Lists; axcel has none.
-const CUSTOM_LIST: &str = "Custom List\u{2026}";
 
 #[cfg(test)]
 mod tests {
@@ -795,7 +827,7 @@ mod tests {
         let key = |wb: &Entity<Workbook>, vcx: &mut VisualTestContext| {
             wb.read_with(vcx, |wb, _| {
                 let d = wb.sort_ui.dialog.as_ref().unwrap();
-                d.levels[0].key(false)
+                d.levels[0].key(false, &[])
             })
         };
         assert!(key(&wb, vcx).is_some_and(|k| k.color.is_none()));

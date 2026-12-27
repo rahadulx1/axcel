@@ -1153,6 +1153,10 @@ fn regular_expressions_cell_and_info() {
         ("REGEXTEST(\"abc\",\"[\")", "#VALUE!"),
         ("REGEXTEST(123,\"2\")", "TRUE"),
         ("REGEXTEST(\"Hello\",\"HELLO\",0)", "FALSE"),
+        ("REGEXTEST(\"pass1\",\"^(?=.*\\d).{5}$\")", "TRUE"),
+        ("REGEXTEST(\"pass\",\"^(?=.*\\d).{4}$\")", "FALSE"),
+        ("REGEXEXTRACT(\"a hello bb\",\"(\\w)\\1\",0)", "ll"),
+        ("REGEXREPLACE(\"a1b2\",\"(?<=b)\\d\",\"x\")", "a1bx"),
         ("REGEXTEST(\"Hello\",\"HELLO\",1)", "TRUE"),
         (
             "REGEXEXTRACT(\"Phone: 555-1234 and 555-9876\",\"\\d{3}-\\d{4}\")",

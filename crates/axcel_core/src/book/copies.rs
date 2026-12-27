@@ -1038,7 +1038,7 @@ pub(super) mod tests {
                         CellRange::new(CellRef::new(first, 0), CellRef::new(last, last_col));
                     let mut key = SortKey::ascending(next(3));
                     key.descending = next(2) == 0;
-                    let (a, b) = twins.run(|book| book.sort(S, range, &[key]).ok());
+                    let (a, b) = twins.run(|book| book.sort(S, range, &[key.clone()]).ok());
                     twins.check(&format!("{context}: sorted"));
                     if let Some(undo) = a.zip(b).filter(|_| next(2) == 0) {
                         twins.undo(undo, |book, undo| {

@@ -31,6 +31,7 @@ const NAME_CHEVRON_PAD: f32 = 6.;
 pub(super) enum Field {
     Name,
     RefersTo,
+    Comment,
 }
 
 /// The form for a new name or one being edited.
@@ -40,13 +41,14 @@ pub(super) struct NameForm {
     name: TextBuffer,
     refers_to: TextBuffer,
     scope: Option<SheetId>,
-    /// The name's comment, which is shown and kept.
-    comment: String,
+    comment: TextBuffer,
     field: Field,
 }
 
 pub(super) struct NameDialog {
     names: Vec<NameInfo>,
+    /// What each comes to.
+    values: Vec<String>,
     selected: Option<usize>,
     form: Option<NameForm>,
     error: Option<String>,
@@ -73,6 +75,7 @@ impl NamesUi {
         Some(match form.field {
             Field::Name => &mut form.name,
             Field::RefersTo => &mut form.refers_to,
+            Field::Comment => &mut form.comment,
         })
     }
 
@@ -81,6 +84,7 @@ impl NamesUi {
         Some(match form.field {
             Field::Name => &form.name,
             Field::RefersTo => &form.refers_to,
+            Field::Comment => &form.comment,
         })
     }
 }
@@ -103,14 +107,22 @@ impl Workbook {
             return;
         }
         self.names.dropdown = false;
+        let (names, values) = self.names_and_values();
         self.names.dialog = Some(NameDialog {
-            names: self.state.name_list(),
+            names,
+            values,
             selected: None,
             form: None,
             error: None,
         });
         window.focus(&self.names.focus, cx);
         cx.notify();
+    }
+
+    fn names_and_values(&self) -> (Vec<NameInfo>, Vec<String>) {
+        let names = self.state.name_list();
+        let values = names.iter().map(|n| self.state.name_value(n)).collect();
+        (names, values)
     }
 
     fn close_name_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -145,7 +157,7 @@ impl Workbook {
                     name: TextBuffer::new(n.name.clone()),
                     refers_to: TextBuffer::new(format!("={}", locale.localize(&n.formula))),
                     scope: n.scope,
-                    comment: n.comment.clone().unwrap_or_default(),
+                    comment: TextBuffer::new(n.comment.clone().unwrap_or_default()),
                     field: Field::Name,
                 },
                 None => NameForm {
@@ -153,7 +165,7 @@ impl Workbook {
                     name: TextBuffer::default(),
                     refers_to: TextBuffer::new(format!("={definition}")),
                     scope: None,
-                    comment: String::new(),
+                    comment: TextBuffer::default(),
                     field: Field::Name,
                 },
             });
@@ -174,6 +186,7 @@ impl Workbook {
             .delocalize(typed.strip_prefix('=').unwrap_or(typed))
             .into_owned();
         let (scope, editing) = (form.scope, form.editing.clone());
+        let comment = form.comment.text().to_owned();
         if refers_to.trim_start_matches('=').is_empty() {
             self.edit_name_dialog(cx, |d| {
                 d.error = Some("Type what the name refers to".to_owned());
@@ -182,12 +195,12 @@ impl Workbook {
         }
         let mut result = Ok(());
         self.apply(cx, |s| {
-            result = match &editing {
-                Some((old, old_scope)) => s.edit_name((old, *old_scope), &name, scope, &refers_to),
-                None => s.define_name(&name, scope, &refers_to),
-            };
+            let old = editing
+                .as_ref()
+                .map(|(name, scope)| (name.as_str(), *scope));
+            result = s.save_name(old, &name, scope, &refers_to, &comment);
         });
-        let names = self.state.name_list();
+        let (names, values) = self.names_and_values();
         self.edit_name_dialog(cx, |d| match result {
             Ok(()) => {
                 d.form = None;
@@ -196,6 +209,7 @@ impl Workbook {
                     .iter()
                     .position(|n| n.name.eq_ignore_ascii_case(&name) && n.scope == scope);
                 d.names = names;
+                d.values = values;
             }
             Err(e) => d.error = Some(e),
         });
@@ -214,9 +228,10 @@ impl Workbook {
         self.apply(cx, |s| {
             s.delete_name(&n.name, n.scope);
         });
-        let names = self.state.name_list();
+        let (names, values) = self.names_and_values();
         self.edit_name_dialog(cx, |d| {
             d.names = names;
+            d.values = values;
             d.selected = None;
             d.form = None;
             d.error = None;
@@ -383,6 +398,7 @@ impl Workbook {
         let (name, buffer) = match field {
             Field::Name => ("Name", &form.name),
             Field::RefersTo => ("Refers to", &form.refers_to),
+            Field::Comment => ("Comment", &form.comment),
         };
         self.dialog_field(
             TextTarget::Names,
@@ -437,9 +453,9 @@ impl Workbook {
                 });
             }
         });
-        // axcel keeps a name's comment and does not edit it.
-        let comment_label = lead(widgets::disabled_label("C&omment:"));
-        let comment = dialog_field::disabled_field("Comment", form.comment.clone())
+        let comment_label = lead(dialog::label("C&omment:"));
+        let comment = self
+            .nm_field(Field::Comment, form, window, cx)
             .flex_1()
             .h(px(COMMENT_H))
             .items_start();
@@ -492,6 +508,7 @@ impl Workbook {
             .border_b_1()
             .border_color(colors::stroke1())
             .child(cell(NAME_W).child("Name"))
+            .child(cell(VALUE_W).child("Value"))
             .child(cell(REFERS_W).child("Refers To"))
             .child(cell(SCOPE_COL_W).child("Scope"))
             .child(div().child("Comment"));
@@ -506,6 +523,7 @@ impl Workbook {
             .map(|(i, n)| {
                 let formula = format!("={}", locale.localize(&n.formula));
                 let name = format!("{}, {formula}, {}", n.name, n.scope_label);
+                let value = d.values.get(i).cloned().unwrap_or_default();
                 let selected = d.selected == Some(i);
                 let row = dialog::option(div(), i, name, selected, selected, cx, {
                     move |this, _, cx| {
@@ -518,6 +536,7 @@ impl Workbook {
                 controls::list_row(row, selected, false)
                     .cursor_pointer()
                     .child(cell(NAME_W).child(SharedString::from(n.name.clone())))
+                    .child(cell(VALUE_W).child(SharedString::from(value)))
                     .child(cell(REFERS_W).child(SharedString::from(formula)))
                     .child(cell(SCOPE_COL_W).child(SharedString::from(n.scope_label.clone())))
                     .child(
@@ -652,12 +671,12 @@ impl Workbook {
 }
 
 /// Excel's Name Manager is 563 wide with its frame and its list 276
-/// high; the columns of the list are the widths Excel opens with, less
-/// Value, which axcel does not list.
+/// high; the columns of the list are about the widths Excel opens with.
 const DIALOG_W: f32 = 563.;
 const LIST_H: f32 = 276.;
-const NAME_W: f32 = 130.;
-const REFERS_W: f32 = 200.;
+const NAME_W: f32 = 110.;
+const VALUE_W: f32 = 100.;
+const REFERS_W: f32 = 150.;
 const SCOPE_COL_W: f32 = 80.;
 /// New Name and Edit Name: 314 wide, labels 59, the scope's combo box
 /// 159 and the comment's box 80 high.
@@ -746,7 +765,7 @@ mod tests {
         let scope = of(Role::ComboBox, "Scope");
         assert_eq!(scope.value.as_deref(), Some("Workbook"));
         assert_eq!(scope.shortcut.as_deref(), Some("Alt+S"));
-        assert!(of(Role::TextInput, "Comment").disabled);
+        assert!(!of(Role::TextInput, "Comment").disabled);
         assert_eq!(
             of(Role::TextInput, "Refers to").shortcut.as_deref(),
             Some("Alt+R")
