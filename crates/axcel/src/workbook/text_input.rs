@@ -169,6 +169,7 @@ impl Workbook {
             TextTarget::Find(find::Field::Replacement),
             TextTarget::Link(links::Field::Address),
             TextTarget::Link(links::Field::Text),
+            TextTarget::Link(links::Field::Tip),
             TextTarget::Note,
             TextTarget::Validation,
             TextTarget::FormatCells,

@@ -34,6 +34,15 @@ impl Page {
             rows: std::array::from_fn(|_| None),
         }
     }
+
+    /// The cells of the rows not shared with `other`.
+    fn apart_from(&self, other: Option<&Self>) -> usize {
+        let rows = self.rows.iter().enumerate();
+        rows.filter_map(|(i, row)| Some((row.as_ref()?, other.and_then(|o| o.rows[i].as_ref()))))
+            .filter(|(row, theirs)| !theirs.is_some_and(|t| Arc::ptr_eq(row, t)))
+            .map(|(row, _)| row.len())
+            .sum()
+    }
 }
 
 /// The occupied cells of one sheet.
@@ -45,6 +54,21 @@ pub(super) struct Cells {
     len: usize,
     /// Occupied cells in each column, up to the last occupied column.
     col_counts: Vec<u32>,
+}
+
+impl Cells {
+    /// How many of these cells are kept apart from `other`'s, rather than
+    /// shared with them.
+    pub(super) fn apart_from(&self, other: &Self) -> usize {
+        let pages = self.pages.iter().enumerate();
+        pages
+            .filter_map(|(i, page)| {
+                Some((page.as_ref()?, other.pages.get(i).and_then(|p| p.as_ref())))
+            })
+            .filter(|(page, theirs)| !theirs.is_some_and(|t| Arc::ptr_eq(page, t)))
+            .map(|(page, theirs)| page.apart_from(theirs.map(|t| &**t)))
+            .sum()
+    }
 }
 
 impl fmt::Debug for Cells {

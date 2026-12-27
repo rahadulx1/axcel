@@ -29,8 +29,8 @@ pub struct HeaderContext {
 
 impl HeaderContext {
     /// The fields for printing `sheet` of the file at `path` now, with
-    /// the date as `yyyy-mm-dd` and the time as `h:mm AM/PM`, as
-    /// Ctrl+; and Ctrl+Shift+; type them. The page numbers are filled in
+    /// the date as `m/d/yyyy` and the time as `h:mm AM/PM`, as
+    /// Excel in English (United States) prints them. The page numbers are filled in
     /// page by page.
     pub fn now(sheet: &str, path: Option<&std::path::Path>) -> Self {
         use chrono::{Datelike, Timelike};
@@ -59,7 +59,7 @@ impl HeaderContext {
                     d
                 })
                 .unwrap_or_default(),
-            date: format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day()),
+            date: format!("{}/{}/{}", now.month(), now.day(), now.year()),
             time: format!("{hour}:{:02} {meridiem}", now.minute()),
             run_on: None,
         }

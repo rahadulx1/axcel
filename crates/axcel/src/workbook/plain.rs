@@ -206,7 +206,7 @@ impl Workbook {
             return None;
         }
         let style = links::link_look(self.state.style_at(cell), false);
-        if style.shrink {
+        if style.shrink || (style.checkbox && self.state.checkbox_at(cell).is_some()) {
             return None;
         }
         let width = self.state.col_width(cell.col);
@@ -457,6 +457,34 @@ fn paint_cell(cell: &PlainCell, origin: gpui::Point<Pixels>, window: &mut Window
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn a_press_on_a_checkbox_turns_it_over(cx: &mut gpui::TestAppContext) {
+        let book = axcel_core::Book::new();
+        let (wb, vcx) = cx.add_window_view(|_, cx| Workbook::new(book, None, None, cx));
+        let at = CellRef::new(2, 1);
+        wb.update(vcx, |wb, cx| {
+            wb.apply(cx, |s| {
+                s.select(at, false);
+                s.insert_checkboxes();
+                s.select(CellRef::new(0, 0), false);
+            });
+        });
+        vcx.run_until_parked();
+        // The box stands in the middle of its cell, at the bottom.
+        let place = vcx.update(|_, cx| {
+            let wb = wb.read(cx);
+            let x = wb.grid_left() + wb.state.header_width() + wb.col_x(1);
+            let y = wb.grid_top() + wb.state.header_height() + wb.row_y(2);
+            let (w, h) = (wb.state.col_width(1), wb.state.row_height(2));
+            point(px(x + w / 2.), px(y + h / 2.))
+        });
+        for on in [true, false] {
+            vcx.simulate_click(place, gpui::Modifiers::default());
+            let now = wb.read_with(vcx, |wb, _| (wb.state.checkbox_at(at), wb.state.active()));
+            assert_eq!(now, (Some(on), at));
+        }
+    }
 
     fn range(s: &str) -> CellRange {
         let (a, b) = s.split_once(':').unwrap_or((s, s));

@@ -652,6 +652,7 @@ actions!(
         SelectWordLeft,
         SelectWordRight,
         DeleteWordBack,
+        InsertCheckbox,
         NewLine,
         InsertDate,
         InsertTime,
@@ -1032,8 +1033,10 @@ impl Workbook {
             return;
         }
         let revision = self.state.revision();
+        let mark = self.state.mark_names();
         f(&mut self.state);
         self.state.carry_to_group();
+        self.state.name_step(mark);
         self.applied(revision, cx);
     }
 
@@ -1333,6 +1336,18 @@ impl Workbook {
         inside && near_edge
     }
 
+    /// Moves the selection to where it was dropped, or copies it.
+    fn drop_selection(
+        &mut self,
+        to: CellRef,
+        copy: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let what = if copy { "Copying" } else { "Moving" };
+        self.work_refusable(what, window, cx, move |s| s.move_selection(to, copy));
+    }
+
     /// Mouse release: a fill-handle drag fills, a move drag moves, a
     /// resize becomes one undo step; other drags just end. `control` and
     /// `alt` are the modifiers held at release, which decide copying.
@@ -1353,10 +1368,29 @@ impl Workbook {
             }
             Drag::Move { target, copy, .. } => {
                 let copy = copy || alt;
-                let what = if copy { "Copying" } else { "Moving" };
-                self.work_refusable(what, window, cx, move |s| {
-                    s.move_selection(target.start, copy)
-                });
+                if target.start == self.state.selection().start
+                    || !self.state.drop_covers(target.start, copy)
+                {
+                    self.drop_selection(target.start, copy, window, cx);
+                    return;
+                }
+                let answer = window.prompt(
+                    PromptLevel::Warning,
+                    "There's already data here. Do you want to replace it?",
+                    None,
+                    &["OK", "Cancel"],
+                    cx,
+                );
+                cx.spawn_in(window, async move |this, cx| {
+                    let yes = answer.await == Ok(0);
+                    let _ = this.update_in(cx, |wb, window, cx| {
+                        if yes {
+                            wb.drop_selection(target.start, copy, window, cx);
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
             }
             Drag::TableResize { table, target } => {
                 self.table_command(window, cx, move |s| s.drop_table_handle(table, target));
@@ -1927,6 +1961,13 @@ impl Workbook {
             // Drawn by the row on top of its neighbours; see `render_grid`.
             return base;
         }
+        if let CellValue::Bool(on) = value
+            && style.checkbox
+        {
+            return styling::aligned(base, &style, value)
+                .overflow_hidden()
+                .child(self.checkbox_in(cell, *on, &style, cx));
+        }
         let room = self.state.col_width(cell.col) - crate::state::CELL_CHROME;
         let system = self.state.book.date_system();
         // What the number format adds beyond the text: a `*x` fill and a
@@ -2007,6 +2048,35 @@ impl Workbook {
         } else {
             cell.whitespace_nowrap().child(text)
         }
+    }
+
+    /// The box a cell made a checkbox shows, as big as its font: a press
+    /// on it turns it over.
+    pub(crate) fn checkbox_in(
+        &self,
+        cell: CellRef,
+        on: bool,
+        style: &CellStyle,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let font = styling::font_px(style).min(self.state.row_height(cell.row) - 3.);
+        a11y_shell::Access::new(gpui::accesskit::Role::CheckBox, cell.to_string())
+            .toggled(on)
+            .apply(div().id(("checkbox", (cell.row as usize) << 14 | cell.col as usize)))
+            .flex_none()
+            .cursor_pointer()
+            .child(controls::check_mark_sized(on, false, font.max(4.)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if event.modifiers.modified() || this.state.editor().is_some() {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    window.focus(&this.focus, cx);
+                    this.update(cx, |s| s.press_checkbox(cell));
+                }),
+            )
     }
 
     /// A cell's value as the sheet shows it: in Show Formulas mode, what
@@ -3125,6 +3195,9 @@ impl Render for Workbook {
         let grid =
             keyboard::drawing(Part::Grid, || self.render_grid(window, cx)).into_any_element();
         if frames::enabled() {
+            if let Some(zoom) = frames::zoom() {
+                self.state.set_zoom(zoom);
+            }
             self.frame_stats.frame(started.elapsed());
             self.state.scroll_by(1, 0);
             window.request_animation_frame();
@@ -3320,6 +3393,7 @@ impl Workbook {
             SelectWordLeft => |s| s.word_step(false, true),
             SelectWordRight => |s| s.word_step(true, true),
             DeleteWordBack => GridState::delete_word_back,
+            InsertCheckbox => GridState::insert_checkboxes,
             GoToStart => GridState::go_home,
         })
         .on_action(cx.listener(|this, _: &SelectAll, window, cx| {

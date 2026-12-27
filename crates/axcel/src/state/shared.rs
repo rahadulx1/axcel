@@ -54,6 +54,10 @@ impl History {
         self.0.is_empty()
     }
 
+    pub(super) fn iter(&self) -> impl DoubleEndedIterator<Item = &Change> + ExactSizeIterator {
+        self.0.iter().map(|c| &**c)
+    }
+
     pub(super) fn last_mut(&mut self) -> Option<&mut Change> {
         self.0.last_mut().map(Arc::make_mut)
     }

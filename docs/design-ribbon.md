@@ -1430,7 +1430,7 @@ KeyTip N.
 | 8 |  | 3D Models | split | small | N, S 3 | out of scope (online library) | left out | n/a |
 | 9 |  | SmartArt... | button | small | N, M 1 | missing | disabled | draw our own |
 | 10 |  | Screenshot | dropdown | small | N, S C | missing | disabled | compose: window + camera |
-| 11 | Controls | Checkbox | button | large | N, C B | missing | left out | `checkbox_checked` 24→32/16 |
+| 11 | Controls | Checkbox | button | large | N, C B | `InsertCheckbox` | yes | `checkbox_checked` 24→32/16 |
 | 12 | Charts | Recommended Charts | button | large | N, R | missing | disabled | compose: data_bar_vertical + lightbulb |
 | 13 |  | Insert Column or Bar Chart | dropdown | small | N, C 1 | menu: Column (`charts::InsertColumnChart`), Bar (`charts::InsertBarChart`) | yes | `data_bar_vertical` 16 |
 | 14 |  | Insert Line or Area Chart | dropdown | small | N, N 1 | menu: Line (`charts::InsertLineChart`), Area (`charts::InsertAreaChart`) | yes | `data_line` 16 |

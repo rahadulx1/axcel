@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::fmt;
+use std::sync::Arc;
 
 use super::deps::{FastMap, FastSet};
 use super::{Addr, Book, Cell, Grid, Note};
@@ -14,13 +15,18 @@ use crate::{
 
 /// One column to sort by: its values, or with `color` the cells filled
 /// with that colour first (last when descending).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SortKey {
     pub col: u32,
     pub descending: bool,
     /// Tell `a` from `A`; lower case sorts first, as Excel has it.
     pub case_sensitive: bool,
     pub color: Option<Color>,
+    /// `color` is the font's, not the fill's.
+    pub font: bool,
+    /// A custom list: text that is one of its words comes first, in its
+    /// order, and the rest follows in the usual one.
+    pub list: Option<Arc<[String]>>,
 }
 
 impl SortKey {
@@ -30,6 +36,8 @@ impl SortKey {
             descending: false,
             case_sensitive: false,
             color: None,
+            font: false,
+            list: None,
         }
     }
 
@@ -39,6 +47,8 @@ impl SortKey {
             descending: true,
             case_sensitive: false,
             color: None,
+            font: false,
+            list: None,
         }
     }
 
@@ -50,6 +60,19 @@ impl SortKey {
     /// Sort on the cells' fill colour rather than their values.
     pub const fn by_color(mut self, color: Color) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// Sort on the colour of the cells' font.
+    pub const fn by_font_color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self.font = true;
+        self
+    }
+
+    /// Sort by the order of a custom list's words.
+    pub fn by_list(mut self, words: &[String]) -> Self {
+        self.list = Some(words.iter().map(|w| w.to_lowercase()).collect());
         self
     }
 }
@@ -134,6 +157,8 @@ impl SortUndo {
 /// before text (ignoring case), then FALSE, TRUE, then errors (all equal).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum SortValue {
+    /// A word of the custom list sorted by, by its place there.
+    Listed(usize),
     Number(f64),
     /// The text lower-cased, and as written when case matters.
     Text(String, Option<String>),
@@ -159,16 +184,18 @@ impl SortValue {
 
     fn rank(&self) -> u8 {
         match self {
-            Self::Number(_) => 0,
-            Self::Text(..) => 1,
-            Self::Bool(_) => 2,
-            Self::Error => 3,
+            Self::Listed(_) => 0,
+            Self::Number(_) => 1,
+            Self::Text(..) => 2,
+            Self::Bool(_) => 3,
+            Self::Error => 4,
         }
     }
 
     /// Excel's ascending order.
     pub(super) fn cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
+            (Self::Listed(a), Self::Listed(b)) => a.cmp(b),
             (Self::Number(a), Self::Number(b)) => a.total_cmp(b),
             (Self::Text(a, ra), Self::Text(b, rb)) => a.cmp(b).then_with(|| match (ra, rb) {
                 // Same letters: lower case first, so `a` before `A`.
@@ -266,12 +293,22 @@ impl Book {
                         let at = CellRef::new(row, k.col);
                         if let Some(color) = k.color {
                             // The chosen colour ranks first; others after it.
-                            let fill = self.style_at(sheet, at).shown_fill();
-                            let matches = fill.is_some_and(|f| f.to_rgb() == color.to_rgb());
+                            let style = self.style_at(sheet, at);
+                            let has = match k.font {
+                                true => style.font_color,
+                                false => style.shown_fill(),
+                            };
+                            let matches = has.is_some_and(|f| f.to_rgb() == color.to_rgb());
                             return Some(SortValue::Number(if matches { 0. } else { 1. }));
                         }
-                        let cell = grid.cells.get(&at);
-                        cell.map(|c| SortValue::of_case(c.value(), k.case_sensitive))
+                        let value = grid.cells.get(&at)?.value();
+                        if let (Some(list), CellValue::Text(t)) = (&k.list, value) {
+                            let word = t.trim().to_lowercase();
+                            if let Some(place) = list.iter().position(|w| *w == word) {
+                                return Some(SortValue::Listed(place));
+                            }
+                        }
+                        Some(SortValue::of_case(value, k.case_sensitive))
                     })
                     .collect()
             })
@@ -986,6 +1023,34 @@ mod tests {
             column(&book, "A", 1..=7),
             ["#N/A", "TRUE", "pear", "Apple", "3", "-1", ""]
         );
+    }
+
+    #[test]
+    fn a_custom_list_and_the_font_give_the_order() {
+        let mut book = Book::new();
+        for (row, text) in ["Mar", "x", "jan", "Feb", "3"].iter().enumerate() {
+            book.apply(&[(S, CellRef::new(row as u32, 0), (*text).to_owned())]);
+        }
+        let list = ["Jan", "Feb", "Mar"].map(str::to_owned);
+        let show = |book: &Book| -> Vec<String> {
+            (0..5)
+                .map(|r| book.display(S, CellRef::new(r, 0)).unwrap())
+                .collect()
+        };
+        let key = SortKey::ascending(0).by_list(&list);
+        let undo = book.sort(S, range("A1:A5"), &[key]).unwrap();
+        assert_eq!(show(&book), ["jan", "Feb", "Mar", "3", "x"]);
+        book.undo_sort(undo);
+        assert_eq!(show(&book), ["Mar", "x", "jan", "Feb", "3"]);
+        let red = Color::rgb(0xFF0000);
+        let patch = StylePatch {
+            font_color: Some(Some(red)),
+            ..StylePatch::default()
+        };
+        book.set_style(S, range("A4:A4"), patch);
+        let key = SortKey::ascending(0).by_font_color(red);
+        book.sort(S, range("A1:A5"), &[key]).unwrap();
+        assert_eq!(show(&book), ["Feb", "Mar", "x", "jan", "3"]);
     }
 
     #[test]

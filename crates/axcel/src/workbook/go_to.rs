@@ -230,10 +230,13 @@ mod tests {
         });
         assert!(!open);
         assert_eq!(selection, range((1, 1), (4, 2)));
-        // A name of the list fills Reference, and OK goes to its cells.
+        // The list opens with where Go To was used from. A name of it fills
+        // Reference, and OK goes to its cells.
         vcx.simulate_keystrokes("f5");
         vcx.run_until_parked();
-        wb.update(vcx, |wb, cx| wb.pick_go_to(0, cx));
+        let first = wb.read_with(vcx, |wb, _| wb.state.go_to_names().remove(0));
+        assert_eq!(first, "Sheet1!$A$1");
+        wb.update(vcx, |wb, cx| wb.pick_go_to(1, cx));
         vcx.simulate_keystrokes("enter");
         vcx.run_until_parked();
         let selection = wb.read_with(vcx, |wb, _| wb.state.selection());

@@ -828,6 +828,19 @@ impl Book {
         was
     }
 
+    /// How many cells this book holds apart from `other`, one it was made
+    /// from or that was made from it: those that take memory of their own.
+    pub fn cells_apart_from(&self, other: &Self) -> usize {
+        let theirs = |id| other.sheets.iter().find(|s| s.id == id);
+        self.sheets
+            .iter()
+            .map(|sheet| match theirs(sheet.id) {
+                Some(other) => sheet.grid.cells.apart_from(&other.grid.cells),
+                None => sheet.grid.cells.len(),
+            })
+            .sum()
+    }
+
     /// A book with one empty sheet, "Sheet1".
     pub fn new() -> Self {
         Self {

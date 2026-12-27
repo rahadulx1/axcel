@@ -415,8 +415,8 @@ in a row reduced to one blank element for hit testing
 text, data bars, icons and links are full elements (`render_cell`). Text
 overflowing into empty neighbours, borders, filter buttons, sparklines
 and drawings are drawn as layers above the cells. `AXCEL_FRAME_STATS=1`
-prints frame timings (`workbook/frames.rs`), and `AXCEL_TIME_COMMANDS=1`
-how long the commands that go over a whole sheet hold the window.
+prints frame timings (`workbook/frames.rs`), at the zoom `AXCEL_FRAME_ZOOM`
+gives in percent, and `AXCEL_TIME_COMMANDS=1` how long the commands that go over a whole sheet hold the window.
 
 Those commands (sorting, filtering, inserting and deleting, copying, pasting,
 filling, clearing, formatting, calculating, undo and redo) run away from the

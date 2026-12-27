@@ -1,4 +1,4 @@
-//! The Insert tab. Left out: Controls, Filters and Symbols (axcel has
+//! The Insert tab. Left out: Filters and Symbols (axcel has
 //! none of their commands), Forms, Icons, 3D Models and Maps (online
 //! services).
 
@@ -112,6 +112,22 @@ pub const INSERT: Tab = Tab {
                     ],
                 )]),
             ],
+        },
+        Group {
+            id: "insert.controls",
+            label: "Controls",
+            keytip: "ZO",
+            icon: fluent("checkbox_checked"),
+            controls: &[button(
+                "insert.controls.checkbox",
+                "Checkbox",
+                "CB",
+                fluent("checkbox_checked"),
+                act!(ra::InsertCheckbox),
+            )
+            .says("Make the cells checkboxes. Space or a press on one ticks it.")],
+            launcher: None,
+            templates: &[Template(&[Large("checkbox")])],
         },
         Group {
             id: "insert.charts",

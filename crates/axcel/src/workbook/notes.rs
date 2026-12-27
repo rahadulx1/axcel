@@ -339,7 +339,11 @@ impl Workbook {
         if self.hover == Some(cell) {
             return;
         }
-        let shown = |c: Option<CellRef>| c.is_some_and(|c| self.state.note_at(c).is_some());
+        let shown = |c: Option<CellRef>| {
+            c.is_some_and(|c| {
+                self.state.note_at(c).is_some() || self.state.link_target(c).is_some()
+            })
+        };
         let redraw = shown(self.hover) || shown(Some(cell));
         self.hover = Some(cell);
         if redraw {
@@ -383,6 +387,39 @@ impl Workbook {
         !under && !self.state.is_row_hidden(cell.row) && !self.state.is_col_hidden(cell.col)
     }
 
+    /// The tip of the link the pointer rests on, under its cell; a note
+    /// there is shown instead.
+    fn link_tip_box(&self, (w, h): (f32, f32)) -> Option<Div> {
+        let cell = self.hover.filter(|c| self.note_on_screen(*c))?;
+        if self.state.note_at(cell).is_some() || self.state.editor().is_some() {
+            return None;
+        }
+        let tip = self.link_tip(cell)?;
+        let (x, y) = (self.col_x(cell.col), self.row_y(cell.row));
+        if x > w || y > h {
+            return None;
+        }
+        let top = y + self.state.row_height(cell.row) + 4.;
+        let lines = tip
+            .lines()
+            .map(|l| div().child(SharedString::from(l.to_owned())));
+        Some(
+            div()
+                .absolute()
+                .left(px(x.max(0.).min((w - POPUP_W).max(0.))))
+                .top(px(top))
+                .max_w(px(POPUP_W * 1.5))
+                .px_2()
+                .py_1()
+                .bg(colors::bg1())
+                .border_1()
+                .border_color(colors::stroke1())
+                .elevation(tokens::SHADOW8)
+                .type_caption()
+                .children(lines),
+        )
+    }
+
     /// A mark in the corner of every cell with a note or thread, and the
     /// note of the cell the pointer rests on, or the thread the note bar is
     /// working on, positioned in the cell area.
@@ -390,6 +427,7 @@ impl Workbook {
         let mut out = Vec::new();
         // Boxes go over every mark, so they are put after them.
         let mut boxes = Vec::new();
+        out.extend(self.link_tip_box((w, h)));
         let Some(notes) = self.state.book.notes(self.state.sheet()) else {
             return out;
         };

@@ -41,6 +41,15 @@ pub(super) fn enabled() -> bool {
     *ON.get_or_init(|| std::env::var_os("AXCEL_FRAME_STATS").is_some_and(|v| v == "1"))
 }
 
+/// The zoom to draw at meanwhile, in percent in `AXCEL_FRAME_ZOOM`.
+pub(super) fn zoom() -> Option<f32> {
+    static ZOOM: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *ZOOM.get_or_init(|| {
+        let percent = std::env::var("AXCEL_FRAME_ZOOM").ok()?;
+        percent.parse::<f32>().ok().map(|p| p / 100.)
+    })
+}
+
 impl FrameStats {
     /// Notes a frame whose grid took `build` to put together.
     pub(super) fn frame(&mut self, build: Duration) {

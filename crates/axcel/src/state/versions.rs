@@ -13,9 +13,15 @@ use axcel_core::Book;
 
 use super::{Change, GridState};
 
-/// The steps, newest first, that keep the book from before them. What a
-/// step changed takes memory twice while they do.
-const MOST_KEPT: usize = 4;
+/// The steps, newest first, that keep the book from before them whatever
+/// memory it takes. What a step changed takes memory twice while they do.
+const ALWAYS_KEPT: usize = 4;
+/// The most that keep it at all, and the part of the computer's memory
+/// those past [`ALWAYS_KEPT`] may take together.
+const MOST_KEPT: usize = 50;
+const PART_OF_MEMORY: u64 = 8;
+/// About what a cell takes, with what is kept of its formula.
+const CELL_BYTES: u64 = 200;
 
 /// The book from the other side of a step.
 #[derive(Debug, Clone)]
@@ -41,6 +47,23 @@ pub struct Mark {
     undo: usize,
     redo: usize,
     pushed: u64,
+}
+
+/// How things stood before a command that changes little
+/// ([`GridState::mark_names`]).
+pub struct NameMark {
+    known: u64,
+    undo: usize,
+    pushed: u64,
+}
+
+/// What the content of the book is named on both sides of a step that
+/// keeps no version, so that the versions of older steps are good again
+/// once it is taken back.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Names {
+    there: u64,
+    here: u64,
 }
 
 /// A name no other content has.
@@ -103,8 +126,81 @@ impl GridState {
             here,
         }));
         self.know(here);
-        self.undo.forget_versions(MOST_KEPT);
-        self.redo.forget_versions(MOST_KEPT);
+        let budget = axcel_core::available_memory().map_or(0, |all| all / PART_OF_MEMORY);
+        let kept = self.versions_within(&self.undo, budget);
+        self.undo.forget_versions(kept);
+        let kept = self.versions_within(&self.redo, budget);
+        self.redo.forget_versions(kept);
+    }
+
+    /// How many of the newest `steps` may keep their versions in `budget`
+    /// bytes.
+    fn versions_within(&self, steps: &super::shared::History, budget: u64) -> usize {
+        let (mut newer, mut taken, mut versions) = (&self.book, 0u64, 0);
+        for (i, step) in steps.iter().rev().enumerate() {
+            let Some(version) = &step.version else {
+                continue;
+            };
+            taken += version.book.cells_apart_from(newer) as u64 * CELL_BYTES;
+            if versions >= MOST_KEPT || (versions >= ALWAYS_KEPT && taken > budget) {
+                return i;
+            }
+            versions += 1;
+            newer = &version.book;
+        }
+        steps.len()
+    }
+
+    /// Notes how things stand before a command that is worked out at once.
+    pub fn mark_names(&mut self) -> NameMark {
+        let known = self.content().unwrap_or_else(new_name);
+        self.know(known);
+        NameMark {
+            known,
+            undo: self.undo.len(),
+            pushed: self.pushed,
+        }
+    }
+
+    /// Names the content on both sides of the one step made since `mark`.
+    pub fn name_step(&mut self, mark: NameMark) {
+        if self.content().is_some()
+            || self.pushed != mark.pushed + 1
+            || self.undo.len() != mark.undo + 1
+        {
+            return;
+        }
+        let here = new_name();
+        let Some(change) = self.undo.last_mut() else {
+            return;
+        };
+        if change.version.is_some() || change.moves_sheets() {
+            return;
+        }
+        change.sides = Some(Names {
+            there: mark.known,
+            here,
+        });
+        self.know(here);
+    }
+
+    /// Notes the content after `change`, just taken back or made again:
+    /// `sides` are those it had, if the book was as it left it.
+    pub(super) fn know_other_side(&mut self, change: &mut Change, sides: Option<Names>) {
+        if let Some(Names { there, here }) = sides {
+            change.sides = Some(Names {
+                there: here,
+                here: there,
+            });
+            self.know(there);
+        }
+    }
+
+    /// The names on both sides of `change`, when the book is as it left it.
+    pub(super) fn sides_of(&self, change: &Change) -> Option<Names> {
+        change
+            .sides
+            .filter(|sides| self.content() == Some(sides.here))
     }
 
     /// The name of the book's content, if nothing changed since it got it.
@@ -349,17 +445,59 @@ mod tests {
     }
 
     #[test]
-    fn only_the_last_steps_keep_a_version() {
+    fn as_many_steps_keep_a_version_as_there_is_memory_for() {
         let mut s = state();
         for _ in 0..7 {
-            work(&mut s, COMMANDS[6]);
+            work(&mut s, |s| {
+                select(s, "A1");
+                s.insert_lines(Axis::Rows).unwrap();
+            });
         }
+        // Small steps cost next to nothing.
+        assert_eq!(s.versions_within(&s.undo, 1 << 30), 7);
+        assert_eq!(s.versions_within(&s.undo, 0), ALWAYS_KEPT);
+        s.undo.forget_versions(ALWAYS_KEPT);
         let kept = (0..7).filter(|i| s.undo.get_mut(*i).unwrap().version.is_some());
-        assert_eq!(kept.count(), MOST_KEPT);
+        assert_eq!(kept.count(), ALWAYS_KEPT);
         let start = look(&state());
         for _ in 0..7 {
             work(&mut s, GridState::undo);
         }
         assert_eq!(look(&s), start);
+    }
+
+    /// Entries between large steps are taken back one by one, and the
+    /// versions of the steps before them are good again.
+    #[test]
+    fn small_steps_between_leave_the_versions_good() {
+        let mut s = state();
+        let entry = |s: &mut GridState, text: &str| {
+            let mark = s.mark_names();
+            select(s, "A3");
+            s.type_text(text);
+            assert!(s.commit());
+            s.name_step(mark);
+        };
+        let mut looks = vec![look(&s)];
+        work(&mut s, COMMANDS[0]);
+        looks.push(look(&s));
+        entry(&mut s, "77");
+        looks.push(look(&s));
+        entry(&mut s, "=B1+1");
+        looks.push(look(&s));
+        work(&mut s, COMMANDS[1]);
+        looks.push(look(&s));
+        for _ in 0..2 {
+            for want in looks.iter().rev().skip(1) {
+                work(&mut s, GridState::undo);
+                assert_eq!(&look(&s), want);
+            }
+            let swapped = |s: &mut GridState, i: usize| s.redo.get_mut(i).unwrap().other_way;
+            assert!(swapped(&mut s, 0) && swapped(&mut s, 3), "both by version");
+            for want in looks.iter().skip(1) {
+                work(&mut s, GridState::redo);
+                assert_eq!(&look(&s), want);
+            }
+        }
     }
 }

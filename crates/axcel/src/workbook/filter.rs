@@ -103,6 +103,8 @@ pub(super) struct FilterMenu {
     /// The ticks as they were before a search ticked what it found, put
     /// back when the box is emptied.
     before_search: Option<Vec<bool>>,
+    /// What the search finds is shown beside what the column shows now.
+    adding: bool,
     field: FilterField,
     first_op: CustomOp,
     first: TextBuffer,
@@ -184,6 +186,17 @@ impl FilterMenu {
         }
     }
 
+    /// Whether what a search finds is added to a list of values the
+    /// column is filtered by. A condition has none to add to.
+    fn adds(&self) -> bool {
+        self.adding && self.may_add()
+    }
+
+    /// Whether Excel's "Add current selection to filter" is in the list.
+    fn may_add(&self) -> bool {
+        self.searching() && self.filtered && self.criteria.is_none()
+    }
+
     /// Whether the list has a tick for OK to filter by.
     fn any_checked(&self) -> bool {
         if self.searching() {
@@ -196,6 +209,24 @@ impl FilterMenu {
     /// The filter the ticks describe, `None` when everything shows. After
     /// a search only what it found counts.
     fn filter(&self) -> Option<ColumnFilter> {
+        if self.searching() && self.adds() {
+            let before = self.before_search.as_ref().unwrap_or(&self.checked);
+            let shown: std::collections::HashSet<usize> = self.shown().into_iter().collect();
+            let shows = |i: usize| match shown.contains(&i) {
+                true => self.checked[i],
+                false => before[i],
+            };
+            let every = (0..self.values.len()).all(shows) && self.blanks.unwrap_or(true);
+            return (!every).then(|| ColumnFilter {
+                values: (0..self.values.len())
+                    .filter(|i| shows(*i))
+                    .map(|i| self.values[i].clone())
+                    .collect(),
+                blanks: self.blanks.unwrap_or(false),
+                criteria: None,
+                bounds: None,
+            });
+        }
         if self.searching() {
             let shown = self.shown();
             let every = shown.len() == self.values.len()
@@ -582,6 +613,9 @@ enum Sub {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ListRow {
     All,
+    /// "Add current selection to filter", while a search of a filtered
+    /// column is typed.
+    Add,
     Value(usize),
     Blanks,
 }
@@ -716,6 +750,9 @@ impl FilterMenu {
     /// is searched for.
     fn rows(&self) -> Vec<ListRow> {
         let mut rows = vec![ListRow::All];
+        if self.may_add() {
+            rows.push(ListRow::Add);
+        }
         rows.extend(self.shown().into_iter().map(ListRow::Value));
         if self.blanks.is_some() && self.search.text().is_empty() {
             rows.push(ListRow::Blanks);
@@ -729,6 +766,7 @@ impl FilterMenu {
             ListRow::All => "(Select All)".into(),
             ListRow::Value(i) => self.values[i].clone().into(),
             ListRow::Blanks => "(Blanks)".into(),
+            ListRow::Add => "Add current selection to filter".into(),
         }
     }
 
@@ -737,6 +775,7 @@ impl FilterMenu {
             ListRow::All => self.all_checked(),
             ListRow::Value(i) => self.checked[i],
             ListRow::Blanks => self.blanks.unwrap_or(false),
+            ListRow::Add => self.adding,
         }
     }
 
@@ -745,6 +784,7 @@ impl FilterMenu {
         match row {
             ListRow::All => self.set_all(!self.all_checked()),
             ListRow::Value(i) => self.checked[i] = !self.checked[i],
+            ListRow::Add => self.adding = !self.adding,
             ListRow::Blanks => {
                 if let Some(b) = &mut self.blanks {
                     *b = !*b;
@@ -1108,6 +1148,7 @@ impl Workbook {
             pane: Pane::Values,
             search: TextBuffer::default(),
             before_search: None,
+            adding: false,
             field: FilterField::Search,
             first_op: CustomOp::Equals,
             first: TextBuffer::default(),
@@ -2086,6 +2127,7 @@ mod tests {
             pane: Pane::Custom,
             search: TextBuffer::default(),
             before_search: None,
+            adding: false,
             field: FilterField::First,
             first_op: CustomOp::GreaterOrEqual,
             first: TextBuffer::new(first.to_owned()),
@@ -2743,5 +2785,16 @@ mod tests {
         vcx.simulate_keystrokes("enter");
         vcx.run_until_parked();
         assert_eq!(hidden(vcx), [1, 2, 3, 4]);
+        // With "Add current selection to filter" it joins the first.
+        open(vcx);
+        vcx.simulate_input("gary");
+        wb.update(vcx, |wb, _| {
+            let menu = wb.filter_menu.as_mut().unwrap();
+            assert!(menu.rows().contains(&ListRow::Add));
+            menu.toggle(ListRow::Add);
+        });
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        assert_eq!(hidden(vcx), [1, 3, 4]);
     }
 }

@@ -65,6 +65,31 @@ and their files can rely on.
 
 ## [Unreleased]
 
+## [0.3.7] - 2026-12-27
+
+### Added
+
+- Insert > Checkbox makes cells checkboxes, and those of Excel files show as
+  boxes. A press or Space ticks one; Delete unticks, then removes them.
+- Go To lists the places it was used from and the tables.
+- A filter's search can add what it finds to what the column shows already.
+- Sort by font colour, and in the order of a custom list.
+- Find looks in notes and comments.
+- The Name Manager shows what each name comes to, and a name's comment can be
+  edited.
+- A link can have a ScreenTip, and resting the pointer on a link shows it, or
+  where the link goes.
+- REGEXTEST, REGEXEXTRACT and REGEXREPLACE take look-around and
+  back-references.
+
+### Changed
+
+- Undoing and redoing large steps is instant for as many of them as an eighth
+  of the memory there is holds (up to 50), and not for the last four only;
+  entries typed in between no longer spoil it.
+- Dragging cells onto others that hold something asks first.
+- Dates in headers and footers print as in Excel in English (United States).
+
 ## [0.3.6] - 2026-12-27
 
 The times are for a workbook of 1.4 million cells on an Apple M2; more of them
@@ -1698,7 +1723,8 @@ The first release candidate: everything to date.
 - A resaved workbook with a table header reference opens in Excel without
   repair.
 
-[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.6...HEAD
+[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.7...HEAD
+[0.3.7]: https://github.com/rahadulx1/axcel/compare/v0.3.6...v0.3.7
 [0.3.6]: https://github.com/rahadulx1/axcel/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/rahadulx1/axcel/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/rahadulx1/axcel/compare/v0.3.3...v0.3.4

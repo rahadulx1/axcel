@@ -152,9 +152,9 @@ impl GridState {
             .is_some_and(|(_, v)| matches!(v, axcel_core::CellValue::Number(_)))
     }
 
-    /// The fill colours used in `col` of `range`'s data rows, for sorting
-    /// by colour.
-    pub fn sort_colors(&self, range: CellRange, col: u32, header: bool) -> Vec<Color> {
+    /// The colours the cells in `col` of `range`'s data rows are filled
+    /// with, or with `font` written in, for sorting by colour.
+    pub fn sort_colors(&self, range: CellRange, col: u32, header: bool, font: bool) -> Vec<Color> {
         let first = if header {
             range.start.row + 1
         } else {
@@ -163,7 +163,11 @@ impl GridState {
         let mut out: Vec<Color> = Vec::new();
         for row in first..=range.end.row.min(first + 10_000) {
             let style = self.style_at(CellRef::new(row, col));
-            if let Some(fill) = style.shown_fill()
+            let color = match font {
+                true => style.font_color,
+                false => style.shown_fill(),
+            };
+            if let Some(fill) = color
                 && !out.iter().any(|c| c.to_rgb() == fill.to_rgb())
             {
                 out.push(fill);
@@ -500,7 +504,7 @@ mod tests {
         s.select(at("B5"), false);
         s.set_fill(Some(Color::rgb(0xFFFF00)));
         s.select(at("B3"), false);
-        assert_eq!(s.sort_colors(range, 1, true), [Color::rgb(0xFFFF00)]);
+        assert_eq!(s.sort_colors(range, 1, true, false), [Color::rgb(0xFFFF00)]);
         let keys = vec![SortKey::ascending(1).by_color(Color::rgb(0xFFFF00))];
         s.sort_with_keys(range, header, keys).unwrap();
         assert_eq!(column(&s, "B", 2..=6), ["Name", "bee", "cat", "Ant", "ant"]);

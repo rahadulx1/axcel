@@ -2,9 +2,12 @@
 //! a name typed there, and defining a name for the selection.
 
 use axcel_core::formula::{self, Expr};
-use axcel_core::{CellRange, CellRef, SheetId, column_name};
+use axcel_core::{ArgumentValue, CellRange, CellRef, SheetId, column_name};
 
 use super::{Change, GridState};
+
+/// The places Go To remembers, as many as Excel.
+const MOST_GONE_TO: usize = 4;
 
 /// A defined name as the Name Manager lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +28,8 @@ pub(super) struct NameStep {
     scope: Option<SheetId>,
     /// The definition to put back; `None` removes the name.
     formula: Option<String>,
+    /// Whether it is hidden, and its comment.
+    details: (bool, Option<String>),
 }
 
 /// A range with `$` on every part, as definitions are written.
@@ -104,7 +109,13 @@ impl GridState {
             Ok(Expr::Ref(at)) => Some((self.sheet, CellRange::single(*at))),
             Ok(Expr::Range(r)) => Some((self.sheet, *r)),
             Ok(Expr::SheetRef(sheet, r)) => Some((*sheet, *r)),
-            Ok(Expr::Name(name)) => self.book.name_target(self.sheet, name),
+            Ok(Expr::Name(name)) => self.book.name_target(self.sheet, name).or_else(|| {
+                let table = self.book.tables().iter();
+                let mut table = table.filter(|t| t.name.eq_ignore_ascii_case(name));
+                table
+                    .next()
+                    .map(|t| (t.sheet, t.data_range().unwrap_or(t.range)))
+            }),
             _ => None,
         };
         (parsed, target)
@@ -119,6 +130,11 @@ impl GridState {
         }
         match self.reference_target(text).1 {
             Some((sheet, range)) => {
+                // The list opens with the place come from, to go back to.
+                let from = (self.sheet, self.selection());
+                self.gone_to.retain(|place| *place != from);
+                self.gone_to.insert(0, from);
+                self.gone_to.truncate(MOST_GONE_TO);
                 self.switch_sheet(sheet);
                 self.select_range(range);
                 Ok(())
@@ -154,13 +170,36 @@ impl GridState {
         Ok(())
     }
 
-    /// The names Go To lists: those that stand for cells, by name.
+    /// What Go To lists: the places gone to with it, the last first, then
+    /// the names that stand for cells and the tables, by name.
     pub fn go_to_names(&self) -> Vec<String> {
-        self.name_list()
+        let mut names: Vec<String> = self
+            .name_list()
             .into_iter()
             .filter(|n| self.book.name_target(self.sheet, &n.name).is_some())
             .map(|n| n.name)
-            .collect()
+            .collect();
+        names.extend(self.book.tables().iter().map(|t| t.name.clone()));
+        names.sort_by_key(|n| n.to_lowercase());
+        let mut list: Vec<String> = self
+            .gone_to
+            .iter()
+            .filter(|(sheet, _)| self.book.contains_sheet(*sheet))
+            .map(|(sheet, range)| self.absolute_reference(*sheet, *range))
+            .collect();
+        list.extend(names);
+        list
+    }
+
+    /// `Sheet1!$A$1:$B$2`.
+    fn absolute_reference(&self, sheet: SheetId, range: CellRange) -> String {
+        let corner = |at: CellRef| format!("${}${}", axcel_core::column_name(at.col), at.row + 1);
+        let cells = match range.start == range.end {
+            true => corner(range.start),
+            false => format!("{}:{}", corner(range.start), corner(range.end)),
+        };
+        let name = axcel_core::formula::quote_sheet_name(self.book.sheet_name(sheet));
+        format!("{name}!{cells}")
     }
 
     /// Acts on text typed in the name box: a reference (`C7`, `B2:D9`,
@@ -242,6 +281,7 @@ impl GridState {
         if !self.commit() {
             return Ok(());
         }
+        let details = self.name_details(name, scope);
         let previous = self
             .book
             .define_name(name, scope, formula)
@@ -250,6 +290,7 @@ impl GridState {
             name: name.to_owned(),
             scope,
             formula: previous,
+            details,
         });
         Ok(())
     }
@@ -260,6 +301,7 @@ impl GridState {
         if !self.commit() {
             return false;
         }
+        let details = self.name_details(name, scope);
         let Some(formula) = self.book.remove_name(name, scope) else {
             return false;
         };
@@ -267,8 +309,70 @@ impl GridState {
             name: name.to_owned(),
             scope,
             formula: Some(formula),
+            details,
         });
         true
+    }
+
+    /// Whether a name is hidden, and its comment.
+    fn name_details(&self, name: &str, scope: Option<SheetId>) -> (bool, Option<String>) {
+        let mut names = self.book.names().iter();
+        names
+            .find(|n| n.scope() == scope && n.name().eq_ignore_ascii_case(name))
+            .map(|n| (n.hidden(), n.comment().map(str::to_owned)))
+            .unwrap_or_default()
+    }
+
+    /// Gives a name its comment (none when blank), as one undoable step.
+    pub fn set_name_comment(&mut self, name: &str, scope: Option<SheetId>, comment: &str) {
+        let comment = Some(comment.trim()).filter(|c| !c.is_empty());
+        let details = self.name_details(name, scope);
+        let Some(formula) = self.book.name_formula(name, scope).map(str::to_owned) else {
+            return;
+        };
+        if details.1.as_deref() == comment {
+            return;
+        }
+        self.book.set_name_details(name, scope, details.0, comment);
+        self.record_name(NameStep {
+            name: name.to_owned(),
+            scope,
+            formula: Some(formula),
+            details,
+        });
+    }
+
+    /// New Name or, with the name `old`, Edit Name: the name's definition
+    /// and its comment, as one undoable step.
+    pub fn save_name(
+        &mut self,
+        old: Option<(&str, Option<SheetId>)>,
+        name: &str,
+        scope: Option<SheetId>,
+        formula: &str,
+        comment: &str,
+    ) -> Result<(), String> {
+        let len = self.undo.len();
+        match old {
+            Some(old) => self.edit_name(old, name, scope, formula)?,
+            None => self.define_name(name, scope, formula)?,
+        }
+        self.set_name_comment(name, scope, comment);
+        self.merge_changes_since(len);
+        Ok(())
+    }
+
+    /// What a name comes to, as the Name Manager lists it.
+    pub fn name_value(&self, name: &NameInfo) -> String {
+        let sheet = name.scope.unwrap_or(self.sheet);
+        let src = name.formula.trim_start_matches('=');
+        match self.book.argument_value(sheet, self.active, src) {
+            ArgumentValue::Value(value) => value,
+            ArgumentValue::Error(e) => e.to_string(),
+            ArgumentValue::Empty | ArgumentValue::Volatile | ArgumentValue::Invalid => {
+                "{...}".to_owned()
+            }
+        }
     }
 
     /// Changes a name's name, scope or definition, as one undoable step.
@@ -447,11 +551,15 @@ impl GridState {
             name,
             scope,
             formula,
+            details,
         } = step;
+        let before = self.name_details(&name, scope);
         let current = self.book.name_formula(&name, scope).map(str::to_owned);
         match &formula {
             Some(f) => {
                 let _ = self.book.define_name(&name, scope, f);
+                self.book
+                    .set_name_details(&name, scope, details.0, details.1.as_deref());
             }
             None => {
                 self.book.remove_name(&name, scope);
@@ -461,6 +569,7 @@ impl GridState {
             name,
             scope,
             formula: current,
+            details: before,
         }
     }
 }
@@ -476,6 +585,31 @@ mod tests {
 
     fn range(a: &str, b: &str) -> CellRange {
         CellRange::new(at(a), at(b))
+    }
+
+    #[test]
+    fn a_names_comment_is_kept_through_edits_and_undo() {
+        let mut s = state();
+        let info = |s: &GridState| s.name_list().into_iter().next();
+        s.save_name(None, "Rate", None, "=0.5+1", "Yearly").unwrap();
+        let steps = s.undo_len();
+        let made = info(&s).unwrap();
+        assert_eq!(made.comment.as_deref(), Some("Yearly"));
+        assert_eq!(s.name_value(&made), "1.5");
+        let old = Some(("Rate", None));
+        s.save_name(old, "Tax", None, "=2", "Monthly").unwrap();
+        assert_eq!(s.undo_len(), steps + 1);
+        assert_eq!(info(&s).unwrap().comment.as_deref(), Some("Monthly"));
+        s.undo();
+        let back = info(&s).unwrap();
+        assert_eq!(
+            (back.name.as_str(), back.comment.as_deref()),
+            ("Rate", Some("Yearly"))
+        );
+        s.undo();
+        assert!(info(&s).is_none());
+        s.redo();
+        assert_eq!(info(&s).unwrap().comment.as_deref(), Some("Yearly"));
     }
 
     #[test]
