@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::dialog_field::{disabled_choice, heading};
-use super::{CONTEXT, Cancel, Confirm, Workbook, dialog, primary};
+use super::{CONTEXT, Cancel, Confirm, Workbook, dialog, formatted_clipboard, primary};
 use crate::state::{Clip, Operation, PasteSpecial, PasteWhat};
 
 actions!(
@@ -195,6 +195,12 @@ impl Workbook {
             return;
         }
         let clip = self.copy_on(item.as_ref(), cx);
+        // What another program copied may have more to it than its text.
+        // An entry takes the text alone.
+        let formatted = match &clip {
+            None if self.state.editor().is_none() => formatted_clipboard::offered(cx),
+            _ => None,
+        };
         // Text from elsewhere is counted by its length: a cell takes a few
         // characters at least.
         self.expect_cells(match (&clip, &text) {
@@ -202,6 +208,7 @@ impl Workbook {
             (None, text) => text.as_ref().map_or(0, |t| t.len() as u64 / 4),
         });
         self.work_refusable("Pasting", window, cx, move |s| {
+            let clip = clip.or_else(|| formatted?.read()?.clip(text.as_deref().unwrap_or("")));
             s.try_paste_from(clip, text.as_deref(), &special)
         });
     }
@@ -211,7 +218,14 @@ impl Workbook {
     fn copy_on(&self, item: Option<&ClipboardItem>, cx: &App) -> Option<Clip> {
         let text = item.and_then(ClipboardItem::text);
         match (self.state.clip(), text.as_deref()) {
-            (Some(clip), Some(text)) if clip.text() == text => return Some(clip.clone()),
+            (Some(clip), Some(text)) if clip.text() == text => {
+                // The same text can be another program's, which says how
+                // it looks and does not have our id.
+                let ours = item.is_some_and(|i| i.metadata().is_some());
+                if ours || formatted_clipboard::offered(cx).is_none() {
+                    return Some(clip.clone());
+                }
+            }
             (Some(clip), None) => return Some(clip.clone()),
             _ => {}
         }
@@ -405,6 +419,7 @@ mod tests {
     use gpui::accesskit::{Role, Toggled};
     use gpui::{Entity, TestAppContext, VisualTestContext};
 
+    use super::super::formatted_clipboard::{Formatted, TestClipboard};
     use super::*;
     use crate::workbook::a11y_shell::{Access, seen};
     use crate::workbook::key_bindings;
@@ -514,5 +529,119 @@ mod tests {
             let c3 = wb.state.input("C3".parse().unwrap());
             assert_eq!(c3.as_deref(), Some("=$A$1"));
         });
+    }
+
+    /// Another program's cells, as Excel's clipboard has them.
+    const EXCEL: &str = r##"<Workbook xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+      <Styles><Style ss:ID="h"><Font ss:Bold="1"/><Interior ss:Color="#FFFF00" ss:Pattern="Solid"/></Style>
+      <Style ss:ID="n"><NumberFormat ss:Format="0.0"/></Style></Styles>
+      <Worksheet><Table ss:ExpandedColumnCount="2" ss:ExpandedRowCount="2">
+      <Row><Cell ss:StyleID="h" ss:MergeAcross="1"><Data ss:Type="String">Head</Data></Cell></Row>
+      <Row><Cell ss:StyleID="n"><Data ss:Type="Number">2.25</Data></Cell>
+      <Cell ss:StyleID="n" ss:Formula="=RC[-1]*2"><Data ss:Type="Number">4.5</Data></Cell></Row>
+      </Table></Worksheet></Workbook>"##;
+    const EXCEL_TEXT: &str = "Head\t\n2.3\t4.5";
+
+    /// Pastes what Excel copied at C3, as `special` says.
+    fn pasted_from_excel<'a>(
+        cx: &'a mut TestAppContext,
+        special: PasteSpecial,
+        text: &str,
+        formatted: Option<Formatted>,
+    ) -> (Entity<Workbook>, &'a mut VisualTestContext) {
+        cx.update(|cx| cx.bind_keys(key_bindings()));
+        let (wb, vcx) = cx.add_window_view(|_, cx| Workbook::new(Book::new(), None, None, cx));
+        wb.update_in(vcx, |wb, window, cx| {
+            // The same text copied here before is not what is pasted.
+            wb.state.set_cell("A1".parse().unwrap(), text).unwrap();
+            wb.copy(false, window, cx);
+        });
+        vcx.run_until_parked();
+        wb.update_in(vcx, |wb, window, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+            cx.set_global(TestClipboard(formatted));
+            wb.state.select("C3".parse().unwrap(), false);
+            wb.paste_with(special, window, cx);
+        });
+        vcx.run_until_parked();
+        (wb, vcx)
+    }
+
+    fn cell(wb: &Entity<Workbook>, cx: &VisualTestContext, at: &str) -> (String, String, bool) {
+        wb.read_with(cx, |wb, _| {
+            let (book, at) = (&wb.state.book, at.parse().unwrap());
+            let sheet = wb.state.sheet();
+            let input = book.input(sheet, at).map(|i| i.into_owned());
+            (
+                input.unwrap_or_default(),
+                book.display(sheet, at).unwrap_or_default(),
+                book.style_at(sheet, at).bold,
+            )
+        })
+    }
+
+    fn is(input: &str, shown: &str, bold: bool) -> (String, String, bool) {
+        (input.to_owned(), shown.to_owned(), bold)
+    }
+
+    #[gpui::test]
+    fn cells_copied_in_excel_paste_with_their_look(cx: &mut TestAppContext) {
+        let xml = Formatted::Xml(EXCEL.to_owned());
+        let (wb, vcx) = pasted_from_excel(cx, PasteSpecial::default(), EXCEL_TEXT, Some(xml));
+        assert_eq!(cell(&wb, vcx, "C3"), is("Head", "Head", true));
+        assert_eq!(cell(&wb, vcx, "C4"), is("2.25", "2.3", false));
+        assert_eq!(cell(&wb, vcx, "D4"), is("=C4*2", "4.5", false));
+        wb.update(vcx, |wb, _| {
+            let sheet = wb.state.sheet();
+            assert_eq!(wb.state.book.merges(sheet).len(), 1);
+            // One step takes it all back.
+            wb.state.undo();
+            assert!(wb.state.book.merges(sheet).is_empty());
+        });
+        assert_eq!(cell(&wb, vcx, "C3"), is("", "", false));
+        assert_eq!(cell(&wb, vcx, "D4"), is("", "", false));
+    }
+
+    #[gpui::test]
+    fn paste_special_takes_parts_of_what_excel_copied(cx: &mut TestAppContext) {
+        let xml = || Some(Formatted::Xml(EXCEL.to_owned()));
+        let part = |what, transpose| PasteSpecial {
+            what,
+            transpose,
+            ..PasteSpecial::default()
+        };
+        let (wb, vcx) = pasted_from_excel(cx, part(PasteWhat::Values, false), EXCEL_TEXT, xml());
+        assert_eq!(cell(&wb, vcx, "C3"), is("Head", "Head", false));
+        assert_eq!(cell(&wb, vcx, "D4"), is("4.5", "4.5", false));
+        let (wb, vcx) = pasted_from_excel(cx, part(PasteWhat::Formats, false), EXCEL_TEXT, xml());
+        assert_eq!(cell(&wb, vcx, "C3"), is("", "", true));
+        let (wb, vcx) = pasted_from_excel(cx, part(PasteWhat::All, true), EXCEL_TEXT, xml());
+        assert_eq!(cell(&wb, vcx, "C3"), is("Head", "Head", true));
+        assert_eq!(cell(&wb, vcx, "D4"), is("=D3*2", "4.5", false));
+    }
+
+    /// A page's table brings its look, and what has none is pasted as the
+    /// text it is.
+    #[gpui::test]
+    fn html_pastes_as_cells_where_it_has_a_table(cx: &mut TestAppContext) {
+        let html = |text: &str| Some(Formatted::Html(text.to_owned()));
+        let table = html("<table><tr><td><b>a</b><td>1/31/2026</table>");
+        let all = PasteSpecial::default();
+        let (wb, vcx) = pasted_from_excel(cx, all, "a\t1/31/2026", table);
+        assert_eq!(cell(&wb, vcx, "C3"), is("a", "a", true));
+        assert_eq!(cell(&wb, vcx, "D3").1, "1/31/2026");
+        let (wb, vcx) = pasted_from_excel(cx, all, "x\ty", html("<p><b>x</b> y</p>"));
+        assert_eq!(cell(&wb, vcx, "D3"), is("y", "y", false));
+        // Into an entry goes the text.
+        let xml = Formatted::Xml(EXCEL.to_owned());
+        wb.update_in(vcx, |wb, window, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("plain".to_owned()));
+            cx.set_global(TestClipboard(Some(xml)));
+            wb.state.select("F6".parse().unwrap(), false);
+            wb.state.type_text("so ");
+            wb.paste_with(all, window, cx);
+            assert!(wb.state.commit());
+        });
+        assert_eq!(cell(&wb, vcx, "F6"), is("so plain", "so plain", false));
     }
 }

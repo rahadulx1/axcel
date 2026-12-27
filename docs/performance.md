@@ -5,6 +5,18 @@ else running, for the two versions of each table. The workbook is the one `stres
 writes: 1.4 million cells, 600,000 of them formulas. Windows is measured in
 [windows-performance.md](windows-performance.md).
 
+## 0.3.7 against 0.3.8
+
+The commands take what they took (two runs each, one version after the other),
+and so does the most memory they need: 1,573 MB against 1,558 for all of the
+commands below in a row. What changed is how many large steps are taken back
+at once. Filling one column of a sheet of 100,000 rows by 14 columns counts as
+90 MB, where it counted as 280, and what the steps may take is an eighth of the
+computer's memory, where on Windows it was an eighth of what was free.
+
+A million cells copied in Excel are read in 1.0 s (73 MB of XML Spreadsheet) or
+1.2 s (40 MB of HTML), in the background, before they are pasted.
+
 ## 0.3.6 against 0.3.7
 
 In the app, on the same workbook, the commands take what they took. What

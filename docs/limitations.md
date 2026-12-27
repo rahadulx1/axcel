@@ -361,9 +361,18 @@ worksheet functions axcel computes, see [functions.md](functions.md).
   function into it. With the proposed range pointed at, the arrow keys
   move from the range's far corner; where Excel's start from was not
   tried. Whole rows or columns selected are read to the last cell in use.
-- **Clipboard.** Only text and images pass through the system clipboard:
-  no HTML is read or written, so pasting from Excel or a browser brings
-  text only, and a second axcel process receives text only.
+- **Clipboard.** What Excel, a browser or another spreadsheet copies pastes
+  with its formats, merged cells, links and (with Paste Special) column
+  widths. From Excel for Windows, which offers its cells as XML Spreadsheet,
+  numbers come in full and formulas as formulas; one that reads another
+  sheet, a name, a table or an array comes as its value. From HTML, which is
+  all that browsers offer, numbers come as they are shown and formulas as
+  their values. Conditional formats, validation, theme colours (as plain
+  colours instead) and pictures among the cells do not come. This follows
+  the documented formats and was tested with samples of them, not with
+  a running Excel. Axcel itself puts only text and images on the system
+  clipboard, so other programs, and a second axcel process, receive text
+  only.
 - **Cut and paste.** Formulas pointing at cells a paste overwrites are left
   as they are (Excel makes them `#REF!`).
 - **Rich text.** While a cell is edited its runs are drawn in the cell,

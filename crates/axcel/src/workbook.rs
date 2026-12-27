@@ -321,6 +321,7 @@ mod find;
 mod flyout;
 mod format_cells;
 mod format_painter;
+mod formatted_clipboard;
 mod forms;
 mod formula_aids;
 mod formula_bar;

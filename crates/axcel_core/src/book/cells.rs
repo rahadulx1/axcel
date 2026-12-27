@@ -35,13 +35,31 @@ impl Page {
         }
     }
 
-    /// The cells of the rows not shared with `other`.
-    fn apart_from(&self, other: Option<&Self>) -> usize {
+    /// About the bytes the rows not shared with `other` take. What their
+    /// cells keep elsewhere is read of the first such row alone: a page is
+    /// 64 rows, which are mostly alike, and there may be thousands.
+    fn bytes_apart_from(&self, other: Option<&Self>) -> usize {
         let rows = self.rows.iter().enumerate();
-        rows.filter_map(|(i, row)| Some((row.as_ref()?, other.and_then(|o| o.rows[i].as_ref()))))
+        let mut apart = rows
+            .filter_map(|(i, row)| Some((row.as_ref()?, other.and_then(|o| o.rows[i].as_ref()))))
             .filter(|(row, theirs)| !theirs.is_some_and(|t| Arc::ptr_eq(row, t)))
-            .map(|(row, _)| row.len())
-            .sum()
+            .map(|(row, _)| row)
+            .peekable();
+        let Some(first) = apart.peek() else {
+            return 0;
+        };
+        let (kept, of) = (
+            first
+                .iter()
+                .map(|(_, c)| c.bytes_elsewhere())
+                .sum::<usize>(),
+            first.len().max(1),
+        );
+        let (inline, cells) = apart.fold((0, 0), |(bytes, cells), row| {
+            let own = row.capacity() * size_of::<(u32, Cell)>();
+            (bytes + own, cells + row.len())
+        });
+        size_of::<Self>() + inline + (kept as u64 * cells as u64 / of as u64) as usize
     }
 }
 
@@ -57,16 +75,16 @@ pub(super) struct Cells {
 }
 
 impl Cells {
-    /// How many of these cells are kept apart from `other`'s, rather than
-    /// shared with them.
-    pub(super) fn apart_from(&self, other: &Self) -> usize {
+    /// About how many bytes these cells take that are kept apart from
+    /// `other`'s, rather than shared with them.
+    pub(super) fn bytes_apart_from(&self, other: &Self) -> usize {
         let pages = self.pages.iter().enumerate();
         pages
             .filter_map(|(i, page)| {
                 Some((page.as_ref()?, other.pages.get(i).and_then(|p| p.as_ref())))
             })
             .filter(|(page, theirs)| !theirs.is_some_and(|t| Arc::ptr_eq(page, t)))
-            .map(|(page, theirs)| page.apart_from(theirs.map(|t| &**t)))
+            .map(|(page, theirs)| page.bytes_apart_from(theirs.map(|t| &**t)))
             .sum()
     }
 }

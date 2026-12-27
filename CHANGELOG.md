@@ -65,6 +65,26 @@ and their files can rely on.
 
 ## [Unreleased]
 
+## [0.3.8] - 2026-12-27
+
+### Added
+
+- Cells copied in Excel, a browser or another spreadsheet paste with how they
+  look: fonts, colours, borders, alignment, number formats, merged cells,
+  links and text in several fonts. From Excel for Windows formulas and full
+  numbers come too. Paste Special takes parts of it, and Paste Values
+  (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>) leaves the look behind.
+
+### Fixed
+
+- `+B3`, `-B3` and `@SUM(B3:B4)` typed in a cell are formulas, as in Excel.
+  In a cell with the Text format they stay text, and so does `@name`.
+- Undoing large steps is instant for more of them, above all on Windows: the
+  limit goes by the computer's memory and not by what other apps leave free,
+  and a step counts for what it takes, which is about a third of what was
+  counted.
+- A cell with line breaks that does not wrap no longer draws a mark for each.
+
 ## [0.3.7] - 2026-12-27
 
 ### Added
@@ -1723,7 +1743,8 @@ The first release candidate: everything to date.
 - A resaved workbook with a table header reference opens in Excel without
   repair.
 
-[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.7...HEAD
+[Unreleased]: https://github.com/rahadulx1/axcel/compare/v0.3.8...HEAD
+[0.3.8]: https://github.com/rahadulx1/axcel/compare/v0.3.7...v0.3.8
 [0.3.7]: https://github.com/rahadulx1/axcel/compare/v0.3.6...v0.3.7
 [0.3.6]: https://github.com/rahadulx1/axcel/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/rahadulx1/axcel/compare/v0.3.4...v0.3.5
