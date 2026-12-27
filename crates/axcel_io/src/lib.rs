@@ -24,6 +24,7 @@ mod names;
 mod outline;
 mod package;
 mod panes;
+pub mod pasted;
 mod pdf;
 mod print;
 mod progress;

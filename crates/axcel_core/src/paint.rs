@@ -118,6 +118,27 @@ pub struct CopiedFormats {
 }
 
 impl CopiedFormats {
+    /// The formats of cells another program describes: `blocks` are ranges
+    /// of `source` with no cell in common.
+    pub fn of_blocks(
+        source: CellRange,
+        blocks: impl IntoIterator<Item = (CellRange, CellStyle, Option<NumberFormat>)>,
+        merges: Vec<CellRange>,
+    ) -> Self {
+        let block = |(range, style, format)| Block {
+            range,
+            style,
+            format,
+        };
+        Self {
+            source,
+            blocks: blocks.into_iter().map(block).collect(),
+            named: Vec::new(),
+            merges,
+            rules: Vec::new(),
+        }
+    }
+
     /// Whether any of the cells had conditional formats.
     pub fn has_conditional(&self) -> bool {
         !self.rules.is_empty()

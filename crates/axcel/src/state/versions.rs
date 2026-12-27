@@ -20,8 +20,15 @@ const ALWAYS_KEPT: usize = 4;
 /// those past [`ALWAYS_KEPT`] may take together.
 const MOST_KEPT: usize = 50;
 const PART_OF_MEMORY: u64 = 8;
-/// About what a cell takes, with what is kept of its formula.
-const CELL_BYTES: u64 = 200;
+
+/// The bytes the versions may take on a computer with `all` memory, `left`
+/// of which can still be had. It goes by the whole, or with other apps
+/// open a computer with room to spare would keep next to none; only when
+/// it is nearly out do the versions make way.
+fn budget(all: Option<u64>, left: Option<u64>) -> u64 {
+    let part = all.unwrap_or(0) / PART_OF_MEMORY;
+    part.min(left.unwrap_or(part))
+}
 
 /// The book from the other side of a step.
 #[derive(Debug, Clone)]
@@ -126,7 +133,7 @@ impl GridState {
             here,
         }));
         self.know(here);
-        let budget = axcel_core::available_memory().map_or(0, |all| all / PART_OF_MEMORY);
+        let budget = budget(axcel_core::total_memory(), axcel_core::available_memory());
         let kept = self.versions_within(&self.undo, budget);
         self.undo.forget_versions(kept);
         let kept = self.versions_within(&self.redo, budget);
@@ -141,7 +148,7 @@ impl GridState {
             let Some(version) = &step.version else {
                 continue;
             };
-            taken += version.book.cells_apart_from(newer) as u64 * CELL_BYTES;
+            taken += version.book.bytes_apart_from(newer) as u64;
             if versions >= MOST_KEPT || (versions >= ALWAYS_KEPT && taken > budget) {
                 return i;
             }
@@ -464,6 +471,36 @@ mod tests {
             work(&mut s, GridState::undo);
         }
         assert_eq!(look(&s), start);
+    }
+
+    /// Other apps' memory is not counted against undo until there is hardly
+    /// any left.
+    #[test]
+    fn the_budget_goes_by_the_whole_memory() {
+        const GB: u64 = 1 << 30;
+        assert_eq!(budget(Some(16 * GB), Some(6 * GB)), 2 * GB);
+        assert_eq!(budget(Some(8 * GB), Some(GB / 2)), GB / 2);
+        assert_eq!(budget(Some(8 * GB), None), GB);
+        assert_eq!(budget(None, Some(GB)), 0);
+    }
+
+    /// A step is counted as what its rows take, not more: ten columns of
+    /// numbers changed in one are ten cells a row of 40 bytes each.
+    #[test]
+    fn a_step_counts_for_what_it_takes() {
+        let mut book = Book::new();
+        let sheet = book.sheet_ids()[0];
+        let cell = |i: u32| (sheet, CellRef::new(i / 10, i % 10), i.to_string());
+        book.apply(&(0..10_000).map(cell).collect::<Vec<_>>());
+        let mut s = GridState::new(book);
+        work(&mut s, |s| {
+            select(s, "A1:A1000");
+            s.delete();
+        });
+        let version = &s.undo.last_mut().unwrap().version.clone().unwrap();
+        let bytes = version.book.bytes_apart_from(&s.book);
+        assert!((400_000..700_000).contains(&bytes), "{bytes}");
+        assert_eq!(s.book.bytes_apart_from(&s.book.clone()), 0);
     }
 
     /// Entries between large steps are taken back one by one, and the

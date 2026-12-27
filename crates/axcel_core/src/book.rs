@@ -444,6 +444,28 @@ impl Cell {
         }
     }
 
+    /// About how many bytes the cell takes besides its place in its row.
+    fn bytes_elsewhere(&self) -> usize {
+        // What a formula read of its own makes, its tree and what it reads.
+        const TREE: usize = 200;
+        let text = |v: &CellValue| match v {
+            CellValue::Text(t) => t.capacity(),
+            _ => 0,
+        };
+        let content = match &self.content {
+            Content::Value(v) => text(v),
+            Content::Formula(f) => size_of::<Formula>() + TREE + text(&f.value),
+            Content::Copy(c) => size_of::<Copied>() + text(&c.value),
+            Content::Kept(k) => size_of::<KeptFormula>() + k.formula.capacity() + text(&k.value),
+            Content::Rich(r) => {
+                let run = |r: &crate::TextRun| size_of::<crate::TextRun>() + r.text.capacity();
+                size_of::<RichValue>() + r.text.runs.iter().map(run).sum::<usize>()
+            }
+        };
+        let extra = |e: &Extra| size_of::<Extra>() + e.text.len();
+        content + self.extra.as_deref().map_or(0, extra)
+    }
+
     fn formula(&self) -> Option<FormulaOf<'_>> {
         match &self.content {
             Content::Formula(f) => Some(FormulaOf::Own(f)),
@@ -828,15 +850,16 @@ impl Book {
         was
     }
 
-    /// How many cells this book holds apart from `other`, one it was made
-    /// from or that was made from it: those that take memory of their own.
-    pub fn cells_apart_from(&self, other: &Self) -> usize {
+    /// About how many bytes this book's cells take apart from `other`'s, a
+    /// book it was made from or that was made from it: a changed row is
+    /// a copy of the row, and all others are shared.
+    pub fn bytes_apart_from(&self, other: &Self) -> usize {
         let theirs = |id| other.sheets.iter().find(|s| s.id == id);
         self.sheets
             .iter()
             .map(|sheet| match theirs(sheet.id) {
-                Some(other) => sheet.grid.cells.apart_from(&other.grid.cells),
-                None => sheet.grid.cells.len(),
+                Some(other) => sheet.grid.cells.bytes_apart_from(&other.grid.cells),
+                None => sheet.grid.cells.bytes_apart_from(&cells::Cells::default()),
             })
             .sum()
     }

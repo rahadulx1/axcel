@@ -92,7 +92,7 @@ pub use format::{DateSystem, NumberFormat, Rendered, canonical as canonical_form
 pub use formula::{FormulaError, RefStyle, StructuredRef, TableItems};
 pub use lines::{Axis, LineEdit, LinesError};
 pub(crate) use lines::{LineRuns, LinesMap};
-pub use memory::available_memory;
+pub use memory::{available_memory, total_memory};
 pub use panes::{Frozen, PaneId, PaneSplit};
 pub use range::CellRange;
 pub use rich::{RichText, RunFont, TextRun, VertAlign};

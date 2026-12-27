@@ -28,7 +28,7 @@ impl GridState {
     /// cells other than their anchors are passed over. Without an edit in
     /// progress nothing happens, as in other spreadsheets.
     pub fn confirm_all(&mut self) {
-        let Some(text) = self.entry_input() else {
+        let Some(text) = self.entry_meant() else {
             return;
         };
         if let Some(src) = text.strip_prefix('=')
@@ -373,5 +373,48 @@ mod tests {
         s.clear_contents();
         assert_eq!(s.input(at("A1")), None);
         assert!(s.style_at(at("A1")).bold);
+    }
+
+    /// `+`, `-` and `@` start a formula that is typed, as in Excel, unless
+    /// what follows makes none or the cell holds text.
+    #[test]
+    fn an_entry_that_starts_with_a_sign_is_a_formula() {
+        let mut s = GridState::new(Book::new());
+        let at = |a: &str| -> CellRef { a.parse().unwrap() };
+        s.set_cell(at("B3"), "5").unwrap();
+        s.set_cell(at("B4"), "7").unwrap();
+        let mut enter = |cell: &str, text: &str, keep: fn(&mut GridState)| {
+            s.select(at(cell), false);
+            s.type_text(text);
+            keep(&mut s);
+            assert_eq!(s.error(), None, "{text}");
+            let shown = s.book.display(s.sheet(), at(cell)).unwrap_or_default();
+            (s.input(at(cell)).unwrap_or_default().into_owned(), shown)
+        };
+        let commit: fn(&mut GridState) = |s| assert!(s.commit());
+        let is = |input: &str, shown: &str| (input.to_owned(), shown.to_owned());
+        assert_eq!(enter("D1", "+B3", commit), is("=+B3", "5"));
+        assert_eq!(enter("D2", "-B3", commit), is("=-B3", "-5"));
+        assert_eq!(enter("D3", "@SUM(B3:B4)", commit), is("=SUM(B3:B4)", "12"));
+        assert_eq!(
+            enter("D4", "-B3*2", GridState::confirm_all),
+            is("=-B3*2", "-10")
+        );
+        let array = GridState::confirm_array;
+        assert_eq!(enter("D5", "+B3", array).1, "5");
+        assert_eq!(enter("D6", "-5", commit), is("-5", "-5"));
+        assert_eq!(
+            enter("D7", "- see (below", commit),
+            is("- see (below", "- see (below")
+        );
+        assert_eq!(enter("D8", "@ann", commit).0, "@ann");
+        assert_eq!(enter("D9", "'+B3", commit).1, "+B3");
+        let sheet = s.sheet();
+        let text = axcel_core::NumberFormat::new("@");
+        s.book.set_cell_format(sheet, at("E1"), Some(text));
+        s.select(at("E1"), false);
+        s.type_text("+B3");
+        assert!(s.commit());
+        assert_eq!(s.book.display(sheet, at("E1")).unwrap(), "+B3");
     }
 }

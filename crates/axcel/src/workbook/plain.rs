@@ -393,10 +393,15 @@ fn paint_cell(cell: &PlainCell, origin: gpui::Point<Pixels>, window: &mut Window
     if let Some(color) = text.color {
         text_style.color = color;
     }
-    let run = text_style.to_run(text.text.len());
+    // A cell that does not wrap shows its lines as one, as in Excel.
+    let shown = match text.text.contains('\n') {
+        true => text.text.replace('\n', "").into(),
+        false => text.text.clone(),
+    };
+    let run = text_style.to_run(shown.len());
     let line = window
         .text_system()
-        .shape_line(text.text.clone(), font_size, &[run], None);
+        .shape_line(shown, font_size, &[run], None);
     // The gridline takes a pixel off the room the text is placed in.
     let room_w = cell.width - 1.;
     let text_w = f32::from(line.width);

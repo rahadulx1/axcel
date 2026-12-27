@@ -17,11 +17,9 @@ pub fn available_memory() -> Option<u64> {
     })
 }
 
-/// The memory the app may still use, in bytes: what Windows can still
-/// promise, page file included. Asking for more fails.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-pub fn available_memory() -> Option<u64> {
+fn status() -> Option<windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut status = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
@@ -30,19 +28,48 @@ pub fn available_memory() -> Option<u64> {
     // SAFETY: `status` is a valid MEMORYSTATUSEX with its length set, as the
     // call asks, and outlives it.
     let ok = unsafe { GlobalMemoryStatusEx(&mut status) } != 0;
+    ok.then_some(status)
+}
+
+/// The memory the app may still use, in bytes: what Windows can still
+/// promise, page file included. Asking for more fails.
+#[cfg(windows)]
+pub fn available_memory() -> Option<u64> {
     // Some is left for everything else.
-    ok.then(|| status.ullAvailPageFile / 10 * 9)
+    Some(status()?.ullAvailPageFile / 10 * 9)
+}
+
+/// The memory the computer has, in bytes, whoever uses it now.
+#[cfg(target_os = "macos")]
+pub fn total_memory() -> Option<u64> {
+    available_memory()
+}
+
+/// The memory the computer has, in bytes, whoever uses it now.
+#[cfg(windows)]
+pub fn total_memory() -> Option<u64> {
+    Some(status()?.ullTotalPhys)
+}
+
+/// The memory the computer has, in bytes, whoever uses it now.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn total_memory() -> Option<u64> {
+    meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?, "MemTotal:")
 }
 
 /// The memory the app may still use, in bytes, swap included.
 #[cfg(not(any(target_os = "macos", windows)))]
 pub fn available_memory() -> Option<u64> {
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let kilobytes = |name: &str| -> Option<u64> {
-        let line = info.lines().find(|l| l.starts_with(name))?;
-        line.split_whitespace().nth(1)?.parse().ok()
-    };
-    Some((kilobytes("MemAvailable:")? + kilobytes("SwapFree:").unwrap_or(0)) * 1024)
+    Some(meminfo(&info, "MemAvailable:")? + meminfo(&info, "SwapFree:").unwrap_or(0))
+}
+
+/// What a line of `/proc/meminfo` says, in bytes.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn meminfo(info: &str, name: &str) -> Option<u64> {
+    let line = info.lines().find(|l| l.starts_with(name))?;
+    let kilobytes: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kilobytes * 1024)
 }
 
 #[cfg(test)]
@@ -53,5 +80,7 @@ mod tests {
     fn the_system_says_how_much_memory_there_is() {
         let bytes = available_memory().expect("the system says");
         assert!(bytes > 64 << 20, "{bytes}");
+        let all = total_memory().expect("the system says");
+        assert!(all > 512 << 20, "{all}");
     }
 }

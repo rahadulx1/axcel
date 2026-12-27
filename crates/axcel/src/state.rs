@@ -1260,6 +1260,26 @@ impl GridState {
         Some(self.formula_locale.delocalize_input(typed).into_owned())
     }
 
+    /// What the entry puts in the cell: [`GridState::entry_input`], where
+    /// one that starts with a sign or an `@` and makes a formula is that
+    /// formula: `+B3` is `=+B3`, and `@SUM(A1:A3)` `=SUM(A1:A3)`.
+    pub(super) fn entry_meant(&self) -> Option<String> {
+        let text = self.entry_input()?;
+        if !text.starts_with(['+', '-', '@']) || self.takes_text(self.active) {
+            return Some(text);
+        }
+        // Excel refuses a handle, `@ann`; here it is text.
+        if let Some(rest) = text.strip_prefix('@')
+            && !rest.contains('(')
+            && rest.replace('$', "").parse::<CellRef>().is_err()
+        {
+            return Some(text);
+        }
+        // In the user's language it is read as the formula it would be.
+        let read = self.formula_locale.delocalize(&text);
+        Some(self.book.signed_formula(&read).unwrap_or(text))
+    }
+
     /// Whether what is typed or pasted as text in `at` stays text: the
     /// cell has the Text format.
     fn takes_text(&self, at: CellRef) -> bool {
@@ -1280,7 +1300,7 @@ impl GridState {
     /// formulas; its result fills the block whatever its size. Without an
     /// entry in progress it is just Enter.
     pub fn confirm_array(&mut self) {
-        let Some(text) = self.entry_input() else {
+        let Some(text) = self.entry_meant() else {
             self.confirm(true);
             return;
         };
@@ -2704,7 +2724,7 @@ impl GridState {
     /// editor open in Edit mode, when the formula has a syntax error.
     pub fn commit(&mut self) -> bool {
         self.go_home_to_edit();
-        let Some(text) = self.entry_input() else {
+        let Some(text) = self.entry_meant() else {
             return true;
         };
         if let Some(src) = text.strip_prefix('=')

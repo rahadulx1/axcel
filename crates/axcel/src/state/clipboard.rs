@@ -131,6 +131,27 @@ impl Clip {
         }
     }
 
+    /// Cells another program copied with how they look, and the `text` it
+    /// put beside them.
+    pub fn from_pasted(pasted: axcel_io::pasted::Pasted, text: &str) -> Self {
+        Self {
+            source: pasted.range,
+            outline: pasted.range,
+            cells: Arc::new(pasted.cells),
+            values: Arc::new(pasted.values),
+            formats: Some(pasted.formats),
+            col_widths: pasted.col_widths,
+            merges: pasted.merges,
+            // Its formulas are of where the cells lay.
+            verbatim: false,
+            text: text.to_owned(),
+            rich: pasted.rich,
+            notes: pasted.notes,
+            links: pasted.links,
+            ..Self::from_text("")
+        }
+    }
+
     /// How many cells it holds something of.
     pub fn len(&self) -> usize {
         self.cells.len()
