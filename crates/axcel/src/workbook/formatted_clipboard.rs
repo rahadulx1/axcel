@@ -3,6 +3,8 @@
 //! text and images, so the system is asked here. What it gives is read by
 //! `axcel_io::pasted`; it can be of any origin.
 #![allow(unsafe_code)]
+// Elsewhere nothing is read.
+#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 
 use gpui::App;
 
@@ -40,7 +42,7 @@ impl gpui::Global for TestClipboard {}
 
 /// Formatted cells on offer, not read yet.
 pub(super) enum Offer {
-    #[cfg(all(any(target_os = "macos", windows), not(test)))]
+    #[cfg(not(test))]
     System(system::Offer),
     #[cfg(test)]
     Test(Formatted),
@@ -51,7 +53,7 @@ impl Offer {
     /// out, which takes a while for many: not for the window's thread.
     pub(super) fn read(self) -> Option<Formatted> {
         match self {
-            #[cfg(all(any(target_os = "macos", windows), not(test)))]
+            #[cfg(not(test))]
             Self::System(offer) => offer.read(),
             #[cfg(test)]
             Self::Test(formatted) => Some(formatted),
@@ -75,10 +77,7 @@ pub(super) fn offered(_: &App) -> Option<Offer> {
     if super::frames::timing_commands() {
         return None;
     }
-    #[cfg(any(target_os = "macos", windows))]
-    return system::offered().map(Offer::System);
-    #[cfg(not(any(target_os = "macos", windows)))]
-    None
+    system::offered().map(Offer::System)
 }
 
 #[cfg(any(target_os = "macos", windows, test))]
@@ -93,6 +92,23 @@ fn text_of(bytes: &[u8]) -> String {
         [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
         [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
         _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+mod system {
+    use super::Formatted;
+
+    pub(crate) struct Offer;
+
+    impl Offer {
+        pub(crate) fn read(self) -> Option<Formatted> {
+            None
+        }
+    }
+
+    pub(crate) fn offered() -> Option<Offer> {
+        None
     }
 }
 
