@@ -9,23 +9,23 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-calamine = "0.39.0"
+calamine = "0.41.0"
 flate2 = "1.1.11"
-fontdb = "0.23.0"
+fontdb = "0.24.0"
 image = { version = "0.25.10", default-features = false, features = ["gif", "bmp", "tiff", "webp"] }
-quick-xml = "0.42.0"
-rust_xlsxwriter = "0.102.0"
+quick-xml = "0.43.0"
+rust_xlsxwriter = "0.107.0"
 tempfile = "3.27.0"
 ttf-parser = "0.25.1"
 axcel_core.workspace = true
 zip = { version = "9.4.1", default-features = false, features = ["deflate"] }
-aes = "0.8"
-sha1 = "0.10"
-sha2 = "0.10"
-hmac = "0.12"
-cfb = "0.16"
-base64 = "0.22"
-getrandom = "0.3"
+aes = "0.9"
+sha1 = "0.11"
+sha2 = "0.11"
+hmac = "0.13"
+cfb = "0.17"
+base64 = "0.23"
+getrandom = "0.4"
 
 [dev-dependencies]
 divan = "0.1.21"
